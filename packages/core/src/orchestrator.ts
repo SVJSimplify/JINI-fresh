@@ -103,7 +103,7 @@ function htmlToText(html: string): string {
 
 export function parseSearchResults(html: string): { title: string; url: string; snippet: string }[] {
   const out: { title: string; url: string; snippet: string }[] = [];
-  const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
+  const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>(?:(?:(?!class="result__a")[\s\S])*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) && out.length < 8) {
     let url = m[1]!.replace(/&amp;/g, '&');
