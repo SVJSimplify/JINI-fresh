@@ -1,0 +1,86 @@
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { AuditEvent, Automation, Employee, Goal } from './contracts.js';
+
+type Table = 'goals' | 'employees' | 'automations';
+
+export class Store {
+  readonly db: Database.Database;
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path);
+    if (path !== ':memory:') this.db.pragma('journal_mode = WAL');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS employees (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS memory (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, data TEXT NOT NULL);
+    `);
+  }
+
+  private put(t: Table | 'memory' | 'settings', key: string, v: unknown): void {
+    const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
+    this.db
+      .prepare(`INSERT INTO ${t} (${col}, data, updated) VALUES (?, ?, ?) ON CONFLICT(${col}) DO UPDATE SET data=excluded.data, updated=excluded.updated`)
+      .run(key, JSON.stringify(v), Date.now());
+  }
+
+  private get<T>(t: Table | 'memory' | 'settings', key: string): T | undefined {
+    const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
+    const r = this.db.prepare(`SELECT data FROM ${t} WHERE ${col}=?`).get(key) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as T) : undefined;
+  }
+
+  private list<T>(t: Table): T[] {
+    const rows = this.db.prepare(`SELECT data FROM ${t} ORDER BY updated DESC, rowid DESC`).all() as { data: string }[];
+    return rows.map((r) => JSON.parse(r.data) as T);
+  }
+
+  private del(t: Table | 'memory' | 'settings', key: string): boolean {
+    const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
+    return this.db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(key).changes > 0;
+  }
+
+  saveGoal(g: Goal): void { this.put('goals', g.id, g); }
+  getGoal(id: string): Goal | undefined { return this.get<Goal>('goals', id); }
+  listGoals(): Goal[] { return this.list<Goal>('goals'); }
+  deleteGoal(id: string): boolean { return this.del('goals', id); }
+
+  saveEmployee(e: Employee): void { this.put('employees', e.id, e); }
+  getEmployee(id: string): Employee | undefined { return this.get<Employee>('employees', id); }
+  listEmployees(): Employee[] { return this.list<Employee>('employees'); }
+  deleteEmployee(id: string): boolean { return this.del('employees', id); }
+
+  saveAutomation(a: Automation): void { this.put('automations', a.id, a); }
+  getAutomation(id: string): Automation | undefined { return this.get<Automation>('automations', id); }
+  listAutomations(): Automation[] { return this.list<Automation>('automations'); }
+  deleteAutomation(id: string): boolean { return this.del('automations', id); }
+
+  setMemory(key: string, v: unknown): void { this.put('memory', key, v); }
+  getMemory<T>(key: string): T | undefined { return this.get<T>('memory', key); }
+  deleteMemory(key: string): boolean { return this.del('memory', key); }
+  listMemory(prefix = ''): { key: string; value: unknown }[] {
+    const rows = this.db.prepare('SELECT key, data FROM memory WHERE key LIKE ? ORDER BY key').all(prefix.replace(/[%_]/g, '') + '%') as { key: string; data: string }[];
+    return rows.map((r) => ({ key: r.key, value: JSON.parse(r.data) }));
+  }
+
+  setSetting(key: string, v: unknown): void { this.put('settings', key, v); }
+  getSetting<T>(key: string): T | undefined { return this.get<T>('settings', key); }
+  deleteSetting(key: string): boolean { return this.del('settings', key); }
+
+  addAudit(e: AuditEvent): AuditEvent {
+    const r = this.db.prepare('INSERT INTO audit (ts, data) VALUES (?, ?)').run(e.ts, JSON.stringify(e));
+    return { ...e, id: Number(r.lastInsertRowid) };
+  }
+
+  listAudit(limit = 100): AuditEvent[] {
+    const rows = this.db.prepare('SELECT id, data FROM audit ORDER BY id DESC LIMIT ?').all(limit) as { id: number; data: string }[];
+    return rows.map((r) => ({ ...(JSON.parse(r.data) as AuditEvent), id: r.id }));
+  }
+
+  close(): void { this.db.close(); }
+}

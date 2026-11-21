@@ -1,0 +1,130 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+export type McpServerConfig =
+  | { id: string; name?: string; transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string; authorized?: string[] }
+  | { id: string; name?: string; transport: 'http'; url: string; headers?: Record<string, string>; authorized?: string[] };
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema: unknown;
+}
+
+export interface McpHealth {
+  id: string;
+  connected: boolean;
+  latencyMs?: number;
+  tools?: number;
+  error?: string;
+}
+
+export class McpAuthorizationError extends Error {
+  constructor(public readonly serverId: string, public readonly employeeId: string) {
+    super(`employee "${employeeId}" is not authorized for MCP server "${serverId}"`);
+    this.name = 'McpAuthorizationError';
+  }
+}
+
+export const SYSTEM_ACTOR = 'jini';
+
+export class McpManager {
+  private configs = new Map<string, McpServerConfig>();
+  private clients = new Map<string, Client>();
+
+  add(config: McpServerConfig): void {
+    if (this.configs.has(config.id)) throw new Error(`MCP server "${config.id}" already exists`);
+    this.configs.set(config.id, { ...config, authorized: [...(config.authorized ?? [])] } as McpServerConfig);
+  }
+
+  async remove(id: string): Promise<boolean> {
+    await this.disconnect(id);
+    return this.configs.delete(id);
+  }
+
+  list(): { id: string; name: string; transport: string; connected: boolean; authorized: string[] }[] {
+    return [...this.configs.values()].map((c) => ({ id: c.id, name: c.name ?? c.id, transport: c.transport, connected: this.clients.has(c.id), authorized: c.authorized ?? [] }));
+  }
+
+  grant(serverId: string, employeeId: string): void {
+    const c = this.must(serverId);
+    if (!c.authorized) c.authorized = [];
+    if (!c.authorized.includes(employeeId)) c.authorized.push(employeeId);
+  }
+
+  revoke(serverId: string, employeeId: string): void {
+    const c = this.must(serverId);
+    c.authorized = (c.authorized ?? []).filter((e) => e !== employeeId);
+  }
+
+  authorize(serverId: string, employeeId: string = SYSTEM_ACTOR): void {
+    const c = this.must(serverId);
+    if (employeeId === SYSTEM_ACTOR) return;
+    const a = c.authorized ?? [];
+    if (!a.includes('*') && !a.includes(employeeId)) throw new McpAuthorizationError(serverId, employeeId);
+  }
+
+  private must(id: string): McpServerConfig {
+    const c = this.configs.get(id);
+    if (!c) throw new Error(`unknown MCP server "${id}"`);
+    return c;
+  }
+
+  async connect(id: string): Promise<void> {
+    if (this.clients.has(id)) return;
+    const c = this.must(id);
+    const client = new Client({ name: 'jini', version: '0.1.0' });
+    const transport =
+      c.transport === 'stdio'
+        ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: { ...getDefaultEnv(), ...(c.env ?? {}) }, cwd: c.cwd, stderr: 'ignore' })
+        : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } });
+    await client.connect(transport);
+    this.clients.set(id, client);
+  }
+
+  async disconnect(id: string): Promise<void> {
+    const cl = this.clients.get(id);
+    this.clients.delete(id);
+    if (cl) await cl.close().catch(() => undefined);
+  }
+
+  async disconnectAll(): Promise<void> {
+    await Promise.all([...this.clients.keys()].map((id) => this.disconnect(id)));
+  }
+
+  async listTools(serverId: string, employeeId: string = SYSTEM_ACTOR): Promise<McpToolInfo[]> {
+    this.authorize(serverId, employeeId);
+    await this.connect(serverId);
+    const r = await this.clients.get(serverId)!.listTools();
+    return r.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  }
+
+  async callTool(serverId: string, tool: string, args: Record<string, unknown> = {}, employeeId: string = SYSTEM_ACTOR, signal?: AbortSignal): Promise<unknown> {
+    this.authorize(serverId, employeeId);
+    await this.connect(serverId);
+    return this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });
+  }
+
+  async health(id: string): Promise<McpHealth> {
+    if (!this.configs.has(id)) return { id, connected: false, error: 'unknown server' };
+    const start = Date.now();
+    try {
+      await this.connect(id);
+      const r = await this.clients.get(id)!.listTools();
+      return { id, connected: true, latencyMs: Date.now() - start, tools: r.tools.length };
+    } catch (e) {
+      this.clients.delete(id);
+      return { id, connected: false, error: (e as Error).message };
+    }
+  }
+}
+
+function getDefaultEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT', 'COMSPEC']) {
+    const v = process.env[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
