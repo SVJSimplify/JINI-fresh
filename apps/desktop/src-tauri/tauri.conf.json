@@ -33,7 +33,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_PUBKEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFQjFENUE0ODU0Q0UzMDUKUldRRjQweUZwTld4THZhcklMb2cxb2x4c3c2RUR0aXFjWjFwZ0s5aUVFSStpOWJaa2lTekJoTzkK",
       "endpoints": ["https://github.com/SVJSimplify/JINI-fresh/releases/latest/download/latest.json"]
     }
   }
