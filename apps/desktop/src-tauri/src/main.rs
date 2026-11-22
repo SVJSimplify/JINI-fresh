@@ -163,6 +163,8 @@ fn kill(core: &Core) {
 fn main() {
     let core = Core::default();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(core.clone())
         .invoke_handler(tauri::generate_handler![core_token, core_paths])
         .setup(|app| {
