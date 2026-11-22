@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { statusLabel } from "./api";
-import { loadCoreToken, saveToken, storedToken, useExtensions, useStatus } from "./hooks";
+import { isTauri, loadCoreToken, saveToken, storedToken, useExtensions, useStatus } from "./hooks";
 import { client } from "./api";
 import { Home } from "./screens/Home";
 import { Agents } from "./screens/Agents";
@@ -29,16 +29,28 @@ export function App() {
 
   useEffect(() => {
     let live = true;
-    void (async () => {
-      const t = (await loadCoreToken()) ?? storedToken();
+    let cur = "";
+    let timer: number | undefined;
+    const tick = async () => {
+      const t = await loadCoreToken();
       if (!live) return;
-      if (t) {
+      if (t && t !== cur) {
+        cur = t;
         saveToken(t);
         client.start(t);
+      } else if (!t && !cur) {
+        const s = storedToken();
+        if (s) {
+          cur = s;
+          client.start(s);
+        }
       }
-    })();
+      if (isTauri()) timer = window.setTimeout(() => void tick(), cur ? 3000 : 500);
+    };
+    void tick();
     return () => {
       live = false;
+      if (timer) window.clearTimeout(timer);
       client.stop();
     };
   }, []);

@@ -1,17 +1,20 @@
-import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import type { AuditEvent, Automation, Employee, Goal } from './contracts.js';
 
 type Table = 'goals' | 'employees' | 'automations';
 
+const { DatabaseSync: Sqlite } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+
 export class Store {
-  readonly db: Database.Database;
+  readonly db: DatabaseSync;
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new Database(path);
-    if (path !== ':memory:') this.db.pragma('journal_mode = WAL');
+    this.db = new Sqlite(path);
+    if (path !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS employees (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
@@ -31,18 +34,18 @@ export class Store {
 
   private get<T>(t: Table | 'memory' | 'settings', key: string): T | undefined {
     const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
-    const r = this.db.prepare(`SELECT data FROM ${t} WHERE ${col}=?`).get(key) as { data: string } | undefined;
+    const r = this.db.prepare(`SELECT data FROM ${t} WHERE ${col}=?`).get(key) as unknown as { data: string } | undefined;
     return r ? (JSON.parse(r.data) as T) : undefined;
   }
 
   private list<T>(t: Table): T[] {
-    const rows = this.db.prepare(`SELECT data FROM ${t} ORDER BY updated DESC, rowid DESC`).all() as { data: string }[];
+    const rows = this.db.prepare(`SELECT data FROM ${t} ORDER BY updated DESC, rowid DESC`).all() as unknown as { data: string }[];
     return rows.map((r) => JSON.parse(r.data) as T);
   }
 
   private del(t: Table | 'memory' | 'settings', key: string): boolean {
     const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
-    return this.db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(key).changes > 0;
+    return Number(this.db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(key).changes) > 0;
   }
 
   saveGoal(g: Goal): void { this.put('goals', g.id, g); }
@@ -64,7 +67,7 @@ export class Store {
   getMemory<T>(key: string): T | undefined { return this.get<T>('memory', key); }
   deleteMemory(key: string): boolean { return this.del('memory', key); }
   listMemory(prefix = ''): { key: string; value: unknown }[] {
-    const rows = this.db.prepare('SELECT key, data FROM memory WHERE key LIKE ? ORDER BY key').all(prefix.replace(/[%_]/g, '') + '%') as { key: string; data: string }[];
+    const rows = this.db.prepare('SELECT key, data FROM memory WHERE key LIKE ? ORDER BY key').all(prefix.replace(/[%_]/g, '') + '%') as unknown as { key: string; data: string }[];
     return rows.map((r) => ({ key: r.key, value: JSON.parse(r.data) }));
   }
 
@@ -78,7 +81,8 @@ export class Store {
   }
 
   listAudit(limit = 100): AuditEvent[] {
-    const rows = this.db.prepare('SELECT id, data FROM audit ORDER BY id DESC LIMIT ?').all(limit) as { id: number; data: string }[];
+    const n = Math.max(1, Math.floor(Number(limit) || 100));
+    const rows = this.db.prepare(`SELECT id, data FROM audit ORDER BY id DESC LIMIT ${n}`).all() as unknown as { id: number; data: string }[];
     return rows.map((r) => ({ ...(JSON.parse(r.data) as AuditEvent), id: r.id }));
   }
 

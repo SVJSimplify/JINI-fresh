@@ -8,3 +8,5 @@ local.properties
 *.log
 .env
 package-lock.json
+apps/desktop/src-tauri/resources/node.exe
+apps/desktop/src-tauri/resources/jini-core.mjs

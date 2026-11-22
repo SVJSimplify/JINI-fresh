@@ -18,11 +18,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install
       - run: npm run typecheck -w @jini/core
       - run: npm test -w @jini/core
       - run: npm run build -w @jini/core
+      - run: npm run bundle -w @jini/core
 
   desktop-web:
     runs-on: ubuntu-latest
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install
       - run: npm run typecheck -w @jini/desktop
       - run: npm run build -w @jini/desktop
@@ -42,10 +43,47 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm install --ignore-scripts
-      - run: npm run build -w @jini/core
+      - run: npm install
+      - run: npm run bundle -w @jini/core
+      - name: Fetch official Node 22 (win-x64) and stage core resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://nodejs.org/dist/latest-v22.x'
+          $sums = (Invoke-WebRequest -UseBasicParsing "$base/SHASUMS256.txt").Content -split "`n"
+          $line = $sums | Where-Object { $_ -match 'node-v[\d.]+-win-x64\.zip\s*$' } | Select-Object -First 1
+          if (-not $line) { throw 'win-x64 zip not listed in SHASUMS256.txt' }
+          $parts = $line.Trim() -split '\s+'
+          $hash = $parts[0]; $name = $parts[1]
+          Invoke-WebRequest -UseBasicParsing "$base/$name" -OutFile $name
+          $actual = (Get-FileHash $name -Algorithm SHA256).Hash
+          if ($actual -ine $hash) { throw "SHA256 mismatch for ${name}: expected $hash got $actual" }
+          Expand-Archive $name -DestinationPath nodedist
+          $res = 'apps/desktop/src-tauri/resources'
+          New-Item -ItemType Directory -Force $res | Out-Null
+          Copy-Item (Get-ChildItem nodedist -Recurse -Filter node.exe | Select-Object -First 1).FullName "$res/node.exe"
+          Copy-Item packages/core/dist-bundle/jini-core.mjs "$res/jini-core.mjs"
+          & "$res/node.exe" --version
+      - name: Smoke test bundled core with bundled node
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $res = (Resolve-Path 'apps/desktop/src-tauri/resources').Path
+          $env:JINI_DATA_DIR = Join-Path $env:RUNNER_TEMP 'jini-smoke'
+          $env:JINI_PORT = '7799'
+          $p = Start-Process -FilePath "$res/node.exe" -ArgumentList "$res/jini-core.mjs" -RedirectStandardOutput smoke.out -RedirectStandardError smoke.err -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 500
+            if ((Test-Path smoke.out) -and ((Get-Content smoke.out -Raw) -match 'JINI_TOKEN=')) { $ok = $true; break }
+            if ($p.HasExited) { break }
+          }
+          Get-Content smoke.out, smoke.err -ErrorAction SilentlyContinue
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $ok) { throw 'bundled core did not start' }
+          if (-not (Test-Path (Join-Path $env:JINI_DATA_DIR 'jini.db'))) { throw 'sqlite db not created in JINI_DATA_DIR' }
       - name: Build NSIS installer
         run: npm run tauri -w @jini/desktop -- build --bundles nsis
       - uses: actions/upload-artifact@v4

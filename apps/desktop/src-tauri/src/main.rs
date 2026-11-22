@@ -20,21 +20,24 @@ fn core_token(core: State<'_, Core>) -> Option<String> {
     core.token.lock().ok().and_then(|t| t.clone())
 }
 
-fn find_server() -> Option<PathBuf> {
+struct Launch {
+    node: PathBuf,
+    script: PathBuf,
+    data: PathBuf,
+}
+
+fn plain(p: PathBuf) -> PathBuf {
+    let t = p.to_string_lossy().into_owned();
+    match t.strip_prefix(r"\\?\") {
+        Some(r) => PathBuf::from(r),
+        None => p,
+    }
+}
+
+fn dev_script() -> Option<PathBuf> {
     let mut dir = std::env::current_dir().ok()?;
     for _ in 0..8 {
-        let p = dir.join("packages").join("core").join("dist").join("server.js");
-        if p.is_file() {
-            return Some(p);
-        }
-        if !dir.pop() {
-            break;
-        }
-    }
-    let exe = std::env::current_exe().ok()?;
-    let mut dir = exe.parent()?.to_path_buf();
-    for _ in 0..8 {
-        let p = dir.join("packages").join("core").join("dist").join("server.js");
+        let p = dir.join("packages").join("core").join("dist").join("bin.js");
         if p.is_file() {
             return Some(p);
         }
@@ -45,9 +48,25 @@ fn find_server() -> Option<PathBuf> {
     None
 }
 
-fn spawn_once(core: &Core, server: &PathBuf) -> bool {
-    let mut cmd = Command::new("node");
-    cmd.arg(server).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null());
+fn resolve(app: &tauri::App) -> Option<Launch> {
+    let data = plain(app.path().app_data_dir().ok()?);
+    let _ = std::fs::create_dir_all(&data);
+    if let Ok(res) = app.path().resource_dir() {
+        let res = plain(res);
+        for base in [res.join("resources"), res] {
+            let node = base.join("node.exe");
+            let script = base.join("jini-core.mjs");
+            if node.is_file() && script.is_file() {
+                return Some(Launch { node, script, data });
+            }
+        }
+    }
+    dev_script().map(|script| Launch { node: PathBuf::from("node"), script, data })
+}
+
+fn spawn_once(core: &Core, l: &Launch) -> bool {
+    let mut cmd = Command::new(&l.node);
+    cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).current_dir(&l.data).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -76,15 +95,14 @@ fn spawn_once(core: &Core, server: &PathBuf) -> bool {
     true
 }
 
-fn supervise(core: Core) {
-    let Some(server) = find_server() else { return };
+fn supervise(core: Core, launch: Launch) {
     thread::spawn(move || {
         let mut backoff = 1u64;
         loop {
             if *core.stop.lock().unwrap() {
                 return;
             }
-            if !spawn_once(&core, &server) {
+            if !spawn_once(&core, &launch) {
                 thread::sleep(Duration::from_secs(5));
                 continue;
             }
@@ -129,7 +147,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![core_token])
         .setup(|app| {
             let c = app.state::<Core>().inner().clone();
-            supervise(c);
+            if let Some(l) = resolve(app) {
+                supervise(c, l);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
