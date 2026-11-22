@@ -92,4 +92,15 @@ describe('workforce', () => {
     expect(w.get(e.id)!.stats).toEqual({ done: 1, failed: 1 });
     expect(w.get(e.id)!.status).toBe('idle');
   });
+
+  it('finds employees by name case-insensitively and removes them', () => {
+    const w = new Workforce(new Store(':memory:'), new TaskQueue({ concurrency: 1 }));
+    const e = w.create({ name: 'Researcher', role: 'research' });
+    expect(w.findByName('researcher')?.id).toBe(e.id);
+    expect(w.findByName('RESEARCHER')?.id).toBe(e.id);
+    expect(w.findByName('search')).toBeUndefined();
+    expect(w.findByName('nobody')).toBeUndefined();
+    expect(w.remove(e.id)).toBe(true);
+    expect(w.findByName('researcher')).toBeUndefined();
+  });
 });

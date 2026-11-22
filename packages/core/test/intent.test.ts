@@ -8,6 +8,8 @@ describe('intent rules', () => {
     ['every morning at 8 summarize my news', 'automation'],
     ['remind me daily at 9:30 to stretch', 'automation'],
     ['create an employee that triages my inbox', 'create_employee'],
+    ['delete agent Researcher', 'delete_employee'],
+    ['remove the research employee', 'delete_employee'],
     ['open spotify', 'open_app'],
     ['go to https://example.com', 'browse'],
     ['install the pdf skill', 'install_capability'],
@@ -21,6 +23,16 @@ describe('intent rules', () => {
     const a = ruleIntent('remind me every evening at 6 to call mom');
     expect(JSON.parse(a.entities.schedule!)).toEqual({ kind: 'daily', hour: 18, minute: 0 });
     expect(ruleIntent('schedule something later').needsClarification).toBe(true);
+  });
+
+  it('routes delete requests before research and extracts the agent name', () => {
+    const a = ruleIntent('delete agent Researcher');
+    expect(a.intent).toBe('delete_employee');
+    expect(a.entities.name).toBe('Researcher');
+    const b = ruleIntent('remove the research employee');
+    expect(b.intent).toBe('delete_employee');
+    expect(b.intent).not.toBe('research');
+    expect(b.entities.name).toBe('research');
   });
 
   it('uses LLM json when available and falls back on bad output', async () => {

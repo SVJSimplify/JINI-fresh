@@ -390,6 +390,11 @@ export class Jini extends EventEmitter {
         mk(`Open ${url}`, 'browse.open', `Open ${url} in the default browser`, { url });
         return { steps };
       }
+      case 'delete_employee': {
+        if (!e.name) return { steps, question: 'Which agent should I delete?' };
+        mk(`Delete agent ${e.name}`, 'employee.remove', `Delete agent ${e.name}`, { name: e.name });
+        return { steps };
+      }
       case 'create_employee': {
         const role = e.role || 'general assistant';
         const name = e.name || `${titleCase(role.split(/\s+/).slice(0, 2).join(' '))} Agent`;
@@ -442,13 +447,15 @@ export class Jini extends EventEmitter {
   }
 
   private async runStep(goal: Goal, step: PlanStep, data: RunData, text: string, signal?: AbortSignal): Promise<void> {
-    const decision = await this.broker.request(step.action, step.employeeId ?? 'jini');
-    goal.decisions.push(`${step.action.type}: ${decision.approved ? 'approved' : 'denied'} (${decision.risk}${decision.reason ? `, ${decision.reason}` : ''})`);
-    if (!decision.approved) {
-      step.status = 'denied';
-      step.error = decision.reason;
-      this.emitEvent({ type: 'step.finished', goalId: goal.id, step: { ...step } });
-      return;
+    if (step.action.type !== 'employee.remove') {
+      const decision = await this.broker.request(step.action, step.employeeId ?? 'jini');
+      goal.decisions.push(`${step.action.type}: ${decision.approved ? 'approved' : 'denied'} (${decision.risk}${decision.reason ? `, ${decision.reason}` : ''})`);
+      if (!decision.approved) {
+        step.status = 'denied';
+        step.error = decision.reason;
+        this.emitEvent({ type: 'step.finished', goalId: goal.id, step: { ...step } });
+        return;
+      }
     }
     step.status = 'running';
     goal.activeWorkers = [...goal.activeWorkers, step.title];
@@ -545,6 +552,17 @@ export class Jini extends EventEmitter {
         const emp: Employee = this.workforce.create({ name: String(p.name), role: String(p.role), instructions: `You are ${String(p.name)}, responsible for: ${String(p.role)}.`, skills: (p.skills as string[]) ?? [] });
         this.emitEvent({ type: 'employee.created', employee: emp });
         return `Created employee ${emp.name} (${emp.role}).`;
+      }
+      case 'employee.remove': {
+        const name = String(p.name);
+        const emp = this.workforce.findByName(name);
+        if (!emp) throw new Error(`No agent named ${name}`);
+        const decision = await this.broker.request({ type: 'employee.remove', description: `Delete agent ${emp.name}`, params: { id: emp.id, name: emp.name } }, 'jini');
+        goal.decisions.push(`employee.remove: ${decision.approved ? 'approved' : 'denied'} (${decision.risk}, ${decision.reason})`);
+        if (!decision.approved) throw new Error(`deleting ${emp.name} was not approved (${decision.reason})`);
+        if (!this.workforce.remove(emp.id)) throw new Error(`agent ${emp.name} could not be removed`);
+        this.emitEvent({ type: 'employee.removed', id: emp.id });
+        return `Deleted agent ${emp.name}`;
       }
       case 'automation.create': {
         const a: Automation = this.scheduler.create({ name: String(p.name), schedule: p.schedule as Automation['schedule'], action: p.action as AutomationAction });
