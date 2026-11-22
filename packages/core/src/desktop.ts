@@ -512,12 +512,12 @@ export class DesktopController {
 
   async apps(actor = 'jini'): Promise<DesktopApp[]> {
     const r = await this.run({ cmd: 'apps' }, actor);
-    return r.ok ? ((r.result as { apps?: DesktopApp[] }).apps ?? []) : [];
+    return r.ok ? ((r.result as DesktopApp[] | null) ?? []) : [];
   }
 
   async windows(actor = 'jini'): Promise<DesktopWindow[]> {
     const r = await this.run({ cmd: 'windows' }, actor);
-    return r.ok ? ((r.result as { windows?: DesktopWindow[] }).windows ?? []) : [];
+    return r.ok ? ((r.result as DesktopWindow[] | null) ?? []) : [];
   }
 
   async run(command: DesktopCommand, actor = 'jini'): Promise<DesktopResult> {

@@ -61,6 +61,7 @@ class JiniViewModel(app: Application) : AndroidViewModel(app) {
         connect()
     }
 
+    @JvmName("switchRelay")
     fun setUseRelay(v: Boolean) {
         val on = v && pairing != null
         useRelay = on
