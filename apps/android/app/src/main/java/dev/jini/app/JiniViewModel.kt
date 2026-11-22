@@ -1,6 +1,7 @@
 package dev.jini.app
 
 import android.app.Application
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +15,7 @@ import kotlinx.serialization.json.put
 
 class JiniViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
-    private val client = CoreClient()
+    private val client = CoreClient(viewModelScope)
 
     var link by mutableStateOf(LinkState.Disconnected)
         private set
@@ -30,6 +31,13 @@ class JiniViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var mindGoalId by mutableStateOf<String?>(null)
         private set
+    var pairing by mutableStateOf<PairedDesktop?>(null)
+        private set
+    var useRelay by mutableStateOf(false)
+        private set
+
+    val relayActive: Boolean get() = useRelay && pairing != null
+    val linkMode: String get() = if (relayActive) "RELAY" else "LOCAL"
 
     val transcript = mutableStateListOf<Msg>()
     val goals = mutableStateListOf<Item>()
@@ -38,33 +46,89 @@ class JiniViewModel(app: Application) : AndroidViewModel(app) {
     val audit = mutableStateListOf<Item>()
 
     init {
-        viewModelScope.launch { client.state.collect { s -> link = s; if (s == LinkState.Connected) refresh() } }
+        pairing = prefs.loadPairing()
+        useRelay = prefs.useRelay && pairing != null
+        viewModelScope.launch { client.state.collect { st -> link = st; if (st == LinkState.Connected) refresh() } }
         viewModelScope.launch { client.lastError.collect { linkError = it } }
-        if (target().isNotBlank()) connect()
+        if (relayActive || prefs.coreUrl.isNotBlank()) connect()
     }
 
-    private fun target(): String = prefs.coreUrl.ifBlank { prefs.relayUrl }
-
-    fun saveConnection(core: String, relay: String, token: String) {
+    fun saveConnection(core: String, token: String) {
         prefs.coreUrl = core.trim()
-        prefs.relayUrl = relay.trim()
         prefs.token = token.trim()
+        useRelay = false
+        prefs.useRelay = false
         connect()
     }
 
+    fun setUseRelay(v: Boolean) {
+        val on = v && pairing != null
+        useRelay = on
+        prefs.useRelay = on
+        connect()
+    }
+
+    fun pairFromQr(qr: String): Boolean {
+        val rec = Pairings.fromQr(qr)
+        if (rec == null) {
+            notice = "Not a valid Jini pairing code"
+            return false
+        }
+        if (!prefs.savePairing(rec)) {
+            notice = "Secure storage unavailable; pairing was not saved"
+            return false
+        }
+        pairing = rec
+        setUseRelay(true)
+        return true
+    }
+
+    fun unpair() {
+        client.close()
+        prefs.savePairing(null)
+        pairing = null
+        useRelay = false
+        prefs.useRelay = false
+        clearData()
+        notice = "Unpaired. Also revoke this device on the desktop."
+    }
+
+    private fun onPaired() {
+        val rec = pairing?.copy(code = null) ?: return
+        if (prefs.savePairing(rec)) pairing = rec
+    }
+
+    private fun onRevoked() {
+        prefs.savePairing(null)
+        pairing = null
+        useRelay = false
+        prefs.useRelay = false
+        clearData()
+        notice = "The desktop revoked this device. Pair again to reconnect."
+    }
+
     fun connect() {
-        val t = target()
-        if (t.isBlank()) {
-            notice = "Set a core or relay URL in Settings"
+        val rec = pairing
+        if (useRelay && rec != null) {
+            client.connectRelay(rec, Build.MODEL ?: "Android", ::onPaired, ::onRevoked)
             return
         }
-        client.connect(t, prefs.token.ifBlank { null })
+        val url = prefs.coreUrl
+        if (url.isBlank()) {
+            notice = "Pair with a desktop or set a core URL in LINK"
+            return
+        }
+        client.connectDirect(url, prefs.token.ifBlank { null })
+    }
+
+    private fun clearData() {
+        goals.clear(); employees.clear(); automations.clear(); audit.clear()
+        provider = null; mind = null; mindGoalId = null
     }
 
     fun disconnect() {
         client.close()
-        goals.clear(); employees.clear(); automations.clear(); audit.clear()
-        provider = null; mind = null; mindGoalId = null
+        clearData()
     }
 
     private fun fill(list: MutableList<Item>, items: List<Item>) {
