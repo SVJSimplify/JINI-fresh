@@ -117,13 +117,57 @@ jobs:
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           if (-not $ok) { throw 'bundled core did not start' }
           if (-not (Test-Path (Join-Path $env:JINI_DATA_DIR 'jini.db'))) { throw 'sqlite db not created in JINI_DATA_DIR' }
+      - name: Prepare build config (version from run number, updater signing)
+        id: prep
+        shell: pwsh
+        env:
+          SIGN_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = 'apps/desktop/src-tauri/tauri.conf.json'
+          $c = Get-Content $p -Raw | ConvertFrom-Json
+          $c.version = "0.1.$env:GITHUB_RUN_NUMBER"
+          $signed = [bool]$env:SIGN_KEY
+          if (-not $signed) { $c.bundle.createUpdaterArtifacts = $false }
+          [IO.File]::WriteAllText((Resolve-Path $p).Path, ($c | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=$($signed.ToString().ToLower())"
+          if (-not $signed) { Write-Output '::notice::TAURI_SIGNING_PRIVATE_KEY secret not set: building unsigned without updater artifacts; release and latest.json skipped' }
       - name: Build NSIS installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -w @jini/desktop -- build --bundles nsis
       - uses: actions/upload-artifact@v4
         with:
           name: jini-windows-installer
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+      - name: Stage updater release metadata (latest.json)
+        id: upd
+        if: steps.prep.outputs.signed == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2') && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "0.1.$env:GITHUB_RUN_NUMBER"
+          $dir = 'apps/desktop/src-tauri/target/release/bundle/nsis'
+          $exe = Get-ChildItem $dir -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'NSIS installer not found' }
+          $sigFile = "$($exe.FullName).sig"
+          if (-not (Test-Path $sigFile)) { throw "updater signature missing: $sigFile" }
+          $sig = (Get-Content $sigFile -Raw).Trim()
+          $url = "https://github.com/SVJSimplify/JINI-fresh/releases/download/v$ver/$($exe.Name)"
+          $doc = [ordered]@{
+            version = $ver
+            notes = "Jini $ver"
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{ 'windows-x86_64' = [ordered]@{ signature = $sig; url = $url } }
+          }
+          $json = $doc | ConvertTo-Json -Depth 5
+          $out = Join-Path $env:RUNNER_TEMP 'latest.json'
+          [IO.File]::WriteAllText($out, $json, (New-Object System.Text.UTF8Encoding $false))
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "exe=$($exe.FullName)"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "sig=$sigFile"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "json=$out"
       - name: Publish installer release
         if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2') && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
@@ -133,6 +177,19 @@ jobs:
           name: Jini ${{ github.ref == 'refs/heads/main' && 'build' || 'jarvis-v2 build' }} ${{ github.run_number }}
           prerelease: true
           files: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+      - name: Publish updater release v0.1.N
+        if: steps.upd.outputs.exe != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Jini 0.1.${{ github.run_number }}
+          prerelease: false
+          make_latest: true
+          files: |
+            ${{ steps.upd.outputs.exe }}
+            ${{ steps.upd.outputs.sig }}
+            ${{ steps.upd.outputs.json }}
 
   android:
     runs-on: ubuntu-latest
