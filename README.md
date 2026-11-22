@@ -67,6 +67,7 @@ Implemented:
 - Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
 - UI extensions: generated sandboxed tabs with versioning and rollback
 - Desktop HUD with Browser, Desktop, Devices and Extensions screens; fonts are bundled locally
+- Desktop self-update: checks GitHub Releases on startup and offers a signed installer in the HUD
 - Android app: HUD, Agents, Tasks, Visual, Settings, relay pairing with encrypted transport
 - CI for core, extension, desktop web, Windows installer and Android
 
@@ -88,7 +89,18 @@ Phone pairing:
 
 Core environment: `JINI_PORT`, `JINI_DATA_DIR`, `JINI_SKILLS`, `JINI_CLOUDFLARED` (path to cloudflared, set by the desktop app), `JINI_PAIR_PORT`, `JINI_EXTENSION_DIR`.
 
-Prerelease installers are published from `main` (tag `build-N`) and from `feat/jarvis-v2` (tag `jarvis-v2-build-N`).
+Prerelease installers are published from `main` (tag `build-N`) and from `feat/jarvis-v2` (tag `jarvis-v2-build-N`). Stable releases `v0.1.N` carry the signed installer and `latest.json` that the desktop updater reads.
+
+## Updating Jini
+
+Run the new setup `.exe` from the latest release to upgrade Jini. Jini also checks for updates on startup and in the HUD: when a newer version exists, the bar at the top offers UPDATE NOW, which downloads the signed installer, installs it and restarts.
+
+Maintainer one-time setup for signed updates:
+1. Generate a signing key: `npx @tauri-apps/cli signer generate -w ~/.tauri/jini.key`
+2. Paste the printed public key into `apps/desktop/src-tauri/tauri.conf.json` in place of `REPLACE_WITH_PUBKEY` (`plugins.updater.pubkey`).
+3. Add the secrets: `gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/jini.key` and `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+Without the signing secret CI still builds the installer but skips the release and `latest.json`.
 
 ## License
 
