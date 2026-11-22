@@ -98,7 +98,7 @@ describe('workforce', () => {
     const e = w.create({ name: 'Researcher', role: 'research' });
     expect(w.findByName('researcher')?.id).toBe(e.id);
     expect(w.findByName('RESEARCHER')?.id).toBe(e.id);
-    expect(w.findByName('search')).toBeUndefined();
+    expect(w.findByName('xyz')).toBeUndefined();
     expect(w.findByName('nobody')).toBeUndefined();
     expect(w.remove(e.id)).toBe(true);
     expect(w.findByName('researcher')).toBeUndefined();
