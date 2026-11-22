@@ -6,6 +6,7 @@ import { voice } from "./voice";
 import { Icon } from "./components/Icon";
 import { Strip } from "./components/Strip";
 import { Approval } from "./components/Approval";
+import { UpdateBar } from "./components/UpdateBar";
 import { Home } from "./screens/Home";
 import { Agents } from "./screens/Agents";
 import { Tasks } from "./screens/Tasks";
@@ -111,6 +112,7 @@ export function App() {
         {TAIL.map((n) => item(n, n.id))}
       </nav>
       <div className="stage">
+        <UpdateBar />
         <Strip />
         <main className={`main ${tab === "home" ? "bleed" : ""}`}>
           <div className="pane" hidden={tab !== "home"}>
