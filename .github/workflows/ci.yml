@@ -25,6 +25,16 @@ jobs:
       - run: npm run build -w @jini/core
       - run: npm run bundle -w @jini/core
 
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: for f in apps/browser-extension/*.js; do node --check "$f"; done
+      - run: node -e "JSON.parse(require('fs').readFileSync('apps/browser-extension/manifest.json','utf8'))"
+
   desktop-web:
     runs-on: ubuntu-latest
     steps:
@@ -65,6 +75,12 @@ jobs:
           New-Item -ItemType Directory -Force $res | Out-Null
           Copy-Item (Get-ChildItem nodedist -Recurse -Filter node.exe | Select-Object -First 1).FullName "$res/node.exe"
           Copy-Item packages/core/dist-bundle/jini-core.mjs "$res/jini-core.mjs"
+          $nodeRoot = (Get-ChildItem nodedist -Directory | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force "$res/node_modules" | Out-Null
+          Copy-Item "$nodeRoot/node_modules/npm" "$res/node_modules/npm" -Recurse -Force
+          if (-not (Test-Path "$res/node_modules/npm/bin/npm-cli.js")) { throw 'npm-cli.js missing from staged resources' }
+          Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
+          if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
       - name: Smoke test bundled core with bundled node
         shell: pwsh
@@ -92,11 +108,12 @@ jobs:
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
       - name: Publish installer release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2') && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: Jini build ${{ github.run_number }}
+          tag_name: ${{ github.ref == 'refs/heads/main' && format('build-{0}', github.run_number) || format('jarvis-v2-build-{0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          name: Jini ${{ github.ref == 'refs/heads/main' && 'build' || 'jarvis-v2 build' }} ${{ github.run_number }}
           prerelease: true
           files: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
 

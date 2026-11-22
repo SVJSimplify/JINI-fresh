@@ -1,0 +1,29 @@
+:root{--bg:#04080f;--panel:#07121c;--line:#0b3a4a;--cyan:#00e5ff;--dim:#4aa3b3;--warn:#ffb020;--bad:#ff4d6a}
+*{box-sizing:border-box}
+body{margin:0;width:320px;background:radial-gradient(circle at 50% -20%,#082433,var(--bg) 70%);color:var(--cyan);font:12px/1.4 "Segoe UI",system-ui,sans-serif}
+main{padding:16px}
+header{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+h1{margin:0;font-size:14px;letter-spacing:.3em;font-weight:600}
+.state{margin:2px 0 0;font-size:11px;letter-spacing:.2em;color:var(--dim)}
+.ring{width:34px;height:34px;border-radius:50%;border:2px solid var(--dim);box-shadow:0 0 0 3px #04080f,0 0 14px #00e5ff22;position:relative;flex:none}
+.ring::after{content:"";position:absolute;inset:8px;border-radius:50%;background:var(--dim)}
+.ring.on{border-color:var(--cyan);box-shadow:0 0 0 3px #04080f,0 0 18px #00e5ff88}
+.ring.on::after{background:var(--cyan);animation:pulse 2s ease-in-out infinite}
+.ring.wait{border-color:var(--warn)}
+.ring.wait::after{background:var(--warn)}
+.ring.bad{border-color:var(--bad)}
+.ring.bad::after{background:var(--bad)}
+@keyframes pulse{50%{opacity:.35}}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.grid div{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px}
+.k{display:block;font-size:9px;letter-spacing:.2em;color:var(--dim)}
+.v{display:block;margin-top:2px;font-size:13px}
+label{display:block;font-size:9px;letter-spacing:.2em;color:var(--dim);margin-bottom:4px}
+input{width:100%;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:4px;color:var(--cyan);font:12px ui-monospace,Consolas,monospace;outline:none}
+input:focus{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan)}
+.row{display:flex;gap:8px;margin-top:10px}
+button{flex:1;padding:8px;border:1px solid var(--cyan);background:#00e5ff1a;color:var(--cyan);border-radius:4px;font-size:10px;letter-spacing:.15em;cursor:pointer}
+button:hover{background:#00e5ff33}
+button.ghost{flex:none;border-color:var(--line);color:var(--dim);background:transparent}
+.msg{min-height:16px;margin:10px 0 0;font-size:11px;color:var(--dim)}
+.msg.err{color:var(--bad)}
