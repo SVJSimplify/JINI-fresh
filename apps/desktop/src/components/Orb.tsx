@@ -96,7 +96,7 @@ export function Orb({ state }: { state: OrbState }) {
           <circle r="128" fill="none" stroke="var(--amber)" strokeWidth="2" pathLength="360" strokeDasharray="70 290" />
         </g>
         <path ref={glow} className="wave-glow" fill="none" stroke="var(--cyan)" strokeWidth="5" opacity="0.18" />
-        <path ref={wave} className="wave" fill="rgba(57,213,255,0.05)" stroke="var(--cyan)" strokeWidth="1.2" strokeLinejoin="round" />
+        <path ref={wave} className="wave" fill="color-mix(in srgb, var(--accent) 5%, transparent)" stroke="var(--cyan)" strokeWidth="1.2" strokeLinejoin="round" />
         <g className="ring r4">
           <circle r="80" fill="none" stroke="var(--cyan-dim)" strokeWidth="1" pathLength="360" strokeDasharray="2 6" />
           {blades.map((i) => (
