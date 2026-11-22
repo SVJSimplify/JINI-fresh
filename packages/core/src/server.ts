@@ -6,7 +6,7 @@ import type { Jini } from './orchestrator.js';
 import { Pairing } from './pairing.js';
 import { Tunnel } from './tunnel.js';
 import type { DesktopCommand } from './desktop.js';
-import { getKindConfig, listModels, type ProviderKind } from './llm.js';
+import { getKindConfig, listModels, maskKey, type ProviderKind } from './llm.js';
 import { toMindMap } from './visual.js';
 
 export interface ServerOptions {
@@ -98,6 +98,10 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     const total = totalmem();
     return { cpu: dt > 0 ? Math.max(0, Math.min(100, Math.round((1 - di / dt) * 100))) : 0, ram: total > 0 ? (total - freemem()) / total : 0 };
   };
+  const kindInfo = (k: ProviderKind) => {
+    const s = getKindConfig(jini.store, k);
+    return { configured: Boolean(s?.apiKey), baseUrl: s?.baseUrl ?? '', model: s?.model ?? '', apiKeyMasked: maskKey(s?.apiKey ?? '') };
+  };
 
   const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined }),
@@ -126,7 +130,16 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'skills.list': () => jini.skills.list().map(({ name, description }) => ({ name, description })),
     'mcp.list': () => jini.mcp.list(),
     'provider.get': () => jini.getProviderConfig(),
-    'provider.set': (p) => jini.setProviderConfig({ kind: p.kind as never, baseUrl: p.baseUrl as string, apiKey: p.apiKey as string, model: p.model as string }),
+    'provider.set': (p) => {
+      const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compatible';
+      const saved = getKindConfig(jini.store, kind);
+      const apiKey = typeof p.apiKey === 'string' && p.apiKey ? p.apiKey : (saved?.apiKey ?? '');
+      return jini.setProviderConfig({ kind, baseUrl: String(p.baseUrl ?? ''), apiKey, model: String(p.model ?? '') });
+    },
+    'provider.kinds': () => {
+      const active = jini.getProviderConfig();
+      return { active: active.configured && active.kind ? active.kind : null, kinds: { 'openai-compatible': kindInfo('openai-compatible'), anthropic: kindInfo('anthropic') } };
+    },
     'provider.models': (p) => {
       const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compatible';
       const saved = getKindConfig(jini.store, kind);

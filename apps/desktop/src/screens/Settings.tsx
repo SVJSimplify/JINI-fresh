@@ -1,82 +1,179 @@
-import { useEffect, useState } from "react";
-import { client, statusLabel, type ProviderKind } from "../api";
-import { isTauri, loadCoreToken, saveToken, storedToken, useStatus } from "../hooks";
+import { useEffect, useState, type FormEvent } from "react";
+import { client, statusLabel, type ProviderKind, type ProviderKindInfo } from "../api";
+import { loadCoreToken, saveToken, storedToken, useStatus } from "../hooks";
 import { Panel } from "../components/ui";
 import { setPrefs, usePrefs } from "../prefs";
 import { useVoice } from "../voice";
+import "./settings.css";
 
 export function connect(token: string) {
   client.start(token);
+}
+
+const KINDS: { value: ProviderKind; label: string }[] = [
+  { value: "openai-compatible", label: "OpenAI style" },
+  { value: "anthropic", label: "Anthropic" }
+];
+
+const EMPTY: ProviderKindInfo = { configured: false, baseUrl: "", model: "", apiKeyMasked: "" };
+
+const NO_KINDS: Record<ProviderKind, ProviderKindInfo> = { "openai-compatible": EMPTY, anthropic: EMPTY };
+
+type SaveState = "idle" | "saving" | "saved" | "error";
+
+function pick(k: ProviderKind, from: Record<ProviderKind, ProviderKindInfo>) {
+  return { kind: k, baseUrl: from[k].baseUrl, model: from[k].model };
 }
 
 export function Settings() {
   const s = useStatus();
   const prefs = usePrefs();
   const vs = useVoice();
+  const on = s === "connected";
   const [token, setToken] = useState(storedToken());
+  const [connMsg, setConnMsg] = useState("");
+  const [kinds, setKinds] = useState<Record<ProviderKind, ProviderKindInfo>>(NO_KINDS);
   const [kind, setKind] = useState<ProviderKind>("openai-compatible");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [masked, setMasked] = useState("");
-  const [msg, setMsg] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsErr, setModelsErr] = useState("");
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveMsg, setSaveMsg] = useState("");
 
   useEffect(() => {
-    if (s !== "connected") return;
+    if (!on) return;
     let live = true;
     client
-      .providerGet()
-      .then((p) => {
+      .providerKinds()
+      .then((r) => {
         if (!live) return;
+        setKinds(r.kinds);
+        const p = pick(r.active ?? "openai-compatible", r.kinds);
         setKind(p.kind);
         setBaseUrl(p.baseUrl);
         setModel(p.model);
-        setMasked(p.apiKeyMasked);
       })
-      .catch((e: Error) => live && setMsg(`provider.get: ${e.message}`));
+      .catch((e: Error) => {
+        if (live) setSaveMsg(`Could not load provider: ${e.message}`);
+      });
     return () => {
       live = false;
     };
-  }, [s]);
+  }, [on]);
 
-  const link = () => {
-    saveToken(token.trim());
-    connect(token.trim());
+  useEffect(() => {
+    if (saveState !== "saved") return;
+    const t = window.setTimeout(() => setSaveState("idle"), 2500);
+    return () => window.clearTimeout(t);
+  }, [saveState]);
+
+  const touch = () => {
+    if (saveState !== "saving") setSaveState("idle");
   };
 
-  const auto = async () => {
-    const t = await loadCoreToken();
-    if (t) {
+  const switchKind = (k: ProviderKind) => {
+    const p = pick(k, kinds);
+    setKind(p.kind);
+    setBaseUrl(p.baseUrl);
+    setModel(p.model);
+    setApiKey("");
+    setModels([]);
+    setModelsErr("");
+    setSaveState("idle");
+    setSaveMsg("");
+  };
+
+  const connectSaved = async () => {
+    setConnMsg("");
+    try {
+      const t = await loadCoreToken();
+      if (!t) {
+        setConnMsg("Could not find the local core. Start Jini, then try again.");
+        return;
+      }
       setToken(t);
       saveToken(t);
       connect(t);
-    } else setMsg("No token from local core.");
-  };
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setMsg("");
-    try {
-      await client.providerSet({ kind, baseUrl: baseUrl.trim(), apiKey, model: model.trim() });
-      setApiKey("");
-      const p = await client.providerGet();
-      setMasked(p.apiKeyMasked);
-      setMsg("Provider saved.");
-    } catch (x) {
-      setMsg(`provider.set: ${(x as Error).message}`);
+    } catch (e) {
+      setConnMsg(`Connect failed: ${(e as Error).message}`);
     }
   };
 
-  const on = s === "connected";
+  const connectWithToken = () => {
+    const t = token.trim();
+    if (!t) return;
+    setConnMsg("");
+    saveToken(t);
+    connect(t);
+  };
+
+  const loadModels = async () => {
+    setLoadingModels(true);
+    setModelsErr("");
+    try {
+      const list = await client.providerModels({ kind, baseUrl: baseUrl.trim(), apiKey: apiKey.trim() });
+      setModels(list);
+      if (list.length === 0) setModelsErr("No models found. Type a model name.");
+    } catch (x) {
+      setModels([]);
+      setModelsErr((x as Error).message);
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaveState("saving");
+    setSaveMsg("");
+    try {
+      await client.providerSet({ kind, baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), model: model.trim() });
+      setApiKey("");
+      setSaveState("saved");
+      const r = await client.providerKinds();
+      setKinds(r.kinds);
+    } catch (x) {
+      setSaveState("error");
+      setSaveMsg((x as Error).message);
+    }
+  };
+
+  const info = kinds[kind];
+  const modelOptions = model && !models.includes(model) ? [model, ...models] : models;
 
   return (
     <div className="stack">
-      <Panel title="CORE LINK" right={<span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>}>
-        <div className="row">
-          <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Pairing token" autoComplete="off" aria-label="Pairing token" />
-          <button className="btn primary" onClick={link} disabled={!token.trim()}>CONNECT</button>
-          {isTauri() && <button className="btn" onClick={auto}>USE LOCAL CORE</button>}
-          <button className="btn" onClick={() => client.stop()} disabled={s === "disconnected"}>DISCONNECT</button>
+      <Panel title="CONNECTION" right={<span className={`set-pill ${on ? "ok" : "off"}`}>{statusLabel[s]}</span>}>
+        <div className="set-body">
+          {on ? (
+            <div className="set-row">
+              <div className="set-txt">
+                <strong className="set-h">Connected to local core</strong>
+                <span className="set-sub">Jini is linked on this computer.</span>
+              </div>
+              <button type="button" className="btn danger" onClick={() => client.stop()}>Disconnect</button>
+            </div>
+          ) : (
+            <div className="set-row">
+              <div className="set-txt">
+                <strong className="set-h">Not connected</strong>
+                <span className="set-sub">Connect to the local core to change settings.</span>
+              </div>
+              <button type="button" className="btn primary" onClick={connectSaved}>Connect</button>
+            </div>
+          )}
+          {connMsg && <div className="set-err" role="alert">{connMsg}</div>}
+          <details className="set-adv">
+            <summary>Advanced</summary>
+            <div className="row set-adv-row">
+              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Pairing token" autoComplete="off" aria-label="Pairing token" />
+              <button type="button" className="btn" onClick={connectWithToken} disabled={!token.trim()}>Connect with token</button>
+            </div>
+          </details>
         </div>
       </Panel>
       <Panel title="VOICE">
@@ -104,32 +201,65 @@ export function Settings() {
         </div>
       </Panel>
       <Panel title="LLM PROVIDER">
-        <form className="form" onSubmit={save}>
-          <label>
-            <span className="dim mono small">KIND</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as ProviderKind)} disabled={!on}>
-              <option value="openai-compatible">openai-compatible</option>
-              <option value="anthropic">anthropic</option>
-            </select>
-          </label>
-          <label>
-            <span className="dim mono small">BASE URL</span>
-            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} disabled={!on} placeholder="https://api.example.com/v1" />
-          </label>
-          <label>
-            <span className="dim mono small">API KEY {masked && <em className="mono">({masked})</em>}</span>
-            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} disabled={!on} autoComplete="off" placeholder={masked ? "Leave blank to keep current" : "API key"} />
-          </label>
-          <label>
-            <span className="dim mono small">MODEL</span>
-            <input value={model} onChange={(e) => setModel(e.target.value)} disabled={!on} placeholder="model id" />
-          </label>
-          <div className="row">
-            <button className="btn primary" disabled={!on}>SAVE PROVIDER</button>
-            {!on && <span className="dim mono small">Connect to the core to edit.</span>}
+        <form className="set-body set-form" onSubmit={save}>
+          <div className="seg" role="radiogroup" aria-label="Provider type">
+            {KINDS.map((k) => (
+              <button
+                key={k.value}
+                type="button"
+                role="radio"
+                aria-checked={kind === k.value}
+                className={`seg-btn${kind === k.value ? " on" : ""}`}
+                onClick={() => switchKind(k.value)}
+                disabled={!on}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="set-field">
+            <label htmlFor="pv-url" className="set-lbl">BASE URL</label>
+            <input id="pv-url" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); touch(); }} disabled={!on} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} />
+          </div>
+
+          <div className="set-field">
+            <label htmlFor="pv-key" className="set-lbl">API KEY</label>
+            <div className="key-wrap">
+              <input id="pv-key" type={showKey ? "text" : "password"} value={apiKey} onChange={(e) => { setApiKey(e.target.value); touch(); }} disabled={!on} autoComplete="off" spellCheck={false} placeholder={info.configured ? "Saved. Type to replace" : "Paste your API key"} />
+              <button type="button" className="btn key-toggle" onClick={() => setShowKey((v) => !v)} aria-pressed={showKey} disabled={!on}>{showKey ? "Hide" : "Show"}</button>
+            </div>
+            {info.configured && <span className="set-sub mono">Saved key: {info.apiKeyMasked}</span>}
+          </div>
+
+          <div className="set-field">
+            <div className="set-lbl-row">
+              <label htmlFor="pv-model" className="set-lbl">MODEL</label>
+              <button type="button" className="btn icon-btn" onClick={loadModels} disabled={!on || loadingModels} aria-label="Refresh model list" title="Refresh model list">
+                <span aria-hidden="true" className={loadingModels ? "spin" : undefined}>&#x21bb;</span>
+              </button>
+            </div>
+            {modelOptions.length > 0 ? (
+              <select id="pv-model" value={model} onChange={(e) => { setModel(e.target.value); touch(); }} disabled={!on}>
+                {!model && <option value="">Choose a model</option>}
+                {modelOptions.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            ) : (
+              <input id="pv-model" value={model} onChange={(e) => { setModel(e.target.value); touch(); }} disabled={!on} placeholder="Model name" autoComplete="off" spellCheck={false} />
+            )}
+            {modelsErr && <span className="set-err" role="alert">{modelsErr}</span>}
+          </div>
+
+          <div className="set-actions">
+            <button type="submit" className={`btn primary save-btn${saveState === "saved" ? " saved" : ""}`} disabled={!on || saveState === "saving"}>
+              {saveState === "saving" ? "Saving..." : saveState === "saved" ? "Saved" : "Save provider"}
+            </button>
+            {!on && <span className="set-sub">Connect to the local core to edit.</span>}
           </div>
         </form>
-        {msg && <div className="mono small amber">{msg}</div>}
+        {saveMsg && <div className="set-err" role="alert">{saveMsg}</div>}
       </Panel>
     </div>
   );

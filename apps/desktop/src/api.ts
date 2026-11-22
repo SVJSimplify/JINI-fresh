@@ -10,6 +10,8 @@ export type RpcMethod =
   | "mindmap"
   | "provider.get"
   | "provider.set"
+  | "provider.kinds"
+  | "provider.models"
   | "permission.respond"
   | "system.stats"
   | "browser.status"
@@ -208,11 +210,29 @@ export interface ProviderInfo {
   apiKeyMasked: string;
 }
 
+export interface ProviderKindInfo {
+  configured: boolean;
+  baseUrl: string;
+  model: string;
+  apiKeyMasked: string;
+}
+
+export interface ProviderKindsInfo {
+  active: ProviderKind | null;
+  kinds: Record<ProviderKind, ProviderKindInfo>;
+}
+
 export interface ProviderSetParams {
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;
   model: string;
+}
+
+export interface ProviderModelsParams {
+  kind: ProviderKind;
+  baseUrl: string;
+  apiKey: string;
 }
 
 const URL_DEFAULT = "ws://127.0.0.1:7777";
@@ -379,8 +399,14 @@ export class JiniClient {
   providerGet() {
     return this.call<ProviderInfo>("provider.get");
   }
+  providerKinds() {
+    return this.call<ProviderKindsInfo>("provider.kinds", undefined, 15000);
+  }
   providerSet(p: ProviderSetParams) {
-    return this.call<ProviderInfo | { ok: boolean }>("provider.set", { ...p });
+    return this.call<ProviderInfo | { ok: boolean }>("provider.set", { ...p }, 30000);
+  }
+  providerModels(p: ProviderModelsParams) {
+    return this.call<string[]>("provider.models", { ...p }, 30000);
   }
   permissionRespond(p: PermissionRespondParams) {
     return this.call<{ ok?: boolean }>("permission.respond", { requestId: p.requestId, approved: p.approved }, 15000);
