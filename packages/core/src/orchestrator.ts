@@ -1,9 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { Action, Automation, AutomationAction, Employee, Goal, JiniEvent, PlanStep, RiskLevel } from './contracts.js';
+import { BrowserBridge } from './browser.js';
+import { CapabilityManager } from './capabilities.js';
+import { DesktopController } from './desktop.js';
+import { ExtensionManager } from './extensions.js';
 import { IntentRouter, type IntentResult } from './intent.js';
 import {
   ConfigurableProvider,
@@ -37,6 +42,8 @@ export interface JiniOptions {
   concurrency?: number;
   env?: NodeJS.ProcessEnv;
   approvalTimeoutMs?: number;
+  dataDir?: string;
+  bridgeToken?: string;
 }
 
 export interface HandleOptions {
@@ -126,6 +133,13 @@ export class Jini extends EventEmitter {
   readonly mcp: McpManager;
   readonly workforce: Workforce;
   readonly scheduler: AutomationScheduler;
+  readonly desktop: DesktopController;
+  readonly capabilities: CapabilityManager;
+  readonly browser: BrowserBridge;
+  readonly bridgeToken: string;
+  readonly dataDir: string;
+  private extensionManager?: ExtensionManager;
+  private readonly customLauncher: boolean;
   private provider: LLMProvider;
   private readonly webFetch: WebFetch;
   private readonly launcher: Launcher;
@@ -141,9 +155,26 @@ export class Jini extends EventEmitter {
     this.router = new IntentRouter(this.provider);
     this.broker = new PermissionBroker(this.store, opts.approver, opts.approvalTimeoutMs);
     this.broker.onEvent = (e) => this.emitEvent(e);
-    this.skills = new SkillRegistry(opts.skillDirs ?? []);
-    this.skills.load();
+    this.dataDir = opts.dataDir ?? this.env.JINI_DATA_DIR ?? (opts.dbPath && opts.dbPath !== ':memory:' ? dirname(opts.dbPath) : join(tmpdir(), `jini-${randomUUID()}`));
     this.mcp = new McpManager();
+    this.capabilities = new CapabilityManager({ store: this.store, broker: this.broker, mcp: this.mcp, dataDir: this.dataDir });
+    this.skills = new SkillRegistry([...(opts.skillDirs ?? []), this.capabilities.skillsDir]);
+    this.skills.load();
+    this.capabilities.restore();
+    this.capabilities.onEvent = (e) => {
+      this.skills.load();
+      this.emitEvent(e);
+    };
+    this.desktop = new DesktopController(this.broker);
+    const stored = this.store.getSetting<string>('browser.bridgeToken');
+    this.bridgeToken = opts.bridgeToken ?? (typeof stored === 'string' && stored.length >= 32 ? stored : randomBytes(32).toString('hex'));
+    if (!opts.bridgeToken && stored !== this.bridgeToken) this.store.setSetting('browser.bridgeToken', this.bridgeToken);
+    this.browser = new BrowserBridge({
+      bridgeToken: this.bridgeToken,
+      broker: this.broker,
+      onStatus: (s) => this.emitEvent({ type: 'browser.status', connected: s.connected, tabs: s.tabs })
+    });
+    this.customLauncher = opts.launcher !== undefined;
     this.workforce = new Workforce(this.store, new TaskQueue({ concurrency: opts.concurrency }));
     this.webFetch = opts.webFetch ?? ((url, init) => fetch(url, init));
     this.launcher = opts.launcher ?? defaultLauncher;
@@ -151,6 +182,24 @@ export class Jini extends EventEmitter {
     this.scheduler.onFired = (automation, run) => this.emitEvent({ type: 'automation.fired', automation, run });
     this.scheduler.onCreated = (automation) => this.emitEvent({ type: 'automation.created', automation });
     this.scheduler.start();
+  }
+
+  get extensions(): ExtensionManager {
+    if (!this.extensionManager) {
+      const self = this;
+      this.extensionManager = new ExtensionManager({
+        dataDir: this.dataDir,
+        provider: {
+          get kind() {
+            return self.provider.kind;
+          },
+          complete: (r) => self.provider.complete(r)
+        },
+        broker: this.broker,
+        emit: (e) => this.emitEvent(e)
+      });
+    }
+    return this.extensionManager;
   }
 
   emitEvent(e: JiniEvent): void {
@@ -376,7 +425,9 @@ export class Jini extends EventEmitter {
           mk(`Install MCP server ${cmd}`, 'mcp.install', `Install and connect MCP server by running: ${cmd}`, { transport: 'stdio', command, args });
           return { steps };
         }
-        return { steps, question: 'Which capability should I install? Give an MCP server URL, or a launch command such as "npx -y @scope/server".' };
+        if (!target.trim()) return { steps, question: 'Which capability should I install? Name it, or give an MCP server URL or a launch command such as "npx -y @scope/server".' };
+        mk(`Find and install ${target}`, 'capability.install', `Search and install capability: ${target}`, { query: target });
+        return { steps };
       }
       case 'ui_extension': {
         const request = e.request || text;
@@ -466,12 +517,30 @@ export class Jini extends EventEmitter {
         }
         return `Sources found for "${p.query}":\n${list}`;
       }
-      case 'app.open':
+      case 'app.open': {
+        if (!this.customLauncher && process.platform === 'win32') {
+          const r = await this.desktop.run({ cmd: 'launch', name: String(p.app) }, 'jini');
+          if (r.ok) return `Opened ${String(p.app)}.`;
+        }
         await this.launcher(String(p.app), 'app');
         return `Opened ${String(p.app)}.`;
-      case 'browse.open':
+      }
+      case 'browse.open': {
+        if (this.browser.status().connected) {
+          await this.browser.run({ action: 'navigate', url: String(p.url) });
+          return `Opened ${String(p.url)} in the connected browser.`;
+        }
         await this.launcher(String(p.url), 'url');
         return `Opened ${String(p.url)}.`;
+      }
+      case 'capability.install': {
+        const found = await this.capabilities.searchDetailed(String(p.query));
+        const pick = found.candidates[0];
+        if (!pick) throw new Error(`no capability found for "${String(p.query)}"${found.warnings.length ? ` (${found.warnings.join('; ')})` : ''}`);
+        const r = await this.capabilities.install(pick);
+        if (!r.ok) throw new Error(`install of ${pick.name} failed at ${r.stage}: ${r.error ?? (r.denied ? 'denied' : 'unknown')}`);
+        return `Installed ${pick.name} (${pick.risk.level} risk).`;
+      }
       case 'employee.create': {
         const emp: Employee = this.workforce.create({ name: String(p.name), role: String(p.role), instructions: `You are ${String(p.name)}, responsible for: ${String(p.role)}.`, skills: (p.skills as string[]) ?? [] });
         this.emitEvent({ type: 'employee.created', employee: emp });
@@ -500,7 +569,8 @@ export class Jini extends EventEmitter {
         const list = this.store.getMemory<typeof spec[]>('ui.extensions') ?? [];
         this.store.setMemory('ui.extensions', [...list, spec]);
         this.emitEvent({ type: 'ui.extension', goalId: goal.id, spec });
-        return `Requested UI extension: ${spec.title}.`;
+        const m = await this.extensions.generate(spec.description);
+        return `Created UI extension "${m.title}".`;
       }
       case 'chat.reply': {
         if (this.provider.kind !== 'llm') return NO_LLM;
