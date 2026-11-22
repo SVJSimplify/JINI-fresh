@@ -1,1 +1,10 @@
-PLACEHOLDER_DESKTOP
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import type { AuditEvent, RiskLevel } from './contracts.js';
+import type { McpManager, McpServerConfig } from './mcp.js';
+import type { Decision, PermissionBroker } from './permissions.js';
+import { parseFrontmatter } from './skills.js';
+import type { Store } from './store.js';
