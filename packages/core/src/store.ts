@@ -45,7 +45,7 @@ export class Store {
 
   private del(t: Table | 'memory' | 'settings', key: string): boolean {
     const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
-    return Number(this.db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(key).changes) > 0;
+    return this.db.prepare(`DELETE FROM ${t} WHERE ${col}=?`).run(key).changes > 0;
   }
 
   saveGoal(g: Goal): void { this.put('goals', g.id, g); }

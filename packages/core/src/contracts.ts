@@ -1,3 +1,5 @@
+import type { InstalledCapability } from './capabilities.js';
+
 export type RiskLevel = 'automatic' | 'controlled' | 'critical';
 
 export interface Capability {
@@ -119,4 +121,10 @@ export type JiniEvent =
   | { type: 'automation.created'; automation: Automation }
   | { type: 'automation.fired'; automation: Automation; run: AutomationRun }
   | { type: 'ui.extension'; goalId: string; spec: { title: string; description: string } }
-  | { type: 'message'; goalId: string; text: string };
+  | { type: 'message'; goalId: string; text: string }
+  | { type: 'browser.status'; connected: boolean; tabs: { id: number; url: string; title: string; owned?: boolean }[] }
+  | { type: 'capability.installed'; capability: InstalledCapability }
+  | { type: 'device.paired'; device: { id: string; name: string; pairedAt: number; lastSeen: number } }
+  | { type: 'device.revoked'; id: string }
+  | { type: 'tunnel.status'; state: 'off' | 'starting' | 'up' | 'unavailable'; url?: string; changed: boolean; error?: string }
+  | { type: 'extension.changed'; id: string; action: 'created' | 'updated' | 'rollback' | 'removed' };

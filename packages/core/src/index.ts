@@ -12,6 +12,7 @@ export * from './visual.js';
 export * from './browser.js';
 export * from './capabilities.js';
 export * from './pairing.js';
+export * from './tunnel.js';
 export * from './extensions.js';
 export { DesktopController, DESKTOP_SCRIPT } from './desktop.js';
 export type { DesktopCommand, DesktopErrorCode, DesktopError, DesktopResult, DesktopApp, DesktopWindow, DesktopOptions, SpawnFn as DesktopSpawnFn } from './desktop.js';
