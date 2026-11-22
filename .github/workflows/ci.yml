@@ -82,6 +82,23 @@ jobs:
           Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
           if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
+      - name: Fetch pinned cloudflared and verify checksum
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '2026.11.1'
+          $asset = 'cloudflared-windows-amd64.exe'
+          $rel = gh api "repos/cloudflare/cloudflared/releases/tags/$tag" | ConvertFrom-Json
+          $m = [regex]::Match($rel.body, ([regex]::Escape($asset) + '\s*:\s*([0-9a-fA-F]{64})'))
+          if (-not $m.Success) { throw "no checksum for $asset in release $tag notes" }
+          $want = $m.Groups[1].Value
+          $res = 'apps/desktop/src-tauri/resources'
+          Invoke-WebRequest -UseBasicParsing "https://github.com/cloudflare/cloudflared/releases/download/$tag/$asset" -OutFile "$res/cloudflared.exe"
+          $got = (Get-FileHash "$res/cloudflared.exe" -Algorithm SHA256).Hash
+          if ($got -ine $want) { throw "SHA256 mismatch for cloudflared: expected $want got $got" }
+          & "$res/cloudflared.exe" --version
       - name: Smoke test bundled core with bundled node
         shell: pwsh
         run: |

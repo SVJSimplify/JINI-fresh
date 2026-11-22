@@ -9,7 +9,120 @@ export type RpcMethod =
   | "audit.list"
   | "mindmap"
   | "provider.get"
-  | "provider.set";
+  | "provider.set"
+  | "permission.respond"
+  | "system.stats"
+  | "browser.status"
+  | "browser.run"
+  | "desktop.apps"
+  | "desktop.windows"
+  | "desktop.act"
+  | "capabilities.search"
+  | "capabilities.install"
+  | "capabilities.list"
+  | "capabilities.remove"
+  | "pairing.start"
+  | "pairing.tunnel"
+  | "pairing.devices"
+  | "pairing.revoke"
+  | "extensions.list"
+  | "extensions.generate"
+  | "extensions.rollback"
+  | "extensions.remove"
+  | "extensions.source";
+
+export type RiskLevel = "automatic" | "controlled" | "critical";
+
+export interface PushEvent {
+  type: string;
+  [k: string]: unknown;
+}
+
+export interface PermissionAction {
+  type: string;
+  description: string;
+  params: Record<string, unknown>;
+}
+
+export interface PermissionRequest {
+  id: string;
+  action: PermissionAction;
+  risk: RiskLevel;
+  actor: string;
+}
+
+export interface PermissionRespondParams {
+  requestId: string;
+  approved: boolean;
+}
+
+export interface SystemStats {
+  cpu?: number;
+  ram?: number;
+  mem?: number;
+}
+
+export interface BrowserTab {
+  id: string | number;
+  url: string;
+  title: string;
+}
+
+export interface BrowserStatus {
+  connected: boolean;
+  tabs: BrowserTab[];
+  bridgeToken?: string;
+  bridgePort?: number;
+  extensionDir?: string | null;
+}
+
+export interface DesktopApp {
+  name: string;
+  path: string;
+}
+
+export interface DesktopWindow {
+  handle: string | number;
+  title: string;
+  process: string;
+}
+
+export interface Candidate {
+  id: string;
+  name: string;
+  description?: string;
+  kind?: string;
+  risk?: RiskLevel;
+  source?: string;
+  [k: string]: unknown;
+}
+
+export interface InstallResult {
+  ok?: boolean;
+  id?: string;
+  message?: string;
+  error?: string;
+  [k: string]: unknown;
+}
+
+export interface PairingStart {
+  qr: string;
+  expiresAt: number;
+}
+
+export interface TunnelInfo {
+  state: "off" | "starting" | "up" | "unavailable";
+  url?: string;
+  changed: boolean;
+  error?: string;
+}
+
+export interface PairedDevice {
+  id: string;
+  name: string;
+  pairedAt: number | string;
+  lastSeen?: number | string | null;
+}
 
 export interface RpcRequest {
   id: string;
@@ -110,7 +223,7 @@ export class JiniClient {
   private ws: WebSocket | null = null;
   private pending = new Map<string, Pending>();
   private listeners = new Set<(s: ConnStatus) => void>();
-  private events = new Set<(e: { event: string; data: unknown }) => void>();
+  private events = new Set<(e: PushEvent) => void>();
   private retry = 0;
   private timer: number | null = null;
   private stopped = true;
@@ -125,7 +238,7 @@ export class JiniClient {
     };
   }
 
-  onEvent(fn: (e: { event: string; data: unknown }) => void) {
+  onEvent(fn: (e: PushEvent) => void) {
     this.events.add(fn);
     return () => {
       this.events.delete(fn);
@@ -172,7 +285,7 @@ export class JiniClient {
     this.set("connecting");
     let w: WebSocket;
     try {
-      w = new WebSocket(this.url);
+      w = new WebSocket(`${this.url}${this.url.includes("?") ? "&" : "?"}token=${encodeURIComponent(this.token)}`);
     } catch {
       this.schedule();
       return;
@@ -201,8 +314,12 @@ export class JiniClient {
           if (/unauthor|token|forbidden/i.test(msg)) this.set("unauthorized");
           p.rej(new Error(msg));
         } else p.res(o.result);
+      } else if (o.event && typeof o.event === "object") {
+        const ev = o.event as Record<string, unknown>;
+        if (typeof ev.type === "string") this.events.forEach((f) => f(ev as PushEvent));
       } else if (typeof o.event === "string") {
-        this.events.forEach((f) => f({ event: o.event as string, data: o.data }));
+        const t = o.event;
+        this.events.forEach((f) => f({ type: t, data: o.data }));
       }
     };
     w.onclose = () => {
@@ -264,6 +381,48 @@ export class JiniClient {
   }
   providerSet(p: ProviderSetParams) {
     return this.call<ProviderInfo | { ok: boolean }>("provider.set", { ...p });
+  }
+  permissionRespond(p: PermissionRespondParams) {
+    return this.call<{ ok?: boolean }>("permission.respond", { requestId: p.requestId, approved: p.approved }, 15000);
+  }
+  systemStats() {
+    return this.call<SystemStats>("system.stats", undefined, 5000);
+  }
+  browserStatus() {
+    return this.call<BrowserStatus>("browser.status", undefined, 10000);
+  }
+  desktopApps() {
+    return this.call<DesktopApp[]>("desktop.apps", undefined, 20000);
+  }
+  desktopWindows() {
+    return this.call<DesktopWindow[]>("desktop.windows", undefined, 20000);
+  }
+  desktopLaunch(a: DesktopApp) {
+    return this.call<unknown>("desktop.act", { action: "launch", name: a.name, path: a.path }, 30000);
+  }
+  capSearch(query: string) {
+    return this.call<Candidate[]>("capabilities.search", { query }, 60000);
+  }
+  capInstall(id: string) {
+    return this.call<InstallResult>("capabilities.install", { id }, 180000);
+  }
+  capList() {
+    return this.call<Candidate[]>("capabilities.list", undefined, 15000);
+  }
+  capRemove(id: string) {
+    return this.call<{ ok?: boolean }>("capabilities.remove", { id }, 60000);
+  }
+  pairingStart() {
+    return this.call<PairingStart>("pairing.start", undefined, 15000);
+  }
+  pairingTunnel() {
+    return this.call<TunnelInfo>("pairing.tunnel", undefined, 10000);
+  }
+  pairingDevices() {
+    return this.call<PairedDevice[]>("pairing.devices", undefined, 15000);
+  }
+  pairingRevoke(id: string) {
+    return this.call<{ ok?: boolean }>("pairing.revoke", { id }, 15000);
   }
 }
 
