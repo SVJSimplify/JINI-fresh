@@ -98,6 +98,7 @@ export type IntentName =
   | 'research'
   | 'automation'
   | 'create_employee'
+  | 'delete_employee'
   | 'open_app'
   | 'browse'
   | 'install_capability'
@@ -118,6 +119,7 @@ export type JiniEvent =
   | { type: 'permission.requested'; request: PermissionRequest }
   | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }
   | { type: 'employee.created'; employee: Employee }
+  | { type: 'employee.removed'; id: string }
   | { type: 'automation.created'; automation: Automation }
   | { type: 'automation.fired'; automation: Automation; run: AutomationRun }
   | { type: 'ui.extension'; goalId: string; spec: { title: string; description: string } }

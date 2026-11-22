@@ -10,7 +10,7 @@ export interface IntentResult {
   needsClarification: boolean;
 }
 
-const INTENTS = ['research', 'automation', 'create_employee', 'open_app', 'browse', 'install_capability', 'ui_extension', 'chat'] as const;
+const INTENTS = ['research', 'automation', 'create_employee', 'delete_employee', 'open_app', 'browse', 'install_capability', 'ui_extension', 'chat'] as const;
 
 const LlmSchema = z.object({
   intent: z.enum(INTENTS),
@@ -34,6 +34,12 @@ export function ruleIntent(text: string): IntentResult {
     needsClarification: missing || confidence < 0.5
   });
 
+  if (/\b(delete|remove|fire|dismiss)\b.*\b(agent|employee|worker)s?\b/i.test(t)) {
+    const after = /\b(?:agent|employee|worker)s?\b\s+(.+)$/i.exec(t)?.[1]?.trim() ?? '';
+    const before = /\b(\w[\w-]*)\s+(?:agent|employee|worker)s?\b/i.exec(t)?.[1] ?? '';
+    const name = after || (/^(the|my|a|an|this|that)$/i.test(before) ? '' : before);
+    return done('delete_employee', 0.8, { name: name.trim() }, !name.trim());
+  }
   if (/\b(every|daily|each (morning|day|hour|evening|night)|remind me|schedule)\b/.test(l) && !/\b(create|hire|add|make)\b.*\b(employee|agent|worker)\b/.test(l)) {
     const schedule = parseNatural(l);
     const action = t.replace(/\b(every\s+(morning|evening|night|afternoon|day|hour|minute|\d+\s*\w+)|daily|each\s+\w+|remind me to|remind me)\b(\s+at\s+\d{1,2}(:\d{2})?\s*(am|pm)?)?/gi, '').replace(/\s+/g, ' ').trim();

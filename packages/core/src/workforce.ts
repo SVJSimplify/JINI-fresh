@@ -217,6 +217,16 @@ export class Workforce {
     return this.store.getEmployee(id);
   }
 
+  findByName(name: string): Employee | undefined {
+    const n = name.trim().toLowerCase();
+    if (!n) return undefined;
+    const all = this.list();
+    const exact = all.find((e) => e.name.toLowerCase() === n);
+    if (exact) return exact;
+    const hits = all.filter((e) => e.name.toLowerCase().includes(n));
+    return hits.length === 1 ? hits[0] : undefined;
+  }
+
   update(id: string, patch: Partial<Omit<Employee, 'id'>>): Employee {
     const e = this.get(id);
     if (!e) throw new Error(`unknown employee ${id}`);
