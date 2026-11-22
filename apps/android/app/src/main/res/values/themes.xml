@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.Jini" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF04090F</item>
-        <item name="android:statusBarColor">#FF04090F</item>
-        <item name="android:navigationBarColor">#FF04090F</item>
+        <item name="android:windowBackground">#FF030812</item>
+        <item name="android:statusBarColor">#FF030812</item>
+        <item name="android:navigationBarColor">#FF030812</item>
     </style>
 </resources>

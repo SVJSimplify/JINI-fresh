@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,7 +86,7 @@ fun MindMapView(root: MNode, modifier: Modifier = Modifier) {
                 drawCircle(col, rad * 0.4f, n.pos)
                 val layoutRes = measurer.measure(
                     n.label,
-                    TextStyle(color = J.Text, fontSize = if (n.depth == 0) 14.sp else 11.sp),
+                    TextStyle(color = J.Text, fontSize = if (n.depth == 0) 14.sp else 11.sp, fontFamily = FontFamily.Monospace),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 2,
                     constraints = Constraints(maxWidth = 180)
