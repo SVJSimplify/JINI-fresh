@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -284,7 +284,7 @@ describe('capabilities', () => {
     });
 
     it('sends high risk through the broker as critical', async () => {
-      const name = '@modelcontextproco1/server-filesystem';
+      const name = '@modelcontextprotoco1/server-filesystem';
       const { fetch: f } = mockNpm({ name, created: daysAgo(2), maintainers: 1, scripts: { postinstall: 'node x.js' } });
       const r = await mgr(f).install(cand({ name, id: `npm:${name}@1.0.0`, publisher: 'unknown' }));
       expect(r).toMatchObject({ ok: false, denied: true });
