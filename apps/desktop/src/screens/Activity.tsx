@@ -16,9 +16,9 @@ function Hist({ d }: { d: AuditEntry[] }) {
     const c = echarts.init(ref.current);
     c.setOption({
       grid: { left: 36, right: 8, top: 10, bottom: 50 },
-      xAxis: { type: "category", data: data.map((x) => x[0]), axisLabel: { color: "#7fb7c4", rotate: 30, fontFamily: "monospace" }, axisLine: { lineStyle: { color: "#1f4a55" } } },
-      yAxis: { type: "value", minInterval: 1, axisLabel: { color: "#7fb7c4" }, splitLine: { lineStyle: { color: "#12313a" } } },
-      series: [{ type: "bar", data: data.map((x) => x[1]), itemStyle: { color: "#27e6ff" }, barMaxWidth: 18 }],
+      xAxis: { type: "category", data: data.map((x) => x[0]), axisLabel: { color: "#8fc4d6", rotate: 30, fontFamily: "JetBrains Mono, monospace" }, axisLine: { lineStyle: { color: "#1c5468" } } },
+      yAxis: { type: "value", minInterval: 1, axisLabel: { color: "#8fc4d6", fontFamily: "JetBrains Mono, monospace" }, splitLine: { lineStyle: { color: "#0f2f3f" } } },
+      series: [{ type: "bar", data: data.map((x) => x[1]), itemStyle: { color: "#39d5ff" }, barMaxWidth: 18 }],
       animation: !window.matchMedia("(prefers-reduced-motion: reduce)").matches
     });
     const r = () => c.resize();
