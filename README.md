@@ -19,7 +19,7 @@ A personal AI operator you can talk to. Jini turns plain-language goals into pla
  Android (Compose)┘   (direct or via relay)     └──> tools / automations, gated by permissions, logged to audit
 ```
 
-Clients send `{id, method, params, token}` and receive `{id, result}` or `{id, error}`. Methods used by the clients: `handle {text}`, `goals.list`, `employees.list`, `automations.list`, `audit.list`, `mindmap {goalId}`, `provider.get`, `provider.set`.
+Clients send `{id, method, params, token}` and receive `{id, result}` or `{id, error}`. Methods used by the clients: `handle {text}`, `goals.list`, `employees.list`, `automations.list`, `audit.list`, `mindmap {goalId}`, `provider.get`, `provider.set`, `permission.respond {requestId, approved}`, `system.stats`, `browser.status|run`, `desktop.apps|windows|act`, `capabilities.search|install|list|remove`, `pairing.start|devices|revoke|tunnel`, `extensions.list|generate|rollback|remove|source`.
 
 ## Permission model
 
@@ -60,16 +60,35 @@ CI (`.github/workflows/ci.yml`) runs core, desktop web, Windows Tauri build, and
 ## Status
 
 Implemented:
-- Core protocol client in the Android app with unit-tested codec
-- Android UI: HUD, Agents, Tasks, Visual, Settings; voice input via `SpeechRecognizer` and speech output via `TextToSpeech`
-- CI pipelines for all four targets
+- Core: intent routing, goals, employees, automations, permission broker with audit log, LLM provider (any OpenAI-compatible or Anthropic endpoint)
+- Browser control: `BrowserBridge` plus the Chromium extension in `apps/browser-extension`; owned background tabs, permission-gated clicks and typing, no password-field input
+- Desktop automation (Windows): app listing and launch, window tree, UI Automation invoke/type/keys, screenshots, all through the permission broker
+- Capability discovery and install: search the MCP registry, npm and GitHub, risk scoring, sandboxed npm install, skill install, MCP connect
+- Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
+- UI extensions: generated sandboxed tabs with versioning and rollback
+- Desktop HUD with Browser, Desktop, Devices and Extensions screens; fonts are bundled locally
+- Android app: HUD, Agents, Tasks, Visual, Settings, relay pairing with encrypted transport
+- CI for core, extension, desktop web, Windows installer and Android
 
-Planned or not verified:
-- Relay service for reaching the core outside the local network (clients accept a relay URL, but no relay ships here)
-- Transport encryption beyond what `wss://` provides; the Android app permits cleartext `ws://` for local development
-- Encrypted-at-rest storage of the pairing token on Android (currently app-private SharedPreferences)
+Not verified:
+- Android and desktop automation have not been exercised on real devices from CI; CI compiles and unit-tests only
 - Android release signing and store distribution
-- The Android client has not been run on a device from this repository's CI; CI compiles and unit-tests only
+
+## Setup
+
+Browser extension:
+1. Open `chrome://extensions` in a Chromium browser and enable Developer mode.
+2. Choose Load unpacked and select `apps/browser-extension` (the installed app ships it under its `resources/browser-extension` folder; the Browser screen shows the exact path).
+3. Open the extension popup and paste the bridge token from the Browser screen.
+
+Phone pairing:
+1. Install the desktop app. It bundles `cloudflared`, which opens a free Cloudflare quick tunnel to a local pairing port (7778) only; the control port 7777 is never exposed.
+2. In the Devices screen choose Start pairing, approve the request, and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
+3. A quick tunnel gets a new random address each time the desktop restarts. When that happens the Devices screen shows the address changed and each phone shows "Desktop address changed - rescan QR"; scan a new QR to reconnect.
+
+Core environment: `JINI_PORT`, `JINI_DATA_DIR`, `JINI_SKILLS`, `JINI_CLOUDFLARED` (path to cloudflared, set by the desktop app), `JINI_PAIR_PORT`, `JINI_EXTENSION_DIR`.
+
+Prerelease installers are published from `main` (tag `build-N`) and from `feat/jarvis-v2` (tag `jarvis-v2-build-N`).
 
 ## License
 

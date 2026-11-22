@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "../api";
-import { useStatus } from "../hooks";
+import { useCoreEvent, useStatus } from "../hooks";
+import { setPrefs, usePrefs } from "../prefs";
+import { briefReply, voice, useVoice } from "../voice";
 import { Orb, type OrbState } from "../components/Orb";
 
 interface Line {
@@ -9,69 +11,42 @@ interface Line {
   text: string;
 }
 
-interface SpeechRec {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-
-function recCtor(): (new () => SpeechRec) | null {
-  const w = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
 let nid = 1;
+
+const STATE_TEXT: Record<OrbState, string> = {
+  offline: "CORE OFFLINE",
+  idle: "STANDING BY",
+  listening: "LISTENING",
+  thinking: "PROCESSING",
+  speaking: "SPEAKING"
+};
 
 export function Home() {
   const status = useStatus();
+  const prefs = usePrefs();
+  const v = useVoice();
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [voiceReply, setVoiceReply] = useState(true);
-  const rec = useRef<SpeechRec | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  const hasRec = recCtor() !== null;
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [lines]);
 
-  useEffect(
-    () =>
-      client.onEvent((e) => {
-        const ev = e.event as unknown as { type?: string; text?: unknown } | undefined;
-        if (ev && ev.type === "message" && typeof ev.text === "string") {
-          const t = ev.text;
-          setLines((l) => [...l, { id: -nid++, role: "jini", text: t }]);
-        }
-      }),
-    []
-  );
-
   const push = useCallback((role: Line["role"], t: string) => setLines((l) => [...l, { id: nid++, role, text: t }]), []);
 
-  const speak = useCallback((t: string) => {
-    if (!("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(t);
-    u.onstart = () => setSpeaking(true);
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(u);
-  }, []);
+  useCoreEvent((e) => {
+    if (e.type === "message" && typeof e.text === "string") push("jini", e.text);
+  });
 
   const send = useCallback(
     async (t: string) => {
-      const v = t.trim();
-      if (!v || busy) return;
-      push("you", v);
+      const q = t.trim();
+      if (!q || busy) return;
+      push("you", q);
       setText("");
       if (status !== "connected") {
         push("sys", "Core offline. Message not delivered.");
@@ -79,68 +54,56 @@ export function Home() {
       }
       setBusy(true);
       try {
-        const r = await client.handle(v);
+        const r = await client.handle(q);
         const out = r.reply ?? r.text ?? JSON.stringify(r);
         push("jini", out);
-        if (voiceReply) speak(out);
+        const p = prefsRef.current;
+        if (p.voiceReply) voice.speak(briefReply(out, p.address));
       } catch (e) {
         push("sys", `Error: ${(e as Error).message}`);
       } finally {
         setBusy(false);
       }
     },
-    [busy, push, speak, status, voiceReply]
+    [busy, push, status]
   );
 
-  const toggleMic = () => {
-    if (listening) {
-      rec.current?.stop();
-      return;
-    }
-    const C = recCtor();
-    if (!C) return;
-    const r = new C();
-    r.lang = navigator.language || "en-US";
-    r.interimResults = true;
-    r.continuous = false;
-    let final = "";
-    r.onresult = (e) => {
-      let s = "";
-      for (let i = 0; i < e.results.length; i++) {
-        s += e.results[i][0].transcript;
-        if (e.results[i].isFinal) final = s;
-      }
-      setText(s);
-    };
-    r.onend = () => {
-      setListening(false);
-      if (final) void send(final);
-    };
-    r.onerror = () => setListening(false);
-    rec.current = r;
-    setListening(true);
-    r.start();
-  };
+  const sendRef = useRef(send);
+  sendRef.current = send;
 
-  const orb: OrbState = status !== "connected" ? "offline" : listening ? "listening" : busy ? "thinking" : speaking ? "speaking" : "idle";
+  useEffect(() => {
+    voice.setHandler((t) => void sendRef.current(t));
+    return () => voice.setHandler(null);
+  }, []);
+
+  useEffect(() => {
+    if (v.mode === "command" && v.heard) setText(v.heard);
+  }, [v.mode, v.heard]);
+
+  const listening = v.mode === "command";
+  const orb: OrbState = status !== "connected" ? "offline" : listening ? "listening" : busy ? "thinking" : v.speaking ? "speaking" : "idle";
+  const recent = lines.slice(-6);
 
   return (
-    <div className="home">
-      <div className="orb-wrap">
+    <div className="hud">
+      <div className="hud-orb">
         <Orb state={orb} />
-        <div className="orb-state mono">{orb.toUpperCase()}</div>
-      </div>
-      <div className="transcript panel">
-        <div className="panel-h mono">
-          <span>TRANSCRIPT</span>
-          <label className="mono small">
-            <input type="checkbox" checked={voiceReply} onChange={(e) => setVoiceReply(e.target.checked)} /> VOICE REPLY
-          </label>
+        <div className="orb-state mono" aria-live="polite">
+          <span>{STATE_TEXT[orb]}</span>
+          {prefs.wake && v.mode === "wake" && <span className="dim small"> / SAY "JINI"</span>}
+          {v.error && <span className="amber small"> / {v.error}</span>}
         </div>
-        <div className="log" aria-live="polite">
-          {lines.length === 0 && <div className="empty mono">// AWAITING INPUT</div>}
-          {lines.map((l) => (
-            <div key={l.id} className={`ln ln-${l.role}`}>
+      </div>
+
+      <div className="deck">
+        <div className="log" aria-live="polite" aria-label="Transcript">
+          {lines.length === 0 && (
+            <div className="card-ln empty-ln mono small">
+              {status === "connected" ? "AWAITING INPUT" : "CORE OFFLINE. LINK A TOKEN IN SETTINGS."}
+            </div>
+          )}
+          {recent.map((l) => (
+            <div key={l.id} className={`card-ln ln-${l.role}`}>
               <span className="who mono">{l.role === "you" ? "YOU" : l.role === "jini" ? "JINI" : "SYS"}</span>
               <span className="tx">{l.text}</span>
             </div>
@@ -154,13 +117,25 @@ export function Home() {
             void send(text);
           }}
         >
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Speak or type a command" aria-label="Command" />
-          <button type="button" className={`btn ${listening ? "on" : ""}`} onClick={toggleMic} disabled={!hasRec} title={hasRec ? "Voice input" : "Speech recognition unavailable"}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Speak or type a command" aria-label="Command" disabled={busy} />
+          <button
+            type="button"
+            className={`btn ${listening ? "on" : ""}`}
+            onClick={() => (listening ? voice.stopListening() : voice.listenOnce())}
+            disabled={!v.sttSupported}
+            aria-pressed={listening}
+            aria-label={listening ? "Stop listening" : "Start voice input"}
+            title={v.sttSupported ? "Voice input" : "Speech recognition unavailable"}
+          >
             {listening ? "STOP" : "MIC"}
           </button>
           <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
             SEND
           </button>
+          <label className="tgl mono small" title="Spoken replies">
+            <input type="checkbox" checked={prefs.voiceReply} onChange={(e) => setPrefs({ voiceReply: e.target.checked })} />
+            <span>VOICE</span>
+          </label>
         </form>
       </div>
     </div>

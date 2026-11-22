@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Background, Controls, ReactFlow, type Edge, type Node } from "@xyflow/react";
 import { client, type MindMap } from "../api";
 import { useRpc, useStatus } from "../hooks";
-import { Empty, Panel } from "../components/ui";
+import { Empty, Offline, Panel } from "../components/ui";
 
 function layout(m: MindMap): { nodes: Node[]; edges: Edge[] } {
   const ids = new Set(m.nodes.map((n) => n.id));
@@ -41,7 +41,7 @@ function layout(m: MindMap): { nodes: Node[]; edges: Edge[] } {
       id: n.id,
       position: { x: d * 240, y: i * 90 },
       data: { label: n.label },
-      className: "mm-node",
+      className: `mm-node holo-node${n.kind ? ` k-${n.kind.replace(/[^a-z0-9]/gi, "")}` : ""}`,
       draggable: true
     };
   });
@@ -65,7 +65,12 @@ function MermaidView({ src }: { src: string }) {
   useEffect(() => {
     let live = true;
     void import("mermaid").then(async ({ default: mm }) => {
-      mm.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+      mm.initialize({
+        startOnLoad: false,
+        theme: "base",
+        securityLevel: "strict",
+        themeVariables: { primaryColor: "#0a1e2d", primaryBorderColor: "#39d5ff", primaryTextColor: "#cfefff", lineColor: "#39d5ff", background: "#04070d", fontFamily: "JetBrains Mono, monospace" }
+      });
       try {
         const { svg } = await mm.render(`mm${Date.now()}`, src);
         if (live && ref.current) ref.current.innerHTML = svg;
@@ -77,7 +82,7 @@ function MermaidView({ src }: { src: string }) {
       live = false;
     };
   }, [src]);
-  return err ? <Empty text={`// ${err}`} /> : <div ref={ref} className="mermaid-box" />;
+  return err ? <Empty tone="red" text="DIAGRAM FAILED" hint={err} /> : <div ref={ref} className="mermaid-box" />;
 }
 
 export function Visual() {
@@ -97,7 +102,7 @@ export function Visual() {
       title="VISUAL INTELLIGENCE"
       right={
         <span className="row">
-          <select value={gid} onChange={(e) => setGid(e.target.value)} disabled={!goals.data?.length}>
+          <select value={gid} onChange={(e) => setGid(e.target.value)} disabled={!goals.data?.length} aria-label="Goal">
             {(goals.data ?? []).map((g) => (
               <option key={g.id} value={g.id}>{g.title}</option>
             ))}
@@ -107,19 +112,19 @@ export function Visual() {
       }
     >
       {s !== "connected" ? (
-        <Empty text="// CORE OFFLINE — NO DATA. Connect in Settings." />
+        <Offline />
       ) : !gid ? (
-        <Empty text="// NO GOALS TO MAP" />
+        <Empty text="NO GOALS TO MAP" hint="Give Jini a goal on Home and its plan appears here." />
       ) : map.err ? (
-        <Empty text={`// ERROR: ${map.err}`} />
+        <Empty tone="red" text="REQUEST FAILED" hint={map.err} />
       ) : !map.data || map.data.nodes.length === 0 ? (
-        <Empty text={map.loading ? "// LOADING" : "// EMPTY MIND MAP"} />
+        <Empty text={map.loading ? "LOADING" : "EMPTY MIND MAP"} />
       ) : mode === "mermaid" ? (
         <MermaidView src={toMermaid(map.data)} />
       ) : (
         <div className="flow">
           <ReactFlow nodes={lay!.nodes} edges={lay!.edges} fitView colorMode="dark" proOptions={{ hideAttribution: true }}>
-            <Background color="#12313a" gap={24} />
+            <Background color="#0f2f3f" gap={28} />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
