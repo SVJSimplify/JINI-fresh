@@ -41,7 +41,7 @@ describe('server', () => {
 
     ws.on('message', (d) => {
       const m = JSON.parse(d.toString());
-      if (m.event?.type === 'permission.request') ws.send(JSON.stringify({ method: 'permission.respond', params: { id: m.event.request.id, approved: true } }));
+      if (m.event?.type === 'permission.requested') ws.send(JSON.stringify({ method: 'permission.respond', params: { requestId: m.event.request.id, approved: true } }));
     });
     const set = await rpc(ws, 'provider.set', { kind: 'openai-compatible', baseUrl: 'https://x/v1', apiKey: 'sk-supersecret-key', model: 'm' });
     expect(set.result.configured).toBe(true);
