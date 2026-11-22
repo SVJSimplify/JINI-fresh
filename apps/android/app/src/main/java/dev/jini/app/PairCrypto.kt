@@ -33,7 +33,7 @@ object PairCrypto {
     private const val PAIR_TAG = "jini-pair-v1"
     private const val TAG_BITS = 128
     private const val MAC = "HmacSha256"
-    private val DATA_RE = Regex("^d:(\d{1,15}):([A-Za-z0-9_-]+)$")
+    private val DATA_RE = Regex("^d:(\\d{1,15}):([A-Za-z0-9_-]+)$")
     private val ROOM_RE = Regex("^[0-9a-f]{32}$")
     private val B64_RE = Regex("^[A-Za-z0-9_-]*$")
 

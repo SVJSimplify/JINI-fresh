@@ -99,15 +99,20 @@ class RelayTransport(
             socket = null
             session = null
             if (closed) return
-            if (code == 4003 || code == 410) {
+            if (code == 4003 || code == 410 || code == 4410) {
                 revoke("This device was revoked or the pairing expired")
                 return
             }
-            if (code == 403 || code == 400) {
+            if (code == 4404) {
+                giveUp("Desktop address changed - rescan QR")
+                return
+            }
+            if (code == 403 || code == 400 || code == 4403) {
                 giveUp("Relay refused this device")
                 return
             }
             if (error != null) _lastError.value = error
+            if (attempt >= 3) _lastError.value = "Desktop address changed - rescan QR"
             _state.value = LinkState.Connecting
             calls.failAll(error ?: "Connection closed")
             val wait = min(30_000L, 1_000L shl min(attempt, 5))
