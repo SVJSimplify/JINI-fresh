@@ -6,6 +6,7 @@ import type { Jini } from './orchestrator.js';
 import { Pairing } from './pairing.js';
 import { Tunnel } from './tunnel.js';
 import type { DesktopCommand } from './desktop.js';
+import { getKindConfig, listModels, type ProviderKind } from './llm.js';
 import { toMindMap } from './visual.js';
 
 export interface ServerOptions {
@@ -126,6 +127,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'mcp.list': () => jini.mcp.list(),
     'provider.get': () => jini.getProviderConfig(),
     'provider.set': (p) => jini.setProviderConfig({ kind: p.kind as never, baseUrl: p.baseUrl as string, apiKey: p.apiKey as string, model: p.model as string }),
+    'provider.models': (p) => {
+      const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compatible';
+      const saved = getKindConfig(jini.store, kind);
+      const baseUrl = typeof p.baseUrl === 'string' && p.baseUrl ? p.baseUrl : (saved?.baseUrl ?? '');
+      const apiKey = typeof p.apiKey === 'string' && p.apiKey ? p.apiKey : (saved?.apiKey ?? '');
+      return listModels({ kind, baseUrl, apiKey });
+    },
     'permission.respond': (p) => {
       const key = String(p.requestId ?? p.id);
       const r = pending.get(key);
