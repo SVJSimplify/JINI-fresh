@@ -165,7 +165,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     if (!pairing) throw new Error('pairing unavailable');
     return pairing;
   };
-  if (opts.tunnel ?? Boolean(process.env.JINI_CLOUDFLARED)) {
+  if (opts.tunnel ?? true) {
     tunnel = new Tunnel({ store: jini.store, port: opts.pairPort ?? Number(process.env.JINI_PAIR_PORT ?? 7778), cloudflared: process.env.JINI_CLOUDFLARED, hasDevices: () => (pairing?.devices().length ?? 0) > 0 });
     tunnel.onStatus((s) => jini.emitEvent({ type: 'tunnel.status', state: s.state, url: s.url, changed: s.changed, error: s.error }));
   }
