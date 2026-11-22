@@ -13,6 +13,7 @@ struct Core {
     child: Arc<Mutex<Option<Child>>>,
     token: Arc<Mutex<Option<String>>>,
     stop: Arc<Mutex<bool>>,
+    ext: Arc<Mutex<Option<String>>>,
 }
 
 #[tauri::command]
@@ -21,9 +22,16 @@ fn core_token(core: State<'_, Core>) -> Option<String> {
 }
 
 struct Launch {
+    ext: Option<PathBuf>,
+    cf: Option<PathBuf>,
     node: PathBuf,
     script: PathBuf,
     data: PathBuf,
+}
+
+#[tauri::command]
+fn core_paths(core: State<'_, Core>) -> Option<String> {
+    core.ext.lock().ok().and_then(|t| t.clone())
 }
 
 fn plain(p: PathBuf) -> PathBuf {
@@ -57,15 +65,27 @@ fn resolve(app: &tauri::App) -> Option<Launch> {
             let node = base.join("node.exe");
             let script = base.join("jini-core.mjs");
             if node.is_file() && script.is_file() {
-                return Some(Launch { node, script, data });
+                let ext = Some(base.join("browser-extension")).filter(|p| p.is_dir());
+                let cf = Some(base.join("cloudflared.exe")).filter(|p| p.is_file());
+                return Some(Launch { ext, cf, node, script, data });
             }
         }
     }
-    dev_script().map(|script| Launch { node: PathBuf::from("node"), script, data })
+    dev_script().map(|script| {
+        let ext = script.ancestors().map(|a| a.join("apps").join("browser-extension")).find(|p| p.is_dir());
+        let cf = script.ancestors().map(|a| a.join("cloudflared.exe")).find(|p| p.is_file());
+        Launch { ext, cf, node: PathBuf::from("node"), script, data }
+    })
 }
 
 fn spawn_once(core: &Core, l: &Launch) -> bool {
     let mut cmd = Command::new(&l.node);
+    if let Some(e) = &l.ext {
+        cmd.env("JINI_EXTENSION_DIR", e);
+    }
+    if let Some(c) = &l.cf {
+        cmd.env("JINI_CLOUDFLARED", c);
+    }
     cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).current_dir(&l.data).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null());
     #[cfg(windows)]
     {
@@ -144,10 +164,13 @@ fn main() {
     let core = Core::default();
     let app = tauri::Builder::default()
         .manage(core.clone())
-        .invoke_handler(tauri::generate_handler![core_token])
+        .invoke_handler(tauri::generate_handler![core_token, core_paths])
         .setup(|app| {
             let c = app.state::<Core>().inner().clone();
             if let Some(l) = resolve(app) {
+                if let (Some(e), Ok(mut g)) = (&l.ext, c.ext.lock()) {
+                    *g = Some(e.to_string_lossy().into_owned());
+                }
                 supervise(c, l);
             }
             Ok(())
