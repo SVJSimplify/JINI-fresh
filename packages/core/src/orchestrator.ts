@@ -473,9 +473,9 @@ export class Jini extends EventEmitter {
     const lines = [
       `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : 'not connected (use open_url / open_search instead)'}`,
       `- Screen control (use_app): ${ff.state === 'ready' ? `ready, ${this.screenMode()} mode` : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : ff.state}`,
-      `- Tools available now: ${this.tools.names().join(', ')}`
     ];
-    return `\n\nCurrent state (live):\n${lines.join('\n')}`;
+    const can = this.tools.catalog().map((t) => `- ${t.name}: ${t.summary}`);
+    return `\n\nCurrent state (live):\n${lines.join('\n')}\n\nWhat you can do (live list of your tools):\n${can.join('\n')}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

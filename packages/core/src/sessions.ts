@@ -84,10 +84,29 @@ export class SessionStore {
    * Past turns for the model, text only. Tool traffic from old turns is left out on purpose:
    * it is already summarised in the assistant's reply and would waste tokens.
    */
-  history(sessionId: string, maxMessages = 20): { role: 'user' | 'assistant'; content: string }[] {
-    return this.messages(sessionId)
-      .map((m) => ({ role: m.role, content: m.parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => p.text).join('\n') }))
+  /**
+   * Conversation for the model, oldest first. Keeps what tools did (as one short line each),
+   * so the model remembers its own actions, and fits a character budget instead of a fixed,
+   * small message count, so long chats keep their earlier turns.
+   */
+  history(sessionId: string, maxChars = 24000, maxMessages = 200): { role: 'user' | 'assistant'; content: string }[] {
+    const all = this.messages(sessionId)
+      .map((m) => {
+        const lines: string[] = [];
+        for (const p of m.parts) {
+          if (p.type === 'text') lines.push(p.text);
+          else if (p.type === 'tool') {
+            const args = JSON.stringify(p.args ?? {});
+            lines.push(`[used ${p.tool} ${args.length > 160 ? args.slice(0, 160) + '…' : args} -> ${p.status}${p.message ? `: ${String(p.message).split('\n')[0]!.slice(0, 160)}` : ''}]`);
+          }
+        }
+        return { role: m.role, content: lines.join('\n') };
+      })
       .filter((m) => m.content.trim() !== '')
       .slice(-maxMessages);
+    let used = 0;
+    let start = all.length;
+    while (start > 0 && used + all[start - 1]!.content.length <= maxChars) used += all[--start]!.content.length;
+    return all.slice(start);
   }
 }
