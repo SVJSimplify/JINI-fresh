@@ -64,3 +64,11 @@ describe('tool output store', () => {
     expect(OFFLOAD_THRESHOLD).toBeGreaterThan(500);
   });
 });
+
+describe('voice helpers', async () => {
+  const { sentences } = await import('../src/voice.js');
+  it('splits replies into speakable sentences', () => {
+    expect(sentences('Opened YouTube. Want me to play lo-fi? Sure!')).toEqual(['Opened YouTube.', 'Want me to play lo-fi?', 'Sure!']);
+    expect(sentences('no punctuation here')).toEqual(['no punctuation here']);
+  });
+});

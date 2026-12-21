@@ -30,6 +30,7 @@ import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
+import { VoiceEngine } from './voice.js';
 import type { ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -155,6 +156,7 @@ export class Jini extends EventEmitter {
   readonly tools: ToolRegistry;
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
+  readonly voice: VoiceEngine;
   private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
   private cachedModel?: Promise<LanguageModel>;
@@ -205,6 +207,13 @@ export class Jini extends EventEmitter {
 
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
+    this.voice = new VoiceEngine(join(this.dataDir, 'voice'), {
+      onStatus: (status) => this.emitEvent({ type: 'voice.status', status }),
+      onSpeechStart: (client) => this.emitEvent({ type: 'voice.speechStart', client }),
+      onTranscript: (client, text) => this.emitEvent({ type: 'voice.transcript', client, text }),
+      onAudio: (c) => this.emitEvent({ type: 'voice.audio', ...c })
+    });
+    void this.voice.load();
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);

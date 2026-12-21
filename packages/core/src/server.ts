@@ -106,6 +106,24 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
     'tools.list': () => jini.tools.catalog(),
+    'voice.status': () => jini.voice.getStatus(),
+    'voice.prepare': () => {
+      void jini.voice.prepare();
+      return jini.voice.getStatus();
+    },
+    'voice.audio': async (p) => {
+      await jini.voice.feed(String(p.client ?? 'default'), String(p.pcm ?? ''));
+      return true;
+    },
+    'voice.flush': async (p) => {
+      await jini.voice.flush(String(p.client ?? 'default'));
+      return true;
+    },
+    'voice.speak': (p) => jini.voice.speak(String(p.text ?? ''), Number(p.voice ?? 0), Number(p.speed ?? 1.05)),
+    'voice.stop': () => {
+      jini.voice.stopSpeaking();
+      return true;
+    },
     'memory.list': () => jini.memory.list(),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),

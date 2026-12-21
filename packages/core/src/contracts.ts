@@ -132,4 +132,8 @@ export type JiniEvent =
   | { type: 'device.revoked'; id: string }
   | { type: 'tunnel.status'; state: 'off' | 'starting' | 'up' | 'unavailable'; url?: string; changed: boolean; error?: string }
   | { type: 'session.updated'; sessionId: string }
+  | { type: 'voice.status'; status: { state: string; progress?: number; item?: string; error?: string; downloadBytes?: number } }
+  | { type: 'voice.speechStart'; client: string }
+  | { type: 'voice.transcript'; client: string; text: string }
+  | { type: 'voice.audio'; id: string; seq: number; sampleRate: number; pcm: string; last: boolean }
   | { type: 'extension.changed'; id: string; action: 'created' | 'updated' | 'rollback' | 'removed' };

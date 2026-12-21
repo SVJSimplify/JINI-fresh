@@ -79,6 +79,12 @@ jobs:
           New-Item -ItemType Directory -Force "$res/node_modules" | Out-Null
           Copy-Item "$nodeRoot/node_modules/npm" "$res/node_modules/npm" -Recurse -Force
           if (-not (Test-Path "$res/node_modules/npm/bin/npm-cli.js")) { throw 'npm-cli.js missing from staged resources' }
+          foreach ($pkg in 'sherpa-onnx-node', 'sherpa-onnx-win-x64') {
+            if (-not (Test-Path "node_modules/$pkg")) { throw "$pkg not installed" }
+            Copy-Item "node_modules/$pkg" "$res/node_modules/$pkg" -Recurse -Force
+          }
+          & "$res/node.exe" -e "require(process.argv[1]); console.log('sherpa-onnx loads')" "$((Resolve-Path "$res/node_modules/sherpa-onnx-node").Path)"
+          if ($LASTEXITCODE -ne 0) { throw 'sherpa-onnx native addon failed to load with bundled node' }
           Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
           if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
