@@ -31,7 +31,42 @@ export type RpcMethod =
   | "extensions.generate"
   | "extensions.rollback"
   | "extensions.remove"
-  | "extensions.source";
+  | "extensions.source"
+  | "tools.list"
+  | "memory.list"
+  | "memory.forget"
+  | "sessions.list"
+  | "sessions.get"
+  | "sessions.new"
+  | "sessions.rename"
+  | "sessions.delete"
+  | "voice.status"
+  | "voice.prepare"
+  | "voice.audio"
+  | "voice.flush"
+  | "voice.speak"
+  | "voice.stop";
+
+export interface SessionInfo {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messageCount: number;
+}
+
+export type MessagePart =
+  | { type: "text"; text: string }
+  | { type: "tool"; callId: string; tool: string; args: unknown; status: string; message?: string };
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  createdAt: number;
+  parts: MessagePart[];
+}
+
+export type VoiceCoreStatus = { state: "missing"; downloadBytes: number } | { state: "downloading"; progress: number; item: string } | { state: "loading" } | { state: "ready" } | { state: "error"; error: string };
 
 export type RiskLevel = "automatic" | "controlled" | "critical";
 
@@ -142,6 +177,7 @@ export interface RpcResponse<T = unknown> {
 export interface HandleResult {
   reply?: string;
   text?: string;
+  sessionId?: string;
   [k: string]: unknown;
 }
 
@@ -375,8 +411,38 @@ export class JiniClient {
     });
   }
 
-  handle(text: string) {
-    return this.call<HandleResult>("handle", { text });
+  handle(text: string, sessionId?: string) {
+    return this.call<HandleResult>("handle", sessionId ? { text, sessionId } : { text }, 180000);
+  }
+  sessions() {
+    return this.call<{ current: string; sessions: SessionInfo[] }>("sessions.list");
+  }
+  session(id: string) {
+    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.get", { id });
+  }
+  newSession() {
+    return this.call<SessionInfo>("sessions.new");
+  }
+  deleteSession(id: string) {
+    return this.call<boolean>("sessions.delete", { id });
+  }
+  voiceStatus() {
+    return this.call<VoiceCoreStatus>("voice.status");
+  }
+  voicePrepare() {
+    return this.call<VoiceCoreStatus>("voice.prepare");
+  }
+  voiceAudio(client: string, pcm: string) {
+    return this.call<boolean>("voice.audio", { client, pcm }, 30000);
+  }
+  voiceFlush(client: string) {
+    return this.call<boolean>("voice.flush", { client }, 30000);
+  }
+  voiceSpeak(text: string) {
+    return this.call<string>("voice.speak", { text });
+  }
+  voiceStop() {
+    return this.call<boolean>("voice.stop");
   }
   goals() {
     return this.call<Goal[]>("goals.list");

@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { motion } from "motion/react";
+import lampUrl from "./assets/brand/jini-mark-dark.svg";
 import { client } from "./api";
 import { isTauri, loadCoreToken, saveToken, storedToken, useExtensions, usePermissionQueue } from "./hooks";
 import { usePrefs } from "./prefs";
@@ -88,6 +90,7 @@ export function App() {
 
   const item = (n: NavItem, icon: string) => (
     <button key={n.id} className={`nav ${tab === n.id ? "act" : ""}`} onClick={() => setTab(n.id)} aria-current={tab === n.id ? "page" : undefined}>
+      {tab === n.id && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ type: "spring", stiffness: 500, damping: 36 }} />}
       <Icon id={icon} />
       <span>{n.label}</span>
     </button>
@@ -97,7 +100,8 @@ export function App() {
     <div className="shell">
       <div className="scan" aria-hidden />
       <nav className="side" aria-label="Primary">
-        <div className="brand mono" aria-hidden>
+        <div className="brand" aria-hidden>
+          <img src={lampUrl} alt="" />
           JINI
         </div>
         {HEAD.map((n) => item(n, n.id))}
@@ -118,6 +122,7 @@ export function App() {
           <div className="pane" hidden={tab !== "home"}>
             <Home />
           </div>
+          <div key={tab} className={tab === "home" ? undefined : "page"}>
           {tab === "agents" && <Agents />}
           {tab === "tasks" && <Tasks />}
           {tab === "visual" && <Visual />}
@@ -129,6 +134,7 @@ export function App() {
           {tab === "activity" && <Activity />}
           {tab === "settings" && <Settings />}
           {ext && <ExtensionFrame key={ext.id} m={ext} />}
+          </div>
         </main>
       </div>
       {queue.length > 0 && <Approval req={queue[0]} more={queue.length - 1} drop={drop} />}

@@ -1,35 +1,11 @@
 import { useSyncExternalStore } from "react";
+import { client, type VoiceCoreStatus } from "./api";
 
-interface RecResult {
-  readonly isFinal: boolean;
-  readonly length: number;
-  readonly [i: number]: { readonly transcript: string };
-}
-
-interface RecEvent {
-  readonly resultIndex: number;
-  readonly results: ArrayLike<RecResult>;
-}
-
-interface Rec {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: RecEvent) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error?: string }) => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-type RecCtor = new () => Rec;
-
-function recCtor(): RecCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as { SpeechRecognition?: RecCtor; webkitSpeechRecognition?: RecCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
+/**
+ * Voice I/O. Audio is captured here and sent to the core, which runs on-device
+ * models (Silero VAD, Parakeet, Kokoro via sherpa-onnx). Replies come back as
+ * PCM chunks and are played sentence by sentence. Talking over Jini stops it.
+ */
 
 export type VoiceMode = "off" | "wake" | "command";
 
@@ -41,9 +17,29 @@ export interface VoiceState {
   error: string;
   sttSupported: boolean;
   ttsSupported: boolean;
+  core: VoiceCoreStatus;
 }
 
 const WAKE = /\b(jini|jeani|jeanie|jeannie|genie|gini|jinni)\b[\s,.:;!?-]*/i;
+const RATE = 16000;
+const CLIENT = `desk-${Math.random().toString(36).slice(2, 10)}`;
+
+function toB64(i16: Int16Array): string {
+  const u8 = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function fromB64(b64: string): Float32Array {
+  const bin = atob(b64);
+  const out = new Float32Array(bin.length >> 1);
+  for (let i = 0; i < out.length; i++) {
+    const v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+    out[i] = (v >= 0x8000 ? v - 0x10000 : v) / 32768;
+  }
+  return out;
+}
 
 export function briefReply(text: string, address: string): string {
   const clean = text
@@ -73,24 +69,38 @@ class Voice {
     speaking: false,
     micLive: false,
     error: "",
-    sttSupported: recCtor() !== null,
-    ttsSupported: typeof window !== "undefined" && "speechSynthesis" in window
+    sttSupported: false,
+    ttsSupported: false,
+    core: { state: "loading" }
   };
   private subs = new Set<() => void>();
-  private rec: Rec | null = null;
-  private wakeOn = false;
-  private manual = false;
-  private blocked = false;
-  private paused = false;
-  private restart: number | null = null;
-  private cmdTimer: number | null = null;
   private handler: ((t: string) => void) | null = null;
   private address = "sir";
+  private wakeOn = false;
   private stream: MediaStream | null = null;
-  private ctx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private micWant = false;
-  private utt = 0;
+  private micCtx: AudioContext | null = null;
+  private proc: ScriptProcessorNode | null = null;
+  private micAnalyser: AnalyserNode | null = null;
+  private outCtx: AudioContext | null = null;
+  private outAnalyser: AnalyserNode | null = null;
+  private sendChain: Promise<unknown> = Promise.resolve();
+  private utt = "";
+  private playAt = 0;
+  private sources = new Set<AudioBufferSourceNode>();
+  private onDone: (() => void) | null = null;
+  readonly bins = new Uint8Array(64);
+
+  constructor() {
+    client.onEvent((e) => {
+      if (e.type === "voice.status") this.setCore(e.status as VoiceCoreStatus);
+      else if (e.type === "voice.speechStart" && e.client === CLIENT && this.st.speaking) this.cancelSpeech();
+      else if (e.type === "voice.transcript" && e.client === CLIENT) this.heard(String(e.text ?? ""));
+      else if (e.type === "voice.audio" && e.id === this.utt) this.play(e as unknown as { pcm: string; sampleRate: number; last: boolean });
+    });
+    client.onStatus((s) => {
+      if (s === "connected") void client.voiceStatus().then((c) => this.setCore(c), () => undefined);
+    });
+  }
 
   get = () => this.st;
 
@@ -106,6 +116,18 @@ class Voice {
     this.subs.forEach((f) => f());
   }
 
+  private setCore(core: VoiceCoreStatus) {
+    const ready = core.state === "ready";
+    const mic = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+    this.set({ core, sttSupported: ready && mic, ttsSupported: ready, error: core.state === "error" ? core.error : this.st.error });
+    if (ready && this.wakeOn && !this.stream) void this.openMic();
+  }
+
+  /** Download and load the on-device voice models (one time). */
+  prepare() {
+    return client.voicePrepare().then((c) => this.setCore(c));
+  }
+
   setHandler(fn: ((t: string) => void) | null) {
     this.handler = fn;
   }
@@ -117,227 +139,164 @@ class Voice {
   setWake(on: boolean) {
     if (on === this.wakeOn) return;
     this.wakeOn = on;
-    if (on) this.blocked = false;
-    this.sync();
+    if (on && this.st.sttSupported) {
+      this.set({ mode: "wake" });
+      void this.openMic();
+    } else if (!on && this.st.mode === "wake") this.stopListening();
   }
 
   listenOnce() {
     if (!this.st.sttSupported) return;
-    this.blocked = false;
-    this.manual = true;
+    if (this.st.speaking) this.cancelSpeech();
     this.set({ mode: "command", heard: "", error: "" });
-    this.sync();
+    void this.openMic();
   }
 
   stopListening() {
-    this.manual = false;
-    this.clearCmd();
-    this.set({ mode: this.wakeOn ? "wake" : "off", heard: "" });
-    this.sync();
+    void client.voiceFlush(CLIENT).catch(() => undefined);
+    this.set({ mode: this.wakeOn ? "wake" : "off" });
+    if (!this.wakeOn) this.closeMic();
   }
 
-  readonly bins = new Uint8Array(64);
+  private heard(text: string) {
+    if (!text) return;
+    if (this.st.mode === "command") {
+      this.set({ heard: text, mode: this.wakeOn ? "wake" : "off" });
+      if (!this.wakeOn) this.closeMic();
+      this.handler?.(text);
+      return;
+    }
+    if (this.st.mode === "wake" && WAKE.test(text)) {
+      const rest = text.replace(WAKE, "").trim();
+      if (rest) {
+        this.set({ heard: rest });
+        this.handler?.(rest);
+      } else this.set({ mode: "command", heard: "" });
+    }
+  }
 
+  private async openMic() {
+    if (this.stream) return;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      this.micCtx = new AudioContext({ sampleRate: RATE });
+      const src = this.micCtx.createMediaStreamSource(this.stream);
+      this.micAnalyser = this.micCtx.createAnalyser();
+      this.micAnalyser.fftSize = 128;
+      this.proc = this.micCtx.createScriptProcessor(4096, 1, 1);
+      this.proc.onaudioprocess = (ev) => {
+        if (this.st.mode === "off") return;
+        const f = ev.inputBuffer.getChannelData(0);
+        const i16 = new Int16Array(f.length);
+        for (let i = 0; i < f.length; i++) i16[i] = Math.max(-32768, Math.min(32767, Math.round(f[i]! * 32767)));
+        const pcm = toB64(i16);
+        this.sendChain = this.sendChain.then(() => client.voiceAudio(CLIENT, pcm)).catch((e: Error) => this.set({ error: e.message }));
+      };
+      src.connect(this.micAnalyser);
+      src.connect(this.proc);
+      this.proc.connect(this.micCtx.destination);
+      this.set({ micLive: true, error: "" });
+    } catch (e) {
+      this.closeMic();
+      this.set({ mode: "off", error: (e as Error).name === "NotAllowedError" ? "Microphone access was blocked" : (e as Error).message });
+    }
+  }
+
+  private closeMic() {
+    this.proc?.disconnect();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    void this.micCtx?.close();
+    this.stream = null;
+    this.micCtx = null;
+    this.proc = null;
+    this.micAnalyser = null;
+    this.set({ micLive: false });
+  }
+
+  /** Loudness 0..1 of whatever is active (Jini's voice, else the mic), for the orb. */
   sample(): number {
-    const a = this.analyser;
+    const a = this.st.speaking ? this.outAnalyser : this.micAnalyser;
     if (!a) {
       this.bins.fill(0);
       return 0;
     }
     a.getByteFrequencyData(this.bins);
     let s = 0;
-    for (let i = 0; i < this.bins.length; i++) s += this.bins[i];
+    for (let i = 0; i < this.bins.length; i++) s += this.bins[i]!;
     return s / (this.bins.length * 255);
   }
 
-  private clearCmd() {
-    if (this.cmdTimer !== null) window.clearTimeout(this.cmdTimer);
-    this.cmdTimer = null;
-  }
-
-  private armCmd() {
-    this.clearCmd();
-    this.cmdTimer = window.setTimeout(() => {
-      this.cmdTimer = null;
-      if (this.st.mode === "command" && !this.manual) this.set({ mode: this.wakeOn ? "wake" : "off", heard: "" });
-    }, 12000);
-  }
-
-  private sync() {
-    const want = this.wakeOn || this.manual;
-    if (want) void this.mic(true);
-    else void this.mic(false);
-    if (!want) {
-      this.killRec();
-      this.set({ mode: "off", heard: "" });
-      return;
-    }
-    if (this.st.mode === "off") this.set({ mode: "wake" });
-    this.ensureRec();
-  }
-
-  private async mic(on: boolean) {
-    this.micWant = on;
-    if (!on) {
-      this.stream?.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-      void this.ctx?.close().catch(() => {});
-      this.ctx = null;
-      this.analyser = null;
-      this.set({ micLive: false });
-      return;
-    }
-    if (this.stream || !navigator.mediaDevices?.getUserMedia) return;
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      if (!this.micWant) {
-        s.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      const C = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!C) {
-        s.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      const ctx = new C();
-      const an = ctx.createAnalyser();
-      an.fftSize = 128;
-      an.smoothingTimeConstant = 0.7;
-      ctx.createMediaStreamSource(s).connect(an);
-      this.stream = s;
-      this.ctx = ctx;
-      this.analyser = an;
-      this.set({ micLive: true });
-    } catch {
-      this.set({ micLive: false, error: "MICROPHONE UNAVAILABLE" });
-    }
-  }
-
-  private killRec() {
-    if (this.restart !== null) window.clearTimeout(this.restart);
-    this.restart = null;
-    const r = this.rec;
-    this.rec = null;
-    if (r) {
-      r.onend = null;
-      r.onerror = null;
-      r.onresult = null;
-      try {
-        r.abort();
-      } catch {}
-    }
-  }
-
-  private ensureRec() {
-    if (this.rec || this.paused || this.blocked) return;
-    if (!(this.wakeOn || this.manual)) return;
-    const C = recCtor();
-    if (!C) return;
-    const r = new C();
-    r.lang = navigator.language || "en-US";
-    r.interimResults = true;
-    r.continuous = this.wakeOn;
-    r.onresult = (e) => this.onResult(e);
-    r.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        this.blocked = true;
-        this.manual = false;
-        this.set({ error: "MICROPHONE ACCESS DENIED", mode: "off" });
-      } else if (e.error === "network") {
-        this.set({ error: "SPEECH SERVICE UNREACHABLE" });
-      }
-    };
-    r.onend = () => {
-      this.rec = null;
-      if (this.manual && !this.wakeOn) {
-        this.manual = false;
-        this.set({ mode: "off", heard: "" });
-        this.sync();
-        return;
-      }
-      if (this.wakeOn && !this.blocked && !this.paused) {
-        this.restart = window.setTimeout(() => {
-          this.restart = null;
-          this.ensureRec();
-        }, 400);
-      }
-    };
-    this.rec = r;
-    try {
-      r.start();
-    } catch {
-      this.rec = null;
-    }
-  }
-
-  private onResult(e: RecEvent) {
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const res = e.results[i];
-      const text = (res[0]?.transcript ?? "").trim();
-      if (!text) continue;
-      if (this.st.mode === "command") {
-        this.set({ heard: text });
-        if (res.isFinal) this.dispatch(text);
-        continue;
-      }
-      if (!res.isFinal) continue;
-      const m = WAKE.exec(text);
-      if (!m) continue;
-      const rest = text.slice(m.index + m[0].length).trim();
-      if (rest.length > 1) this.dispatch(rest);
-      else this.enterCommand();
-    }
-  }
-
-  private enterCommand() {
-    this.set({ mode: "command", heard: "", error: "" });
-    this.speak(`Yes, ${this.address}?`, () => this.armCmd());
-  }
-
-  private dispatch(t: string) {
-    this.clearCmd();
-    this.manual = false;
-    this.set({ mode: this.wakeOn ? "wake" : "off", heard: "" });
-    if (!this.wakeOn) this.sync();
-    this.handler?.(t);
-  }
-
   speak(text: string, done?: () => void) {
-    if (!this.st.ttsSupported || !text.trim()) {
-      done?.();
+    this.cancelSpeech();
+    if (!text.trim()) return done?.();
+    this.onDone = done ?? null;
+    if (!this.st.ttsSupported) {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.onend = () => this.finish();
+        this.set({ speaking: true });
+        window.speechSynthesis.speak(u);
+      } else done?.();
       return;
     }
-    const synth = window.speechSynthesis;
-    synth.cancel();
-    this.paused = true;
-    this.killRec();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = navigator.language || "en-US";
-    u.rate = 1.03;
-    u.pitch = 0.92;
-    const id = ++this.utt;
-    let ended = false;
-    const fin = () => {
-      if (ended || id !== this.utt) return;
-      ended = true;
-      this.paused = false;
-      this.set({ speaking: false });
-      this.ensureRec();
-      done?.();
+    this.set({ speaking: true });
+    client.voiceSpeak(text).then(
+      (id) => (this.utt = id),
+      (e: Error) => {
+        this.set({ error: e.message });
+        this.finish();
+      }
+    );
+  }
+
+  private play(c: { pcm: string; sampleRate: number; last: boolean }) {
+    if (!this.outCtx) {
+      this.outCtx = new AudioContext();
+      this.outAnalyser = this.outCtx.createAnalyser();
+      this.outAnalyser.fftSize = 128;
+      this.outAnalyser.connect(this.outCtx.destination);
+    }
+    const ctx = this.outCtx;
+    const data = fromB64(c.pcm);
+    const buf = ctx.createBuffer(1, data.length, c.sampleRate);
+    buf.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+    const node = ctx.createBufferSource();
+    node.buffer = buf;
+    node.connect(this.outAnalyser!);
+    this.playAt = Math.max(this.playAt, ctx.currentTime + 0.02);
+    node.start(this.playAt);
+    this.playAt += buf.duration;
+    this.sources.add(node);
+    node.onended = () => {
+      this.sources.delete(node);
+      if (c.last && this.sources.size === 0) this.finish();
     };
-    u.onstart = () => this.set({ speaking: true });
-    u.onend = fin;
-    u.onerror = fin;
-    synth.speak(u);
+  }
+
+  private finish() {
+    this.utt = "";
+    this.set({ speaking: false });
+    const d = this.onDone;
+    this.onDone = null;
+    d?.();
   }
 
   cancelSpeech() {
-    if (this.st.ttsSupported) window.speechSynthesis.cancel();
+    if (!this.st.speaking) return;
+    void client.voiceStop().catch(() => undefined);
+    this.sources.forEach((s) => {
+      s.onended = null;
+      s.stop();
+    });
+    this.sources.clear();
+    this.playAt = 0;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    this.finish();
   }
 }
 
 export const voice = new Voice();
 
 export function useVoice(): VoiceState {
-  return useSyncExternalStore(voice.subscribe, voice.get);
+  return useSyncExternalStore(voice.subscribe, voice.get, voice.get);
 }
