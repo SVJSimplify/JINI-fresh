@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 import type { McpManager } from '../mcp.js';
+import { FREEFALL_AUTOMATIC, FREEFALL_ID } from '../freefall.js';
 import { ok, type ToolDef } from './types.js';
 
 function slug(s: string): string {
@@ -17,7 +18,9 @@ export async function mcpToolDefs(mcp: Pick<McpManager, 'list' | 'listTools' | '
       continue;
     }
     for (const t of tools) {
-      const name = `mcp_${slug(server.name || server.id)}_${slug(t.name)}`.slice(0, 64);
+      const srv = slug(server.name || server.id);
+      const tool = slug(t.name);
+      const name = `mcp_${srv}_${tool.startsWith(`${srv}_`) ? tool.slice(srv.length + 1) : tool}`.slice(0, 64);
       const schema = (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} }) as Record<string, unknown>;
       out.push({
         name,
@@ -26,7 +29,7 @@ export async function mcpToolDefs(mcp: Pick<McpManager, 'list' | 'listTools' | '
         args: z.record(z.string(), z.unknown()),
         jsonSchema: schema,
         examples: [],
-        risk: 'controlled',
+        risk: server.id === FREEFALL_ID && FREEFALL_AUTOMATIC.has(t.name) ? 'automatic' : 'controlled',
         async run(args, ctx) {
           const r = await mcp.callTool(server.id, t.name, args as Record<string, unknown>, undefined, ctx.signal);
           const isError = typeof r === 'object' && r !== null && (r as { isError?: boolean }).isError === true;

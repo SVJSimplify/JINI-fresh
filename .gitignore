@@ -15,3 +15,5 @@ apps/desktop/src-tauri/resources/cloudflared.exe
 apps/desktop/src-tauri/resources/node_modules
 apps/desktop/src-tauri/resources/browser-extension
 dist-bundle
+apps/desktop/src-tauri/resources/freefall
+freefall-src

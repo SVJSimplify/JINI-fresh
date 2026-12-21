@@ -31,6 +31,7 @@ import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
 import { VoiceEngine } from './voice.js';
+import { FreefallBridge } from './freefall.js';
 import type { ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -157,6 +158,7 @@ export class Jini extends EventEmitter {
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
   readonly voice: VoiceEngine;
+  readonly freefall: FreefallBridge;
   private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
   private cachedModel?: Promise<LanguageModel>;
@@ -214,6 +216,8 @@ export class Jini extends EventEmitter {
       onAudio: (c) => this.emitEvent({ type: 'voice.audio', ...c })
     });
     void this.voice.load();
+    this.freefall = new FreefallBridge(this.mcp, { onStatus: (status) => this.emitEvent({ type: 'freefall.status', status }) });
+    if (!opts.model && this.store.getSetting<boolean>('freefall.enabled') !== false) void this.freefall.start(loadProviderConfig(this.store, this.env));
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
@@ -285,6 +289,10 @@ export class Jini extends EventEmitter {
     this.provider = new ConfigurableProvider(saved);
     this.router.setProvider(this.provider);
     this.cachedModel = undefined;
+    if (this.store.getSetting<boolean>('freefall.enabled') !== false) {
+      this.freefall.stop();
+      void this.freefall.start(saved);
+    }
     return maskConfig(saved);
   }
 
@@ -304,6 +312,7 @@ export class Jini extends EventEmitter {
   }
 
   close(): void {
+    this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     this.scheduler.stop();
     this.workforce.queue.cancelAll();
@@ -429,6 +438,15 @@ export class Jini extends EventEmitter {
     if (!s) throw new Error(`no session ${id}`);
     this.store.setSetting('session.current', s.id);
     return s;
+  }
+
+  async setScreenControl(enabled: boolean): Promise<unknown> {
+    this.store.setSetting('freefall.enabled', enabled);
+    if (!enabled) {
+      this.freefall.stop();
+      return this.freefall.getStatus();
+    }
+    return this.freefall.start(loadProviderConfig(this.store, this.env));
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

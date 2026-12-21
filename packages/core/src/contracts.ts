@@ -134,6 +134,7 @@ export type JiniEvent =
   | { type: 'session.updated'; sessionId: string }
   | { type: 'voice.status'; status: { state: string; progress?: number; item?: string; error?: string; downloadBytes?: number } }
   | { type: 'voice.speechStart'; client: string }
+  | { type: 'freefall.status'; status: { state: string; reason?: string; error?: string; port?: number } }
   | { type: 'voice.transcript'; client: string; text: string }
   | { type: 'voice.audio'; id: string; seq: number; sampleRate: number; pcm: string; last: boolean }
   | { type: 'extension.changed'; id: string; action: 'created' | 'updated' | 'rollback' | 'removed' };

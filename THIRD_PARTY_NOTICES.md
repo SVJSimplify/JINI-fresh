@@ -11,6 +11,7 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Silero VAD](https://github.com/snakers4/silero-vad) model (downloaded on first use) | Detects when the user starts and stops talking | MIT |
 | [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) model, sherpa-onnx int8 export (downloaded on first use) | Speech to text | CC-BY-4.0, by NVIDIA |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model v1.0, sherpa-onnx int8 export (downloaded on first use) | Jini's voice | Apache-2.0 |
+| [Freefall for Windows](https://github.com/ELEVENCROWN9350/freefall) (port of [Freefall](https://github.com/walidboulanouar/freefall)), built from commit 31a00bb and shipped as `resources/freefall/Freefall.exe` | Screen and app control (observe, act, point, guide) through its MCP server; its LICENSE ships alongside it | MIT, Copyright (c) 2026 Walid Boulanouar & Freefall contributors |
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk) | MCP server connections | MIT |
 
 The full license texts ship with each package under `node_modules/<package>/LICENSE`.

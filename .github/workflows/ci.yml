@@ -88,6 +88,41 @@ jobs:
           Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
           if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build Freefall screen control (MIT, pinned commit)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = '31a00bbe13792615143211f40cf4a5773ab976a7'
+          git init freefall-src
+          git -C freefall-src remote add origin https://github.com/ELEVENCROWN9350/freefall
+          git -C freefall-src fetch --depth 1 origin $commit
+          git -C freefall-src checkout --detach FETCH_HEAD
+          Push-Location freefall-src
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip
+          .venv\Scripts\python.exe -m pip install -e ".[build]"
+          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+          powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1 -SkipSelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'Freefall build failed' }
+          Pop-Location
+          $res = 'apps/desktop/src-tauri/resources/freefall'
+          New-Item -ItemType Directory -Force $res | Out-Null
+          Copy-Item freefall-src/dist/Freefall-Windows-x64.exe "$res/Freefall.exe"
+          Copy-Item freefall-src/LICENSE "$res/LICENSE"
+      - name: Smoke test Freefall MCP server
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:FREEFALL_MCP_TOKEN = -join ((48..57) + (97..102) | Get-Random -Count 40 | ForEach-Object { [char]$_ })
+          $p = Start-Process -FilePath 'apps/desktop/src-tauri/resources/freefall/Freefall.exe' -ArgumentList '--brain-subprocess','mcp','--http','127.0.0.1:8799' -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 500; if ((Test-NetConnection 127.0.0.1 -Port 8799 -WarningAction SilentlyContinue).TcpTestSucceeded) { $ok = $true; break }; if ($p.HasExited) { break } }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          if (-not $ok) { throw 'Freefall MCP server did not start' }
+          Write-Output 'Freefall MCP server is listening'
       - name: Fetch pinned cloudflared and verify checksum
         shell: pwsh
         env:
