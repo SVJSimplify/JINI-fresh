@@ -92,9 +92,10 @@ export class FreefallBridge {
     try {
       const port = await freePort();
       const token = randomBytes(32).toString('hex');
-      const child = spawn(exe, ['--brain-subprocess', 'mcp', '--http', `127.0.0.1:${port}`], { env: freefallEnv(provider, token), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+      const child = spawn(exe, ['--brain-subprocess', 'mcp', '--http', `127.0.0.1:${port}`], { env: freefallEnv(provider, token), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // windowed build: it needs real stdout/stderr handles
       this.child = child;
       let stderr = '';
+      child.stdout?.resume();
       child.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-2000)));
       child.once('exit', (code) => {
         if (this.child !== child) return;
@@ -105,7 +106,7 @@ export class FreefallBridge {
       const deadline = Date.now() + (this.opts.startTimeoutMs ?? 30000);
       while (!(await listening(port))) {
         if (!this.child) throw new Error(this.status.state === 'error' ? this.status.error : 'screen control exited during start-up');
-        if (Date.now() > deadline) throw new Error('screen control did not start within 30 seconds');
+        if (Date.now() > deadline) throw new Error(`screen control did not start within 30 seconds. ${stderr.split('\n').filter(Boolean).slice(-2).join(' ')}`.trim());
         await new Promise((r) => setTimeout(r, 300));
       }
       this.mcp.add({ id: FREEFALL_ID, name: FREEFALL_ID, transport: 'http', url: `http://127.0.0.1:${port}/mcp`, headers: { authorization: `Bearer ${token}` }, authorized: ['jini'] });

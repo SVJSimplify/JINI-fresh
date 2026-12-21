@@ -116,10 +116,16 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
+          # Freefall is a windowed build: give it real stdout/stderr handles, as the Jini core does.
           $env:FREEFALL_MCP_TOKEN = -join ((48..57) + (97..102) | Get-Random -Count 40 | ForEach-Object { [char]$_ })
-          $p = Start-Process -FilePath 'apps/desktop/src-tauri/resources/freefall/Freefall.exe' -ArgumentList '--brain-subprocess','mcp','--http','127.0.0.1:8799' -PassThru
+          $p = Start-Process -FilePath 'apps/desktop/src-tauri/resources/freefall/Freefall.exe' -ArgumentList '--brain-subprocess','mcp','--http','127.0.0.1:8799' -RedirectStandardOutput ff.out -RedirectStandardError ff.err -PassThru
           $ok = $false
-          for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 500; if ((Test-NetConnection 127.0.0.1 -Port 8799 -WarningAction SilentlyContinue).TcpTestSucceeded) { $ok = $true; break }; if ($p.HasExited) { break } }
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', 8799); $c.Close(); $ok = $true; break } catch { }
+            if ($p.HasExited) { break }
+          }
+          Get-Content ff.out, ff.err -ErrorAction SilentlyContinue | Select-Object -Last 30
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
           if (-not $ok) { throw 'Freefall MCP server did not start' }
           Write-Output 'Freefall MCP server is listening'
