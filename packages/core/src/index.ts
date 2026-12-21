@@ -17,3 +17,8 @@ export * from './extensions.js';
 export { DesktopController, DESKTOP_SCRIPT } from './desktop.js';
 export type { DesktopCommand, DesktopErrorCode, DesktopError, DesktopResult, DesktopApp, DesktopWindow, DesktopOptions, SpawnFn as DesktopSpawnFn } from './desktop.js';
 export { startServer, type ServerOptions, type RunningServer } from './server.js';
+export * from './sessions.js';
+export * from './agent.js';
+export * from './tools/types.js';
+export * from './tools/registry.js';
+export { builtinTools, normalizeUrl } from './tools/builtin.js';

@@ -22,6 +22,14 @@ import {
   type ProviderConfig
 } from './llm.js';
 import { McpManager, type McpServerConfig } from './mcp.js';
+import { AGENT_SYSTEM, fallbackReply, runAgent } from './agent.js';
+import { languageModelFor } from './llm.js';
+import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
+import { builtinTools } from './tools/builtin.js';
+import { mcpToolDefs } from './tools/mcp-tools.js';
+import { ToolRegistry } from './tools/registry.js';
+import type { ToolOutcome } from './tools/types.js';
+import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
 import { AutomationScheduler } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
@@ -44,12 +52,15 @@ export interface JiniOptions {
   approvalTimeoutMs?: number;
   dataDir?: string;
   bridgeToken?: string;
+  /** Inject a model directly (tests, or a custom AI SDK provider). */
+  model?: LanguageModel;
 }
 
 export interface HandleOptions {
   goalId?: string;
   signal?: AbortSignal;
   origin?: 'user' | 'automation';
+  sessionId?: string;
 }
 
 export interface HandleResult {
@@ -57,6 +68,7 @@ export interface HandleResult {
   reply: string;
   intent: IntentResult;
   goal: Goal;
+  sessionId?: string;
 }
 
 interface RunData {
@@ -94,7 +106,7 @@ export const defaultLauncher: Launcher = (target, kind) =>
     });
   });
 
-function htmlToText(html: string): string {
+export function htmlToText(html: string): string {
   return html
     .replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
@@ -138,6 +150,10 @@ export class Jini extends EventEmitter {
   readonly browser: BrowserBridge;
   readonly bridgeToken: string;
   readonly dataDir: string;
+  readonly tools: ToolRegistry;
+  readonly sessions: SessionStore;
+  private readonly modelOverride?: LanguageModel;
+  private cachedModel?: Promise<LanguageModel>;
   private extensionManager?: ExtensionManager;
   private readonly customLauncher: boolean;
   private provider: LLMProvider;
@@ -182,6 +198,26 @@ export class Jini extends EventEmitter {
     this.scheduler.onFired = (automation, run) => this.emitEvent({ type: 'automation.fired', automation, run });
     this.scheduler.onCreated = (automation) => this.emitEvent({ type: 'automation.created', automation });
     this.scheduler.start();
+
+    this.modelOverride = opts.model;
+    this.sessions = new SessionStore(this.store.db);
+    this.tools = new ToolRegistry(this.broker);
+    this.tools.registerAll(
+      builtinTools({
+        launcher: this.launcher,
+        customLauncher: this.customLauncher,
+        desktop: this.desktop,
+        browser: this.browser,
+        webFetch: this.webFetch,
+        workforce: this.workforce,
+        scheduler: this.scheduler,
+        capabilities: this.capabilities,
+        parseSearchResults,
+        htmlToText,
+        onAgentCreated: (e) => this.emitEvent({ type: 'employee.created', employee: e as Employee }),
+        onAgentRemoved: (id) => this.emitEvent({ type: 'employee.removed', id })
+      })
+    );
   }
 
   get extensions(): ExtensionManager {
@@ -229,6 +265,7 @@ export class Jini extends EventEmitter {
     const saved = saveProviderConfig(this.store, cfg);
     this.provider = new ConfigurableProvider(saved);
     this.router.setProvider(this.provider);
+    this.cachedModel = undefined;
     return maskConfig(saved);
   }
 
@@ -236,6 +273,7 @@ export class Jini extends EventEmitter {
     this.store.deleteSetting('llm.provider');
     this.provider = new RuleProvider();
     this.router.setProvider(this.provider);
+    this.cachedModel = undefined;
   }
 
   listGoals(): Goal[] {
@@ -265,6 +303,8 @@ export class Jini extends EventEmitter {
   async handle(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const clean = text.trim();
     if (!clean) throw new Error('empty request');
+    const model = await this.agentModel();
+    if (model) return this.handleWithAgent(clean, model, opts);
     const now = Date.now();
     let goal = opts.goalId ? this.store.getGoal(opts.goalId) : undefined;
     const followUp = !!goal && goal.openQuestions.length > 0;
@@ -297,6 +337,7 @@ export class Jini extends EventEmitter {
     const intent = await this.router.resolve(routed, opts.signal);
     goal.entities = [...new Set([...goal.entities, ...Object.entries(intent.entities).filter(([, v]) => v).map(([k, v]) => `${k}:${v}`)])];
     goal.decisions.push(`intent: ${intent.intent} (${intent.confidence.toFixed(2)})`);
+    if (intent.fallbackReason) goal.decisions.push(`language model failed, used offline rules: ${intent.fallbackReason}`);
 
     if (intent.intent === 'automation' && opts.origin === 'automation') {
       goal.status = 'blocked';
@@ -335,10 +376,128 @@ export class Jini extends EventEmitter {
     const anyDenied = goal.plan.some((s) => s.status === 'denied');
     goal.status = opts.signal?.aborted ? 'cancelled' : anyFailed ? 'failed' : anyDenied ? 'blocked' : 'completed';
     goal.activeWorkers = [];
-    const reply = this.synthesizeReply(goal);
+    const base = this.synthesizeReply(goal);
+    const reply = intent.fallbackReason ? `(The language model failed: ${intent.fallbackReason}. I used offline rules.)\n${base}` : base;
     this.save(goal);
     this.emitEvent({ type: 'message', goalId: goal.id, text: reply });
     return { goalId: goal.id, reply, intent, goal };
+  }
+
+  // ---- Agent path: model picks typed tools, sees results, loops until done ----
+
+  private async agentModel(): Promise<LanguageModel | undefined> {
+    if (this.modelOverride) return this.modelOverride;
+    if (!(this.provider instanceof ConfigurableProvider)) return undefined;
+    this.cachedModel ??= languageModelFor(this.provider.config);
+    return this.cachedModel;
+  }
+
+  currentSession(): SessionInfo {
+    const id = this.store.getSetting<string>('session.current');
+    const s = id ? this.sessions.get(id) : undefined;
+    return s ?? this.newSession();
+  }
+
+  newSession(title?: string): SessionInfo {
+    const s = this.sessions.create(title);
+    this.store.setSetting('session.current', s.id);
+    return s;
+  }
+
+  openSession(id: string): SessionInfo {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error(`no session ${id}`);
+    this.store.setSetting('session.current', s.id);
+    return s;
+  }
+
+  /** Re-read tools from connected MCP servers so the model can call them. */
+  async refreshMcpTools(): Promise<void> {
+    const defs = await mcpToolDefs(this.mcp);
+    this.tools.unregisterWhere((n) => n.startsWith('mcp_'));
+    for (const d of defs) if (!this.tools.get(d.name)) this.tools.register(d);
+  }
+
+  private newGoal(text: string): Goal {
+    const now = Date.now();
+    return { id: randomUUID(), objective: text, requirements: [text], entities: [], decisions: [], assumptions: [], plan: [], activeWorkers: [], completed: [], openQuestions: [], progress: 0, status: 'active', createdAt: now, updatedAt: now };
+  }
+
+  private async handleWithAgent(text: string, model: LanguageModel, opts: HandleOptions): Promise<HandleResult> {
+    const fromAutomation = opts.origin === 'automation';
+    const session = fromAutomation ? undefined : opts.sessionId ? this.openSession(opts.sessionId) : this.currentSession();
+    const history = session ? this.sessions.history(session.id) : [];
+    const goal = this.newGoal(text);
+    goal.decisions.push('mode: agent');
+    this.save(goal);
+    if (session) {
+      this.sessions.append(session.id, 'user', [{ type: 'text', text }], goal.id);
+      if (session.messageCount === 0) this.sessions.rename(session.id, text.slice(0, 60));
+    }
+
+    const parts: MessagePart[] = [];
+    const steps = new Map<string, PlanStep>();
+    const signal = opts.signal ?? new AbortController().signal;
+    await this.refreshMcpTools().catch(() => undefined);
+
+    let reply: string;
+    let outcomes: ToolOutcome[] = [];
+    try {
+      const r = await runAgent({
+        model,
+        registry: this.tools,
+        history,
+        text,
+        system: `${AGENT_SYSTEM}${await this.skillContext(text)}`,
+        ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user' },
+        hooks: {
+          onStart: (name, args, id) => {
+            const step = this.mk(goal, goal.plan, name, name, `Tool ${name}`, (args ?? {}) as Record<string, unknown>);
+            step.status = 'running';
+            steps.set(id ?? step.id, step);
+            parts.push({ type: 'tool', callId: id ?? step.id, tool: name, args, status: 'running' });
+            goal.activeWorkers = [...goal.activeWorkers, name];
+            this.emitEvent({ type: 'step.started', goalId: goal.id, step: { ...step } });
+            this.save(goal);
+          },
+          onFinish: (o, id) => {
+            const key = id ?? [...steps.keys()].at(-1) ?? '';
+            const step = steps.get(key);
+            const part = parts.find((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && p.callId === key);
+            if (part) Object.assign(part, { status: o.status, message: o.message });
+            if (!step) return;
+            step.outcome = o.status;
+            step.status = o.status === 'ok' ? 'done' : o.status === 'denied' ? 'denied' : 'failed';
+            if (o.status === 'ok') {
+              step.result = o.message;
+              goal.completed.push(step.title);
+            } else step.error = `${o.status.replace('_', ' ')}: ${o.message.split('\n')[0]}`;
+            goal.activeWorkers = goal.activeWorkers.filter((w) => w !== step.title);
+            this.emitEvent({ type: 'step.finished', goalId: goal.id, step: { ...step } });
+            this.save(goal);
+          }
+        }
+      });
+      outcomes = r.outcomes;
+      reply = r.text || fallbackReply(r.outcomes, r.hitStepLimit);
+      goal.status = signal.aborted ? 'cancelled' : 'completed';
+    } catch (err) {
+      const msg = (err as Error).message || String(err);
+      goal.status = signal.aborted ? 'cancelled' : 'failed';
+      goal.decisions.push(`language model error: ${msg}`);
+      reply = signal.aborted ? 'Cancelled.' : `I couldn't reach the language model (${msg.slice(0, 200)}). Check the base URL, API key and model in Settings.`;
+      this.broker.audit('jini', 'llm.request', 'automatic', 'failed', msg.slice(0, 300));
+    }
+    goal.activeWorkers = [];
+    goal.decisions.push(`tools: ${outcomes.map((o) => `${o.tool}=${o.status}`).join(', ') || 'none'}`);
+    this.save(goal);
+    parts.push({ type: 'text', text: reply });
+    if (session) {
+      this.sessions.append(session.id, 'assistant', parts, goal.id);
+      this.emitEvent({ type: 'session.updated', sessionId: session.id });
+    }
+    this.emitEvent({ type: 'message', goalId: goal.id, text: reply });
+    return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
   }
 
   private synthesizeReply(goal: Goal): string {

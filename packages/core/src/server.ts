@@ -104,7 +104,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   };
 
   const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
-    handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined }),
+    handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
+    'tools.list': () => jini.tools.catalog(),
+    'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
+    'sessions.get': (p) => ({ session: jini.openSession(String(p.id ?? '')), messages: jini.sessions.messages(String(p.id ?? '')) }),
+    'sessions.new': () => jini.newSession(),
+    'sessions.rename': (p) => jini.sessions.rename(String(p.id ?? ''), String(p.title ?? '')),
+    'sessions.delete': (p) => jini.sessions.delete(String(p.id ?? '')),
     'goals.list': () => jini.listGoals(),
     'goals.get': (p) => jini.getGoal(String(p.id)) ?? null,
     'goals.mindmap': (p) => {

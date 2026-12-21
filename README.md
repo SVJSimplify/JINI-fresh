@@ -102,6 +102,12 @@ Maintainer one-time setup for signed updates:
 
 Without the signing secret CI still builds the installer but skips the release and `latest.json`.
 
+## Agent and tools
+
+Jini's core runs an agent loop: the model picks from a fixed set of typed tools (`packages/core/src/tools/`), fills in their arguments, sees each result and continues until the request is done. Every tool has a schema, a usage doc and examples. Arguments are checked in code before anything runs; a bad call is sent back to the model with the tool's doc instead of running. Each call ends as `ok`, `failed`, `rejected_args`, `denied`, `not_possible` or `unknown_tool`, and the app shows which. Tools from connected MCP servers are added automatically. Conversations are saved in the local SQLite database and earlier turns are sent as context.
+
+Server methods: `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
+
 ## License
 
-MIT, see `LICENSE`.
+MIT, see `LICENSE`. Third-party components and their licenses are listed in `THIRD_PARTY_NOTICES.md`.

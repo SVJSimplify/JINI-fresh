@@ -33,6 +33,11 @@ const CRITICAL =
 const CONTROLLED =
   /\b(send|sending)\b.*\b(email|mail|message|dm|sms|text|tweet|post)\b|\bemail send\b|\b(delete|remove|erase|wipe|trash|destroy)\b|\b(pay|payment|payments|paying)\b|\b(purchase|buy|checkout|transfer funds)\b|\b(install|uninstall)\b|\bunknown\b|\b(overwrite|write file|shell|exec|execute)\b/;
 
+export function withFloor(action: Pick<Action, 'type'> & Partial<Action>, declared: RiskLevel): RiskLevel {
+  const norm = (v: string) => v.toLowerCase().replace(/[._:/\-]+/g, ' ');
+  return CRITICAL.test(`${norm(action.type)} ${norm(action.description ?? '')}`) ? 'critical' : declared;
+}
+
 export function classify(action: Pick<Action, 'type'> & Partial<Action>): RiskLevel {
   const type = action.type.toLowerCase();
   const norm = (s: string) => s.toLowerCase().replace(/[._:/\-]+/g, ' ');
@@ -63,8 +68,12 @@ export class PermissionBroker {
     return classify(action);
   }
 
-  async request(action: Action, actor = 'jini'): Promise<Decision> {
-    const risk = this.classify(action);
+  /**
+   * `declared` is the risk a tool states for itself. It replaces the word-based guess,
+   * but credential/security wording still escalates to critical as a safety floor.
+   */
+  async request(action: Action, actor = 'jini', declared?: RiskLevel): Promise<Decision> {
+    const risk = declared ? withFloor(action, declared) : this.classify(action);
     const req: PermissionRequest = { id: randomUUID(), action, risk, actor };
     if (risk === 'automatic') return this.finish(req, true, 'auto', 'automatic');
     this.onEvent?.({ type: 'permission.requested', request: req });

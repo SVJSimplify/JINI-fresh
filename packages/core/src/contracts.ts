@@ -28,6 +28,8 @@ export interface PlanStep {
   employeeId?: string;
   result?: string;
   error?: string;
+  /** Exact tool outcome when the step was a tool call: ok, failed, rejected_args, denied, not_possible, unknown_tool. */
+  outcome?: string;
 }
 
 export type GoalStatus = 'planning' | 'active' | 'blocked' | 'completed' | 'failed' | 'cancelled';
@@ -129,4 +131,5 @@ export type JiniEvent =
   | { type: 'device.paired'; device: { id: string; name: string; pairedAt: number; lastSeen: number } }
   | { type: 'device.revoked'; id: string }
   | { type: 'tunnel.status'; state: 'off' | 'starting' | 'up' | 'unavailable'; url?: string; changed: boolean; error?: string }
+  | { type: 'session.updated'; sessionId: string }
   | { type: 'extension.changed'; id: string; action: 'created' | 'updated' | 'rollback' | 'removed' };

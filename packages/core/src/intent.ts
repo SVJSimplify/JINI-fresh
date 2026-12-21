@@ -8,6 +8,8 @@ export interface IntentResult {
   confidence: number;
   entities: Record<string, string>;
   needsClarification: boolean;
+  /** Set when the language model failed and the regex fallback answered instead. */
+  fallbackReason?: string;
 }
 
 const INTENTS = ['research', 'automation', 'create_employee', 'delete_employee', 'open_app', 'browse', 'install_capability', 'ui_extension', 'chat'] as const;
@@ -85,8 +87,8 @@ export class IntentRouter {
         const m = /\{[\s\S]*\}/.exec(raw);
         const parsed = LlmSchema.parse(JSON.parse(m ? m[0] : raw));
         return { ...parsed, needsClarification: parsed.needsClarification || parsed.confidence < 0.5 };
-      } catch {
-        return ruleIntent(text);
+      } catch (err) {
+        return { ...ruleIntent(text), fallbackReason: ((err as Error).message || String(err)).slice(0, 200) };
       }
     }
     return ruleIntent(text);

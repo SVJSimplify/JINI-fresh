@@ -235,3 +235,13 @@ export function createProvider(store: Store, env: NodeJS.ProcessEnv = process.en
   const c = loadProviderConfig(store, env);
   return c ? new ConfigurableProvider(c, fetchImpl) : new RuleProvider();
 }
+
+/** AI SDK model for the configured endpoint. Any OpenAI-compatible base URL works, plus native Anthropic. */
+export async function languageModelFor(c: ProviderConfig): Promise<import('ai').LanguageModel> {
+  if (c.kind === 'anthropic') {
+    const { createAnthropic } = await import('@ai-sdk/anthropic');
+    return createAnthropic({ baseURL: c.baseUrl, apiKey: c.apiKey })(c.model);
+  }
+  const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible');
+  return createOpenAICompatible({ name: 'jini', baseURL: c.baseUrl, apiKey: c.apiKey }).chatModel(c.model);
+}
