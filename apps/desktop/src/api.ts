@@ -47,7 +47,9 @@ export type RpcMethod =
   | "voice.speak"
   | "voice.stop"
   | "freefall.status"
-  | "freefall.set";
+  | "freefall.set"
+  | "voice.config.get"
+  | "voice.config.set";
 
 export interface SessionInfo {
   id: string;
@@ -523,8 +525,8 @@ export class JiniClient {
 export const client = new JiniClient();
 
 export const statusLabel: Record<ConnStatus, string> = {
-  disconnected: "CORE OFFLINE",
-  connecting: "LINKING",
-  connected: "CORE ONLINE",
-  unauthorized: "TOKEN REJECTED"
+  disconnected: "Offline",
+  connecting: "Connecting",
+  connected: "Connected",
+  unauthorized: "Needs sign-in"
 };

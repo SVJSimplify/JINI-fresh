@@ -105,3 +105,39 @@ describe('voice model download', async () => {
     await expect(downloadVerified({ name: 'm.bin', url: 'x', bytes: body.length, sha256: 'f'.repeat(64) }, join(dir, 'm.bin'), () => undefined, fakeFetch([]))).rejects.toThrow(/checksum mismatch/);
   }, 60000);
 });
+
+describe('cloud voice', async () => {
+  const { encodeWav, decodeWav, VoiceEngine } = await import('../src/voice.js');
+  const { createServer } = await import('node:http');
+  it('round-trips WAV and talks to an OpenAI-compatible speech API', async () => {
+    const wav = encodeWav(new Float32Array([0, 0.5, -0.5, 1]), 16000);
+    const d = decodeWav(wav);
+    expect(d.sampleRate).toBe(16000);
+    expect(d.pcm.readInt16LE(2)).toBe(16384);
+    const seen: string[] = [];
+    const srv = createServer((req, res) => {
+      seen.push(`${req.url} ${req.headers.authorization}`);
+      req.resume();
+      req.on('end', () => {
+        if (req.url === '/v1/audio/speech') res.end(encodeWav(new Float32Array(2400), 24000));
+        else res.end(JSON.stringify({ text: 'hello there' }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const port = (srv.address() as { port: number }).port;
+    const chunks: { sampleRate: number }[] = [];
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'jvc-'));
+    const v = new VoiceEngine(dir, { onAudio: (c) => chunks.push(c) });
+    await expect(v.configure({ stt: 'cloud', tts: 'cloud' })).rejects.toThrow(/base URL and an API key/);
+    const cfg = { stt: 'cloud' as const, tts: 'cloud' as const, cloud: { baseUrl: `http://127.0.0.1:${port}/v1/`, apiKey: 'sk-cloud', sttModel: 'whisper-1', ttsModel: 'tts-1', ttsVoice: 'alloy' } };
+    expect((await v.configure(cfg)).state).toBe('missing'); // only the small voice detector is needed
+    mkdirSync(join(dir, 'vad'));
+    writeFileSync(join(dir, 'vad', 'silero_vad.onnx'), Buffer.alloc(643854));
+    expect(await v.transcribe(new Float32Array(1600))).toBe('hello there');
+    srv.close();
+    expect(seen).toContain('/v1/audio/transcriptions Bearer sk-cloud');
+  });
+});

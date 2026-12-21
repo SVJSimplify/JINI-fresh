@@ -39,6 +39,53 @@ export const VOICE_FILES: ModelFile[] = [
 
 export const SAMPLE_RATE = 16000;
 
+/** Where speech runs. Cloud uses any OpenAI-compatible speech API (OpenAI, Groq, a local server...). */
+export interface VoiceConfig {
+  stt: 'local' | 'cloud';
+  tts: 'local' | 'cloud';
+  cloud?: { baseUrl: string; apiKey: string; sttModel: string; ttsModel: string; ttsVoice: string };
+}
+
+export const DEFAULT_VOICE_CONFIG: VoiceConfig = { stt: 'local', tts: 'local' };
+
+/** 16-bit mono WAV for upload. */
+export function encodeWav(samples: Float32Array, rate: number): Buffer {
+  const data = Buffer.alloc(samples.length * 2);
+  for (let i = 0; i < samples.length; i++) data.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(samples[i]! * 32767))), i * 2);
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + data.length, 4);
+  h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
+/** Read a 16-bit PCM WAV; returns its sample rate and the raw little-endian samples. */
+export function decodeWav(buf: Buffer): { sampleRate: number; pcm: Buffer } {
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') throw new Error('speech API did not return a WAV file');
+  let off = 12;
+  let rate = 24000;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString('ascii', off, off + 4);
+    let size = buf.readUInt32LE(off + 4);
+    if (id === 'fmt ') rate = buf.readUInt32LE(off + 12);
+    if (id === 'data') {
+      if (size === 0xffffffff || off + 8 + size > buf.length) size = buf.length - off - 8; // streamed WAVs
+      return { sampleRate: rate, pcm: buf.subarray(off + 8, off + 8 + size) };
+    }
+    off += 8 + size + (size % 2);
+  }
+  throw new Error('WAV file has no audio data');
+}
+
 export type VoiceStatus =
   | { state: 'missing'; downloadBytes: number }
   | { state: 'downloading'; progress: number; item: string }
@@ -85,6 +132,7 @@ export class VoiceEngine {
   private recognizer?: any;
   private tts?: any;
   private readonly vads = new Map<string, { vad: any; speaking: boolean }>();
+  private cfg: VoiceConfig = DEFAULT_VOICE_CONFIG;
   private speakGen = 0;
 
   constructor(
@@ -99,9 +147,10 @@ export class VoiceEngine {
     return this.status;
   }
 
-  private set(s: VoiceStatus): void {
+  private set(s: VoiceStatus): VoiceStatus {
     this.status = s;
     this.events.onStatus?.(s);
+    return s;
   }
 
   private path(f: ModelFile): string {
@@ -116,18 +165,37 @@ export class VoiceEngine {
     }
   }
 
+  /** Only the files the chosen setup needs: the small voice detector always, local models only when used. */
+  private needed(): ModelFile[] {
+    return VOICE_FILES.filter((f) => f.dir === 'vad' || (f.dir === 'asr' && this.cfg.stt === 'local') || (f.dir === 'tts' && this.cfg.tts === 'local'));
+  }
+
   private haveModels(): boolean {
-    return VOICE_FILES.every((f) => this.present(f));
+    return this.needed().every((f) => this.present(f));
   }
 
   private missingBytes(): number {
-    return VOICE_FILES.filter((f) => !this.present(f)).reduce((n, f) => n + f.bytes, 0);
+    return this.needed().filter((f) => !this.present(f)).reduce((n, f) => n + f.bytes, 0);
+  }
+
+  getConfig(): VoiceConfig {
+    return this.cfg;
+  }
+
+  /** Switch local/cloud for each direction; reloads what is needed. */
+  async configure(cfg: VoiceConfig): Promise<VoiceStatus> {
+    if ((cfg.stt === 'cloud' || cfg.tts === 'cloud') && !(cfg.cloud?.baseUrl && cfg.cloud.apiKey)) throw new Error('cloud voice needs a base URL and an API key');
+    if (cfg.cloud && !/^https?:\/\//i.test(cfg.cloud.baseUrl)) throw new Error('invalid base URL');
+    this.cfg = { ...cfg, cloud: cfg.cloud ? { ...cfg.cloud, baseUrl: cfg.cloud.baseUrl.replace(/\/+$/, '') } : undefined };
+    if (!this.haveModels()) return this.set({ state: 'missing', downloadBytes: this.missingBytes() }) ?? this.status;
+    await this.load();
+    return this.status;
   }
 
   /** Download any missing model files (one time, about 810 MB), then load them. Resumable and verified. */
   async prepare(): Promise<VoiceStatus> {
     if (this.status.state === 'ready' || this.status.state === 'downloading') return this.status;
-    const todo = VOICE_FILES.filter((f) => !this.present(f));
+    const todo = this.needed().filter((f) => !this.present(f));
     const total = todo.reduce((n, f) => n + f.bytes, 0);
     let done = 0;
     try {
@@ -151,7 +219,7 @@ export class VoiceEngine {
     try {
       this.sherpa ??= loadSherpa();
       const asr = join(this.dir, 'asr');
-      this.recognizer = await this.sherpa.OfflineRecognizer.createAsync({
+      this.recognizer = this.cfg.stt === 'cloud' ? undefined : await this.sherpa.OfflineRecognizer.createAsync({
         featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
         modelConfig: {
           transducer: { encoder: join(asr, 'encoder.int8.onnx'), decoder: join(asr, 'decoder.int8.onnx'), joiner: join(asr, 'joiner.int8.onnx') },
@@ -162,11 +230,11 @@ export class VoiceEngine {
         }
       });
       const tts = join(this.dir, 'tts');
-      this.tts = new this.sherpa.OfflineTts({
+      this.tts = this.cfg.tts === 'cloud' ? undefined : new this.sherpa.OfflineTts({
         model: { kokoro: { model: join(tts, 'model.int8.onnx'), voices: join(tts, 'voices.bin'), tokens: join(tts, 'tokens.txt'), lexicon: join(tts, 'lexicon-us-en.txt'), lang: 'en-us' }, numThreads: this.threads, provider: 'cpu' },
         maxNumSentences: 1
       });
-      await this.tts.generateAsync({ text: 'Ready.', sid: 0, speed: 1 }); // warm-up so the first reply is not slow
+      if (this.tts) await this.tts.generateAsync({ text: 'Ready.', sid: 0, speed: 1 }); // warm-up so the first reply is not slow
       this.set({ state: 'ready' });
     } catch (e) {
       this.set({ state: 'error', error: `could not load voice models: ${(e as Error).message}` });
@@ -218,6 +286,7 @@ export class VoiceEngine {
   }
 
   async transcribe(samples: Float32Array): Promise<string> {
+    if (this.cfg.stt === 'cloud') return this.cloudTranscribe(samples);
     const stream = this.recognizer.createStream();
     stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
     await this.recognizer.decodeAsync(stream);
@@ -233,12 +302,40 @@ export class VoiceEngine {
       const parts = sentences(text);
       for (let seq = 0; seq < parts.length; seq++) {
         if (gen !== this.speakGen) return;
-        const audio = await this.tts.generateAsync({ text: parts[seq], sid: voiceId, speed });
+        const chunk = this.cfg.tts === 'cloud' ? await this.cloudSpeak(parts[seq]!) : await this.tts.generateAsync({ text: parts[seq], sid: voiceId, speed }).then((a: { sampleRate: number; samples: Float32Array }) => ({ sampleRate: a.sampleRate, pcm: floatToInt16B64(a.samples) }));
         if (gen !== this.speakGen) return;
-        this.events.onAudio?.({ id, seq, sampleRate: audio.sampleRate, pcm: floatToInt16B64(audio.samples), last: seq === parts.length - 1 });
+        this.events.onAudio?.({ id, seq, sampleRate: chunk.sampleRate, pcm: chunk.pcm, last: seq === parts.length - 1 });
       }
     })().catch((e) => this.set({ state: 'error', error: `speech failed: ${(e as Error).message}` }));
     return id;
+  }
+
+  private async cloudTranscribe(samples: Float32Array): Promise<string> {
+    const c = this.cfg.cloud!;
+    const form = new FormData();
+    form.append('file', new Blob([encodeWav(samples, SAMPLE_RATE)], { type: 'audio/wav' }), 'speech.wav');
+    form.append('model', c.sttModel || 'whisper-1');
+    const res = await fetch(`${c.baseUrl}/audio/transcriptions`, { method: 'POST', headers: { authorization: `Bearer ${c.apiKey}` }, body: form });
+    const body = await res.text();
+    if (!res.ok) throw new Error(`cloud speech-to-text failed (${res.status}): ${body.slice(0, 200).split(c.apiKey).join('***')}`);
+    try {
+      return String((JSON.parse(body) as { text?: string }).text ?? '').trim();
+    } catch {
+      return body.trim();
+    }
+  }
+
+  private async cloudSpeak(text: string): Promise<{ sampleRate: number; pcm: string }> {
+    const c = this.cfg.cloud!;
+    const res = await fetch(`${c.baseUrl}/audio/speech`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${c.apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: c.ttsModel || 'tts-1', input: text, voice: c.ttsVoice || 'alloy', response_format: 'wav' })
+    });
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!res.ok) throw new Error(`cloud text-to-speech failed (${res.status}): ${buf.toString('utf8', 0, 200).split(c.apiKey).join('***')}`);
+    const { sampleRate, pcm } = decodeWav(buf);
+    return { sampleRate, pcm: pcm.toString('base64') };
   }
 
   /** Barge-in: stop generating speech. */

@@ -109,6 +109,23 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.store.getSetting<boolean>('freefall.enabled') !== false, mode: jini.screenMode() }),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'guide' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'voice.status': () => jini.voice.getStatus(),
+    'voice.config.get': () => {
+      const c = jini.voice.getConfig();
+      return { ...c, cloud: c.cloud ? { ...c.cloud, apiKey: maskKey(c.cloud.apiKey) } : undefined };
+    },
+    'voice.config.set': async (p) => {
+      const prev = jini.voice.getConfig().cloud;
+      const cloud = p.cloud && typeof p.cloud === 'object' ? (p.cloud as Record<string, unknown>) : undefined;
+      const key = String(cloud?.apiKey ?? '');
+      const cfg = {
+        stt: p.stt === 'cloud' ? 'cloud' : 'local',
+        tts: p.tts === 'cloud' ? 'cloud' : 'local',
+        cloud: cloud ? { baseUrl: String(cloud.baseUrl ?? ''), apiKey: key && !key.includes('****') ? key : prev?.apiKey ?? '', sttModel: String(cloud.sttModel ?? 'whisper-1'), ttsModel: String(cloud.ttsModel ?? 'tts-1'), ttsVoice: String(cloud.ttsVoice ?? 'alloy') } : undefined
+      } as import('./voice.js').VoiceConfig;
+      const status = await jini.voice.configure(cfg);
+      jini.store.setSetting('voice.config', cfg);
+      return status;
+    },
     'voice.prepare': () => {
       void jini.voice.prepare();
       return jini.voice.getStatus();

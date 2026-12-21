@@ -178,12 +178,13 @@ export function Settings() {
         </div>
       </Panel>
       <ScreenControl />
+      <VoiceEngineSettings />
       <Panel title="Voice">
         <div className="form">
           <label className="tgl-row">
             <input type="checkbox" checked={prefs.wake} onChange={(e) => setPrefs({ wake: e.target.checked })} disabled={!vs.sttSupported} />
             <span>
-              <span className="mono small">WAKE WORD "JINI"</span>
+              <span className="mono small">WAKE WORD "Jini"</span>
               <span className="dim small blk">Keeps the microphone listening for the wake word. Speech is recognised on this PC; audio never leaves it.</span>
             </span>
           </label>
@@ -319,6 +320,94 @@ function ScreenControl() {
           {(ff.reason || ff.error) && <span className="small dim"> {ff.reason ?? ff.error}</span>}
         </div>
       </div>
+    </Panel>
+  );
+}
+
+type VoiceCfg = { stt: "local" | "cloud"; tts: "local" | "cloud"; cloud?: { baseUrl: string; apiKey: string; sttModel: string; ttsModel: string; ttsVoice: string } };
+
+function VoiceEngineSettings() {
+  const status = useStatus();
+  const [cfg, setCfg] = useState<VoiceCfg>({ stt: "local", tts: "local" });
+  const [cloud, setCloud] = useState({ baseUrl: "https://api.openai.com/v1", apiKey: "", sttModel: "whisper-1", ttsModel: "tts-1", ttsVoice: "alloy" });
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (status !== "connected") return;
+    void client.call<VoiceCfg>("voice.config.get").then((c) => {
+      setCfg(c);
+      if (c.cloud) setCloud(c.cloud);
+    }, () => undefined);
+  }, [status]);
+  const usesCloud = cfg.stt === "cloud" || cfg.tts === "cloud";
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg("");
+    try {
+      await client.call("voice.config.set", { ...cfg, cloud: usesCloud ? cloud : undefined }, 60000);
+      setMsg("Saved.");
+    } catch (x) {
+      setMsg((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const seg = (k: "stt" | "tts", label: string) => (
+    <div>
+      <span className="dim small blk">{label}</span>
+      <div className="seg">
+        {(["local", "cloud"] as const).map((v) => (
+          <button key={v} type="button" className={`seg-btn ${cfg[k] === v ? "on" : ""}`} onClick={() => setCfg({ ...cfg, [k]: v })}>
+            {v === "local" ? "On this PC" : "Cloud API"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <Panel title="Voice engine">
+      <form className="form" onSubmit={save}>
+        {seg("stt", "Hearing you (speech to text)")}
+        {seg("tts", "Jini's voice (text to speech)")}
+        {usesCloud && (
+          <>
+            <span className="dim small">Any OpenAI-compatible speech API works, such as OpenAI or Groq. Audio is sent to this provider.</span>
+            <label>
+              <span className="dim small blk">Base URL</span>
+              <input value={cloud.baseUrl} onChange={(e) => setCloud({ ...cloud, baseUrl: e.target.value })} />
+            </label>
+            <label>
+              <span className="dim small blk">API key</span>
+              <input type="password" value={cloud.apiKey} onChange={(e) => setCloud({ ...cloud, apiKey: e.target.value })} placeholder="Paste your API key" />
+            </label>
+            {cfg.stt === "cloud" && (
+              <label>
+                <span className="dim small blk">Speech-to-text model</span>
+                <input value={cloud.sttModel} onChange={(e) => setCloud({ ...cloud, sttModel: e.target.value })} />
+              </label>
+            )}
+            {cfg.tts === "cloud" && (
+              <div className="row">
+                <label>
+                  <span className="dim small blk">Voice model</span>
+                  <input value={cloud.ttsModel} onChange={(e) => setCloud({ ...cloud, ttsModel: e.target.value })} />
+                </label>
+                <label>
+                  <span className="dim small blk">Voice</span>
+                  <input value={cloud.ttsVoice} onChange={(e) => setCloud({ ...cloud, ttsVoice: e.target.value })} />
+                </label>
+              </div>
+            )}
+          </>
+        )}
+        <div>
+          <button className="btn primary" disabled={busy || status !== "connected"}>
+            {busy ? "Saving…" : "Save voice engine"}
+          </button>
+          {msg && <span className="small dim"> {msg}</span>}
+        </div>
+      </form>
     </Panel>
   );
 }
