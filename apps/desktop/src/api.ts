@@ -131,7 +131,7 @@ export interface Candidate {
   name: string;
   description?: string;
   kind?: string;
-  risk?: RiskLevel;
+  risk?: RiskLevel | { level?: string; score?: number; reasons?: string[] };
   source?: string;
   [k: string]: unknown;
 }

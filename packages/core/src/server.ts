@@ -106,8 +106,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
     'tools.list': () => jini.tools.catalog(),
-    'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.store.getSetting<boolean>('freefall.enabled') !== false }),
-    'freefall.set': (p) => jini.setScreenControl(p.enabled === true),
+    'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.store.getSetting<boolean>('freefall.enabled') !== false, mode: jini.screenMode() }),
+    'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'guide' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'voice.status': () => jini.voice.getStatus(),
     'voice.prepare': () => {
       void jini.voice.prepare();

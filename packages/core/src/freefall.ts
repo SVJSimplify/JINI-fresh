@@ -5,6 +5,7 @@ import { createServer, Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import type { ProviderConfig } from './llm.js';
 import type { McpManager } from './mcp.js';
+import { z } from 'zod/v4';
 
 /**
  * Screen and app control through Freefall (MIT, github.com/ELEVENCROWN9350/freefall,
@@ -23,7 +24,7 @@ export function defaultFreefallExe(env: NodeJS.ProcessEnv = process.env): string
 }
 
 /** Environment that points Freefall at the same model endpoint Jini uses. */
-export function freefallEnv(provider: ProviderConfig, token: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function freefallEnv(provider: ProviderConfig, token: string, base: NodeJS.ProcessEnv = process.env, mode: ScreenMode = 'drive'): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) if (!/_API_KEY$/i.test(k) && !k.startsWith('FREEFALL_')) env[k] = v;
   env.FREEFALL_MCP_TOKEN = token;
@@ -37,6 +38,7 @@ export function freefallEnv(provider: ProviderConfig, token: string, base: NodeJ
     env.FREEFALL_OPENAI_COMPATIBLE_BASE_URL = provider.baseUrl;
     if (/^http:\/\/(127\.0\.0\.1|localhost)[:/]/i.test(provider.baseUrl)) env.FREEFALL_ALLOW_CLEARTEXT_BASE_URL = '1';
   }
+  if (mode === 'drive') env.FREEFALL_DRIVE_ALLOWED = '1';
   env.PYTHONUNBUFFERED = '1';
   return env;
 }
@@ -69,7 +71,7 @@ export class FreefallBridge {
 
   constructor(
     private readonly mcp: Pick<McpManager, 'add' | 'remove' | 'connect'>,
-    private readonly opts: { exe?: string; platform?: NodeJS.Platform; onStatus?: (s: FreefallStatus) => void; startTimeoutMs?: number } = {}
+    private readonly opts: { exe?: string; platform?: NodeJS.Platform; onStatus?: (s: FreefallStatus) => void; startTimeoutMs?: number; mode?: () => ScreenMode } = {}
   ) {}
 
   getStatus(): FreefallStatus {
@@ -92,7 +94,7 @@ export class FreefallBridge {
     try {
       const port = await freePort();
       const token = randomBytes(32).toString('hex');
-      const child = spawn(exe, ['--brain-subprocess', 'mcp', '--http', `127.0.0.1:${port}`], { env: freefallEnv(provider, token), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // windowed build: it needs real stdout/stderr handles
+      const child = spawn(exe, ['--brain-subprocess', 'mcp', '--http', `127.0.0.1:${port}`], { env: freefallEnv(provider, token, process.env, this.opts.mode?.() ?? 'drive'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // windowed build: it needs real stdout/stderr handles
       this.child = child;
       let stderr = '';
       child.stdout?.resume();
@@ -129,3 +131,73 @@ export class FreefallBridge {
 
 /** Read-only Freefall tools run without asking; anything that can act on the screen asks first. */
 export const FREEFALL_AUTOMATIC = new Set(['freefall_observe', 'freefall_task_status', 'freefall_tasks', 'freefall_stop']);
+
+/** Raw Freefall tools the model never sees: `use_app` wraps them so results are always verified. */
+export const FREEFALL_HIDDEN = new Set(['freefall_run_task', 'freefall_task_status', 'freefall_tasks', 'freefall_act', 'freefall_set_mode', 'freefall_decide']);
+
+export type ScreenMode = 'guide' | 'background' | 'drive';
+
+function textOf(r: unknown): string {
+  const c = (r as { content?: { type: string; text?: string }[] } | undefined)?.content;
+  return Array.isArray(c) ? c.filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n') : JSON.stringify(r ?? '');
+}
+
+function jsonOf(r: unknown): Record<string, unknown> {
+  const sc = (r as { structuredContent?: unknown } | undefined)?.structuredContent;
+  if (sc && typeof sc === 'object') {
+    const res = (sc as { result?: unknown }).result;
+    return (res && typeof res === 'object' ? res : sc) as Record<string, unknown>;
+  }
+  try {
+    return JSON.parse(textOf(r)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * One tool for doing things inside apps. It starts a Freefall task in the chosen mode,
+ * waits for Freefall's own outcome and reports exactly that, so Jini never claims an
+ * action that did not happen.
+ */
+export function useAppTool(mcp: Pick<McpManager, 'callTool'>, mode: () => ScreenMode, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): import('./tools/types.js').ToolDef {
+  return {
+    name: 'use_app',
+    summary: 'Do something inside a desktop app or on screen: click, type, scroll, play or pause a video, fill a form, navigate menus.',
+    doc: 'Describe the goal in plain words, e.g. "In Spotify, play the Discover Weekly playlist" or "Pause the YouTube video in Edge". Freefall looks at the screen and acts step by step. Open the app first with open_app if needed. The result says whether it was completed, stopped, needs the user, or only planned (guide mode). Report that result to the user exactly.',
+    args: z.object({ task: z.string().min(3).max(1000) }).strict(),
+    examples: [
+      { say: 'pause the video', call: { task: 'Pause the video that is playing in the browser' } },
+      { say: 'in notepad type hello and save', call: { task: 'In Notepad, type "hello" and save the file with Ctrl+S' } }
+    ],
+    risk: () => (mode() === 'guide' ? 'automatic' : 'controlled'),
+    timeoutMs: 240000,
+    async run({ task }: { task: string }, ctx) {
+      const m = mode();
+      const start = jsonOf(await mcp.callTool(FREEFALL_ID, 'freefall_run_task', { text: task, mode: m }, undefined, ctx.signal));
+      const id = Number(start.task_id ?? start.id);
+      if (!Number.isFinite(id)) {
+        const why = String(start.error ?? start.reason ?? textOf(start)).slice(0, 300);
+        return { status: 'not_possible', reason: `Freefall did not start the task: ${why}` };
+      }
+      const deadline = Date.now() + 230000;
+      let last: Record<string, unknown> = {};
+      while (Date.now() < deadline) {
+        if (ctx.signal.aborted) {
+          await mcp.callTool(FREEFALL_ID, 'freefall_stop', {}).catch(() => undefined);
+          throw new Error('cancelled');
+        }
+        await sleep(1500);
+        last = jsonOf(await mcp.callTool(FREEFALL_ID, 'freefall_task_status', { id }, undefined, ctx.signal));
+        const outcome = last.outcome;
+        if (outcome === null || outcome === undefined) continue;
+        const notes = String(last.notes ?? last.summary ?? '').slice(0, 600);
+        if (outcome === 'completed') return { status: 'ok', say: m === 'guide' ? `Showed the steps on screen (guide mode, nothing was clicked). ${notes}`.trim() : `Done in ${m} mode. ${notes}`.trim(), data: last };
+        if (outcome === 'needs_input') return { status: 'not_possible', reason: `Freefall needs your input: ${notes || 'it stopped on a question'}` };
+        return { status: 'not_possible', reason: `Freefall stopped without finishing (${String(outcome)}). ${notes}`.trim() };
+      }
+      await mcp.callTool(FREEFALL_ID, 'freefall_stop', {}).catch(() => undefined);
+      throw new Error('the task took longer than 4 minutes and was stopped');
+    }
+  } as import('./tools/types.js').ToolDef;
+}

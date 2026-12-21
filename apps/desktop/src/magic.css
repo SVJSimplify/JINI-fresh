@@ -248,3 +248,8 @@ input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:f
 .seg-btn { border-radius: var(--r-sm); font-family: var(--sans); letter-spacing: 0.02em; transition: background 0.25s var(--ease), color 0.2s, transform 0.2s var(--spring); }
 .seg-btn:active { transform: scale(0.97); }
 .seg-btn.on { color: #0a0b0a !important; text-shadow: none; box-shadow: 0 0 16px rgba(57, 255, 20, 0.35); }
+.crash { margin: 40px auto; max-width: 520px; text-align: center; display: grid; gap: 12px; padding: 28px; border-radius: var(--r-lg); border: 1px solid var(--line-soft); background: var(--panel); animation: pop 0.35s var(--spring) both; }
+.crash h2 { font-size: 18px; }
+.badge.risk-automatic { color: var(--accent); border-color: rgba(57, 255, 20, 0.3); }
+.badge.risk-controlled { color: var(--warn); border-color: rgba(255, 179, 71, 0.3); }
+.badge.risk-critical { color: var(--signal); border-color: rgba(255, 107, 74, 0.35); }

@@ -22,7 +22,7 @@ import {
   type ProviderConfig
 } from './llm.js';
 import { McpManager, type McpServerConfig } from './mcp.js';
-import { AGENT_SYSTEM, fallbackReply, runAgent } from './agent.js';
+import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent } from './agent.js';
 import { languageModelFor } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
 import { builtinTools } from './tools/builtin.js';
@@ -31,7 +31,7 @@ import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
 import { VoiceEngine } from './voice.js';
-import { FreefallBridge } from './freefall.js';
+import { FreefallBridge, useAppTool, type ScreenMode } from './freefall.js';
 import type { ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -216,7 +216,14 @@ export class Jini extends EventEmitter {
       onAudio: (c) => this.emitEvent({ type: 'voice.audio', ...c })
     });
     void this.voice.load();
-    this.freefall = new FreefallBridge(this.mcp, { onStatus: (status) => this.emitEvent({ type: 'freefall.status', status }) });
+    this.freefall = new FreefallBridge(this.mcp, {
+      mode: () => this.screenMode(),
+      onStatus: (status) => {
+        if (status.state === 'ready' && this.tools && !this.tools.get('use_app')) this.tools.register(useAppTool(this.mcp, () => this.screenMode()));
+        if (status.state !== 'ready') this.tools?.unregisterWhere((n) => n === 'use_app');
+        this.emitEvent({ type: 'freefall.status', status });
+      }
+    });
     if (!opts.model && this.store.getSetting<boolean>('freefall.enabled') !== false) void this.freefall.start(loadProviderConfig(this.store, this.env));
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
@@ -440,13 +447,33 @@ export class Jini extends EventEmitter {
     return s;
   }
 
-  async setScreenControl(enabled: boolean): Promise<unknown> {
+  screenMode(): ScreenMode {
+    const m = this.store.getSetting<string>('freefall.mode');
+    return m === 'guide' || m === 'background' ? m : 'drive';
+  }
+
+  async setScreenControl(enabled: boolean, mode?: ScreenMode): Promise<unknown> {
+    const modeChanged = mode !== undefined && mode !== this.screenMode();
+    if (mode) this.store.setSetting('freefall.mode', mode);
     this.store.setSetting('freefall.enabled', enabled);
+    if (modeChanged) this.freefall.stop();
     if (!enabled) {
       this.freefall.stop();
       return this.freefall.getStatus();
     }
     return this.freefall.start(loadProviderConfig(this.store, this.env));
+  }
+
+  /** What is connected right now, so the model never guesses (re-read every turn). */
+  private runtimeContext(): string {
+    const b = this.browser.status();
+    const ff = this.freefall.getStatus();
+    const lines = [
+      `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : 'not connected (use open_url / open_search instead)'}`,
+      `- Screen control (use_app): ${ff.state === 'ready' ? `ready, ${this.screenMode()} mode` : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : ff.state}`,
+      `- Tools available now: ${this.tools.names().join(', ')}`
+    ];
+    return `\n\nCurrent state (live):\n${lines.join('\n')}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */
@@ -486,7 +513,7 @@ export class Jini extends EventEmitter {
         registry: this.tools,
         history,
         text,
-        system: `${AGENT_SYSTEM}${this.memory.contextFor(text)}${await this.skillContext(text)}`,
+        system: `${AGENT_SYSTEM}${this.runtimeContext()}${this.memory.contextFor(text)}${await this.skillContext(text)}`,
         ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user' },
         hooks: {
           onStart: (name, args, id) => {
@@ -517,7 +544,7 @@ export class Jini extends EventEmitter {
         }
       });
       outcomes = r.outcomes;
-      reply = r.text || fallbackReply(r.outcomes, r.hitStepLimit);
+      reply = r.text ? guardClaims(r.text, r.outcomes) : fallbackReply(r.outcomes, r.hitStepLimit);
       goal.status = signal.aborted ? 'cancelled' : 'completed';
     } catch (err) {
       const msg = (err as Error).message || String(err);

@@ -1,6 +1,6 @@
 import { z } from 'zod/v4';
 import type { McpManager } from '../mcp.js';
-import { FREEFALL_AUTOMATIC, FREEFALL_ID } from '../freefall.js';
+import { FREEFALL_AUTOMATIC, FREEFALL_HIDDEN, FREEFALL_ID } from '../freefall.js';
 import { ok, type ToolDef } from './types.js';
 
 function slug(s: string): string {
@@ -18,6 +18,7 @@ export async function mcpToolDefs(mcp: Pick<McpManager, 'list' | 'listTools' | '
       continue;
     }
     for (const t of tools) {
+      if (server.id === FREEFALL_ID && FREEFALL_HIDDEN.has(t.name)) continue;
       const srv = slug(server.name || server.id);
       const tool = slug(t.name);
       const name = `mcp_${srv}_${tool.startsWith(`${srv}_`) ? tool.slice(srv.length + 1) : tool}`.slice(0, 64);

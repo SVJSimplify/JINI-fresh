@@ -46,13 +46,17 @@ export function Gate<T>({ r, empty, children }: { r: Loaded<T[]>; empty: string;
   return <>{children(r.data)}</>;
 }
 
-const RISK_LABEL: Record<RiskLevel, string> = { automatic: "AUTOMATIC", controlled: "CONTROLLED", critical: "CRITICAL" };
+const RISK_LABEL: Record<string, string> = { automatic: "Automatic", controlled: "Asks first", critical: "Critical", low: "Low risk", medium: "Medium risk", high: "High risk" };
+const RISK_CLASS: Record<string, string> = { automatic: "automatic", low: "automatic", controlled: "controlled", medium: "controlled", critical: "critical", high: "critical" };
 
-export function RiskBadge({ risk }: { risk: RiskLevel | undefined }) {
-  if (!risk) return <span className="badge mono" aria-label="Risk unknown">RISK ?</span>;
+/** Accepts a permission level ("controlled") or a capability risk object ({ level: "medium" }). */
+export function RiskBadge({ risk }: { risk: RiskLevel | { level?: string } | string | undefined }) {
+  const key = typeof risk === "string" ? risk : risk && typeof risk === "object" && typeof risk.level === "string" ? risk.level : "";
+  const label = RISK_LABEL[key];
+  if (!label) return <span className="badge">Risk unknown</span>;
   return (
-    <span className={`badge mono risk-${risk}`} aria-label={`Risk ${RISK_LABEL[risk].toLowerCase()}`}>
-      {RISK_LABEL[risk]}
+    <span className={`badge risk-${RISK_CLASS[key]}`} aria-label={label}>
+      {label}
     </span>
   );
 }

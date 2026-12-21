@@ -7,6 +7,8 @@ export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the
 - Fill tool arguments exactly as each tool's schema says. If a call is rejected, read the error and fix the arguments.
 - After tools run, answer in one or two short sentences suitable for being spoken aloud.
 - If a tool returns failed, denied or not_possible, tell the user plainly which one happened and why. Do not pretend it worked.
+- Only say you did something if a tool returned ok for it in this turn. Opening an app is not the same as using it: to act inside an app, use use_app.
+- The "Current state" section below is live. Trust it over anything said earlier in the conversation.
 - If you need information you do not have, ask one short question.`;
 
 export interface AgentInput {
@@ -60,6 +62,19 @@ export async function runAgent(input: AgentInput): Promise<AgentResult> {
   const steps = result.steps.length;
   const lastHadCalls = (result.steps.at(-1)?.toolCalls.length ?? 0) > 0;
   return { text: result.text.trim(), outcomes, steps, hitStepLimit: steps >= maxSteps && lastHadCalls };
+}
+
+const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
+
+/**
+ * Last line of defence against claimed-but-not-done actions: if the reply says something
+ * was done but no tool succeeded this turn, say so instead of passing the claim on.
+ */
+export function guardClaims(reply: string, outcomes: ToolOutcome[]): string {
+  if (outcomes.some((o) => o.status === 'ok')) return reply;
+  if (!CLAIM.test(reply)) return reply;
+  if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;
+  return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }
 
 /** Plain-language reply when the model gave no final text (step limit, or it stopped after tools). */

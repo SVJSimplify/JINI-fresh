@@ -12,6 +12,9 @@ createServer(async (req, res) => {
   const s = new McpServer({ name: 'freefall', version: '1.0.0' });
   s.tool('freefall_observe', {}, async () => ({ content: [{ type: 'text', text: `screen ok via ${provider}` }] }));
   s.tool('freefall_act', { lines: z.array(z.string()) }, async ({ lines }) => ({ content: [{ type: 'text', text: lines.join(';') }] }));
+  s.tool('freefall_run_task', { text: z.string(), mode: z.string().optional() }, async ({ mode }) => ({ content: [{ type: 'text', text: JSON.stringify({ task_id: 7, mode }) }] }));
+  s.tool('freefall_task_status', { id: z.number() }, async ({ id }) => ({ content: [{ type: 'text', text: JSON.stringify({ id, outcome: 'completed', notes: `paused the video (${process.env.FREEFALL_DRIVE_ALLOWED === '1' ? 'drive allowed' : 'no drive'})` }) }] }));
+  s.tool('freefall_stop', {}, async () => ({ content: [{ type: 'text', text: '{}' }] }));
   const t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on('close', () => void t.close());
   await s.connect(t);

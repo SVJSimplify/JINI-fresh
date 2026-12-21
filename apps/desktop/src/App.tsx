@@ -9,6 +9,7 @@ import { Icon } from "./components/Icon";
 import { Strip } from "./components/Strip";
 import { Approval } from "./components/Approval";
 import { UpdateBar } from "./components/UpdateBar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Home } from "./screens/Home";
 import { Agents } from "./screens/Agents";
 import { Tasks } from "./screens/Tasks";
@@ -120,9 +121,12 @@ export function App() {
         <Strip />
         <main className={`main ${tab === "home" ? "bleed" : ""}`}>
           <div className="pane" hidden={tab !== "home"}>
-            <Home />
+            <ErrorBoundary name="Home">
+              <Home />
+            </ErrorBoundary>
           </div>
-          <div key={tab} className={tab === "home" ? undefined : "page"}>
+          <ErrorBoundary key={tab} name={tab.startsWith("ext:") ? "This extension" : tab.charAt(0).toUpperCase() + tab.slice(1)}>
+          <div className={tab === "home" ? undefined : "page"}>
           {tab === "agents" && <Agents />}
           {tab === "tasks" && <Tasks />}
           {tab === "visual" && <Visual />}
@@ -135,6 +139,7 @@ export function App() {
           {tab === "settings" && <Settings />}
           {ext && <ExtensionFrame key={ext.id} m={ext} />}
           </div>
+          </ErrorBoundary>
         </main>
       </div>
       {queue.length > 0 && <Approval req={queue[0]} more={queue.length - 1} drop={drop} />}
