@@ -7,6 +7,7 @@ import { Pairing } from './pairing.js';
 import { Tunnel } from './tunnel.js';
 import type { DesktopCommand } from './desktop.js';
 import { getKindConfig, listModels, maskKey, type ProviderKind } from './llm.js';
+import { parseRecipe } from './agentkit.js';
 import { toMindMap } from './visual.js';
 
 export interface ServerOptions {
@@ -60,7 +61,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   });
   const clients = new Set<WebSocket>();
   const bridgeSockets = new WeakSet<WebSocket>();
-  const pending = new Map<string, (approved: boolean) => void>();
+  const pending = new Map<string, (r: { approved: boolean; always?: boolean }) => void>();
   let pairing: Pairing | undefined;
   let tunnel: Tunnel | undefined;
   let prevCpu = cpuTimes();
@@ -71,7 +72,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
 
   jini.setApprover((req: PermissionRequest) => {
     if (!clients.size && !pairing?.hasPeers()) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
+    return new Promise<{ approved: boolean; always?: boolean }>((resolve) => {
       pending.set(req.id, resolve);
     });
   });
@@ -108,41 +109,6 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'tools.list': () => jini.tools.catalog(),
     'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.store.getSetting<boolean>('freefall.enabled') !== false, mode: jini.screenMode() }),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'guide' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
-    'voice.status': () => jini.voice.getStatus(),
-    'voice.config.get': () => {
-      const c = jini.voice.getConfig();
-      return { ...c, cloud: c.cloud ? { ...c.cloud, apiKey: maskKey(c.cloud.apiKey) } : undefined };
-    },
-    'voice.config.set': async (p) => {
-      const prev = jini.voice.getConfig().cloud;
-      const cloud = p.cloud && typeof p.cloud === 'object' ? (p.cloud as Record<string, unknown>) : undefined;
-      const key = String(cloud?.apiKey ?? '');
-      const cfg = {
-        stt: p.stt === 'cloud' ? 'cloud' : 'local',
-        tts: p.tts === 'cloud' ? 'cloud' : 'local',
-        cloud: cloud ? { baseUrl: String(cloud.baseUrl ?? ''), apiKey: key && !key.includes('****') ? key : prev?.apiKey ?? '', sttModel: String(cloud.sttModel ?? 'whisper-1'), ttsModel: String(cloud.ttsModel ?? 'tts-1'), ttsVoice: String(cloud.ttsVoice ?? 'alloy') } : undefined
-      } as import('./voice.js').VoiceConfig;
-      const status = await jini.voice.configure(cfg);
-      jini.store.setSetting('voice.config', cfg);
-      return status;
-    },
-    'voice.prepare': () => {
-      void jini.voice.prepare();
-      return jini.voice.getStatus();
-    },
-    'voice.audio': async (p) => {
-      await jini.voice.feed(String(p.client ?? 'default'), String(p.pcm ?? ''));
-      return true;
-    },
-    'voice.flush': async (p) => {
-      await jini.voice.flush(String(p.client ?? 'default'));
-      return true;
-    },
-    'voice.speak': (p) => jini.voice.speak(String(p.text ?? ''), Number(p.voice ?? 0), Number(p.speed ?? 1.05)),
-    'voice.stop': () => {
-      jini.voice.stopSpeaking();
-      return true;
-    },
     'memory.list': () => jini.memory.list(),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
@@ -173,7 +139,67 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'automations.run': (p) => jini.scheduler.runNow(String(p.id)),
     'audit.list': (p) => jini.store.listAudit(typeof p.limit === 'number' ? p.limit : 100),
     'skills.list': () => jini.skills.list().map(({ name, description }) => ({ name, description })),
-    'mcp.list': () => jini.mcp.list(),
+    'mcp.list': async () => Promise.all(jini.mcp.list().map(async (m) => ({ ...m, ...(await jini.mcp.health(m.id).catch((e: Error) => ({ connected: false, error: e.message }))) }))),
+    'mcp.add': (p) => {
+      const id = String(p.id ?? p.name ?? '').trim().replace(/[^\w-]/g, '_');
+      if (!id) throw new Error('name is required');
+      const cfg = p.url
+        ? { id, name: String(p.name ?? id), transport: 'http' as const, url: String(p.url), headers: (p.headers as Record<string, string>) ?? undefined }
+        : { id, name: String(p.name ?? id), transport: 'stdio' as const, command: String(p.command ?? ''), args: Array.isArray(p.args) ? p.args.map(String) : [], env: (p.env as Record<string, string>) ?? undefined };
+      if (cfg.transport === 'stdio' && !cfg.command) throw new Error('command or url is required');
+      jini.addMcpServer(cfg);
+      return jini.mcp.health(id);
+    },
+    'mcp.remove': (p) => jini.removeMcpServer(String(p.id ?? '')),
+    'mcp.reconnect': async (p) => {
+      await jini.mcp.disconnect(String(p.id ?? ''));
+      return jini.mcp.health(String(p.id ?? ''));
+    },
+    'commands.list': () => jini.plugins.commands().map((c) => ({ name: c.name, description: c.description, source: c.plugin, argumentHint: c.argumentHint })),
+    'plugins.list': () => jini.plugins.list(),
+    'plugins.install': async (p) => {
+      const info = await jini.plugins.install(String(p.source ?? ''));
+      jini.reloadPlugins();
+      return info;
+    },
+    'plugins.remove': (p) => {
+      const ok = jini.plugins.remove(String(p.name ?? ''));
+      jini.reloadPlugins();
+      return ok;
+    },
+    'plugins.setEnabled': (p) => {
+      jini.plugins.setEnabled(String(p.name ?? ''), p.enabled !== false);
+      jini.reloadPlugins();
+      return jini.plugins.list();
+    },
+    'permissions.rules': () => jini.broker.rules(),
+    'permissions.setRule': (p) => {
+      const effect = String(p.effect);
+      if (effect !== 'allow' && effect !== 'ask' && effect !== 'deny') throw new Error('effect must be allow, ask or deny');
+      return jini.broker.addRule({ id: p.id ? String(p.id) : undefined, tool: String(p.tool ?? '*'), match: p.match ? String(p.match) : undefined, effect });
+    },
+    'permissions.removeRule': (p) => jini.broker.removeRule(String(p.id ?? '')),
+    'routines.list': () => jini.routines(),
+    'routines.save': (p) => {
+      const src = typeof p.recipe === 'string' ? parseRecipe(p.recipe, String(p.id ?? randomUUID())) : { id: String(p.id ?? randomUUID()), title: String(p.title ?? 'Routine'), instructions: String(p.instructions ?? ''), createdAt: Date.now() };
+      if (!src.instructions.trim()) throw new Error('instructions are required');
+      return jini.saveRoutine(src);
+    },
+    'routines.remove': (p) => jini.removeRoutine(String(p.id ?? '')),
+    'routines.run': (p) => jini.runRoutine(String(p.id ?? ''), (p.values as Record<string, string>) ?? {}, p.sessionId ? String(p.sessionId) : undefined),
+    'agent.engine.get': () => ({ engine: jini.store.getSetting<string>('agent.engine') ?? 'jini', mode: jini.agentMode(), fallbacks: (jini.store.getSetting<unknown[]>('provider.fallbacks') ?? []).length }),
+    'agent.engine.set': (p) => {
+      if (p.engine !== undefined) {
+        if (p.engine !== 'jini' && p.engine !== 'cline') throw new Error('engine must be jini or cline');
+        jini.store.setSetting('agent.engine', p.engine);
+      }
+      if (p.mode !== undefined) {
+        if (p.mode !== 'act' && p.mode !== 'plan') throw new Error('mode must be act or plan');
+        jini.store.setSetting('agent.mode', p.mode);
+      }
+      return { engine: jini.store.getSetting<string>('agent.engine') ?? 'jini', mode: jini.agentMode() };
+    },
+    'todos.get': (p) => jini.todos(String(p.sessionId ?? jini.currentSession().id)),
     'provider.get': () => jini.getProviderConfig(),
     'provider.set': (p) => {
       const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compatible';
@@ -197,7 +223,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       const r = pending.get(key);
       if (!r) return false;
       pending.delete(key);
-      r(p.approved === true);
+      r({ approved: p.approved === true, always: p.always === true });
       return true;
     },
     'browser.status': () => ({ ...jini.browser.status(), bridgeToken: jini.bridgeToken, bridgePort: bridgePort(), extensionDir: process.env.JINI_EXTENSION_DIR ?? null }),
@@ -312,7 +338,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       pairing?.close();
       await tunnel?.close();
       jini.setApprover(undefined);
-      pending.forEach((r) => r(false));
+      pending.forEach((r) => r({ approved: false }));
       for (const c of wss.clients) c.terminate();
       await new Promise<void>((res) => wss.close(() => res()));
     }

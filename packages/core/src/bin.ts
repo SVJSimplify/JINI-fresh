@@ -3,7 +3,7 @@ import { delimiter, join } from 'node:path';
 import { Jini, defaultDbPath } from './orchestrator.js';
 import { startServer } from './server.js';
 
-const jini = new Jini({
+const jini = new Jini({ streamReplies: true,
   dbPath: process.env.JINI_DB ?? (process.env.JINI_DATA_DIR ? join(process.env.JINI_DATA_DIR, 'jini.db') : defaultDbPath()),
   skillDirs: (process.env.JINI_SKILLS ?? '').split(delimiter).filter(Boolean)
 });

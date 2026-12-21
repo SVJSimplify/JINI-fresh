@@ -19,7 +19,7 @@ export interface ToolCatalogEntry {
 
 export interface ToolHooks {
   /** Return an outcome to stop the call before it runs (e.g. a repeated-call guard). */
-  beforeCall?(name: string, args: unknown): ToolOutcome | undefined;
+  beforeCall?(name: string, args: unknown): ToolOutcome | undefined | Promise<ToolOutcome | undefined>;
   onStart?(name: string, args: unknown, callId?: string): void;
   onFinish?(outcome: ToolOutcome, callId?: string): void;
 }
@@ -113,7 +113,7 @@ export class ToolRegistry {
       return out;
     };
 
-    const blocked = hooks.beforeCall?.(name, raw);
+    const blocked = await hooks.beforeCall?.(name, raw);
     if (blocked) return finish(blocked);
 
     const def = this.tools.get(name);

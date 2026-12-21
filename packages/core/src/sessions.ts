@@ -31,6 +31,7 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, created);
+      CREATE TABLE IF NOT EXISTS summaries (session_id TEXT PRIMARY KEY, upto TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
     `);
   }
 
@@ -61,6 +62,7 @@ export class SessionStore {
 
   delete(id: string): boolean {
     this.db.prepare('DELETE FROM messages WHERE session_id = ?').run(id);
+    this.db.prepare('DELETE FROM summaries WHERE session_id = ?').run(id);
     return this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes > 0;
   }
 
@@ -89,19 +91,32 @@ export class SessionStore {
    * so the model remembers its own actions, and fits a character budget instead of a fixed,
    * small message count, so long chats keep their earlier turns.
    */
+  /** The rolling summary of older turns, written by compaction, and the last message it covers. */
+  summary(sessionId: string): { upto: string; text: string } | undefined {
+    return this.db.prepare('SELECT upto, text FROM summaries WHERE session_id = ?').get(sessionId) as { upto: string; text: string } | undefined;
+  }
+
+  setSummary(sessionId: string, upto: string, text: string): void {
+    this.db.prepare('INSERT INTO summaries (session_id, upto, text, created) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET upto = excluded.upto, text = excluded.text, created = excluded.created').run(sessionId, upto, text, Date.now());
+  }
+
+  /** Messages after the summary point, as the model sees them (text plus one line per tool). */
+  unsummarized(sessionId: string): { id: string; role: 'user' | 'assistant'; content: string }[] {
+    const sum = this.summary(sessionId);
+    const msgs = this.messages(sessionId);
+    const from = sum ? msgs.findIndex((m) => m.id === sum.upto) + 1 : 0;
+    return msgs.slice(from).map((m) => ({ id: m.id, role: m.role, content: renderParts(m.parts) })).filter((m) => m.content.trim() !== '');
+  }
+
   history(sessionId: string, maxChars = 24000, maxMessages = 200): { role: 'user' | 'assistant'; content: string }[] {
-    const all = this.messages(sessionId)
-      .map((m) => {
-        const lines: string[] = [];
-        for (const p of m.parts) {
-          if (p.type === 'text') lines.push(p.text);
-          else if (p.type === 'tool') {
-            const args = JSON.stringify(p.args ?? {});
-            lines.push(`[used ${p.tool} ${args.length > 160 ? args.slice(0, 160) + '…' : args} -> ${p.status}${p.message ? `: ${String(p.message).split('\n')[0]!.slice(0, 160)}` : ''}]`);
-          }
-        }
-        return { role: m.role, content: lines.join('\n') };
-      })
+    const sum = this.summary(sessionId);
+    const lead: { role: 'user' | 'assistant'; content: string }[] = sum ? [{ role: 'user', content: `Summary of our earlier conversation:\n${sum.text}` }, { role: 'assistant', content: 'Got it. I will keep that in mind.' }] : [];
+    return [...lead, ...this.recent(sessionId, maxChars - (sum?.text.length ?? 0), maxMessages)];
+  }
+
+  private recent(sessionId: string, maxChars: number, maxMessages: number): { role: 'user' | 'assistant'; content: string }[] {
+    const all = this.unsummarized(sessionId)
+      .map(({ role, content }) => ({ role, content }))
       .filter((m) => m.content.trim() !== '')
       .slice(-maxMessages);
     let used = 0;
@@ -109,4 +124,16 @@ export class SessionStore {
     while (start > 0 && used + all[start - 1]!.content.length <= maxChars) used += all[--start]!.content.length;
     return all.slice(start);
   }
+}
+
+export function renderParts(parts: MessagePart[]): string {
+  const lines: string[] = [];
+  for (const p of parts) {
+    if (p.type === 'text') lines.push(p.text);
+    else if (p.type === 'tool') {
+      const args = JSON.stringify(p.args ?? {});
+      lines.push(`[used ${p.tool} ${args.length > 160 ? args.slice(0, 160) + '…' : args} -> ${p.status}${p.message ? `: ${String(p.message).split('\n')[0]!.slice(0, 160)}` : ''}]`);
+    }
+  }
+  return lines.join('\n');
 }

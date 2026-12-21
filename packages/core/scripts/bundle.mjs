@@ -7,7 +7,7 @@ await build({
   format: 'esm',
   target: 'node22',
   outfile: 'dist-bundle/jini-core.mjs',
-  external: ['bufferutil', 'utf-8-validate', 'sherpa-onnx-node'],
+  external: ['bufferutil', 'utf-8-validate'],
   banner: { js: "import { createRequire as __jiniCreateRequire } from 'node:module';\nconst require = __jiniCreateRequire(import.meta.url);" },
   logLevel: 'info'
 });

@@ -25,4 +25,6 @@ export { builtinTools, normalizeUrl } from './tools/builtin.js';
 export * from './memory.js';
 export * from './tools/output-store.js';
 export * from './freefall.js';
-export * from './voice.js';
+export * from './plugins.js';
+export * from './agentkit.js';
+export * from './cline-engine.js';

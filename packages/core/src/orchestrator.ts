@@ -22,7 +22,7 @@ import {
   type ProviderConfig
 } from './llm.js';
 import { McpManager, type McpServerConfig } from './mcp.js';
-import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent } from './agent.js';
+import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } from './agent.js';
 import { languageModelFor } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
 import { builtinTools } from './tools/builtin.js';
@@ -30,13 +30,15 @@ import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
-import { VoiceEngine } from './voice.js';
 import { FreefallBridge, useAppTool, type ScreenMode } from './freefall.js';
-import type { ToolOutcome } from './tools/types.js';
+import { defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
 import { AutomationScheduler } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
+import { PluginManager } from './plugins.js';
+import { compactSession, helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
+import { z } from 'zod/v4';
 import { Store } from './store.js';
 import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 
@@ -44,6 +46,8 @@ export type WebFetch = (url: string, init?: { headers?: Record<string, string>; 
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
 export interface JiniOptions {
+  /** Stream reply text to the UI as it is written (message.delta events). */
+  streamReplies?: boolean;
   dbPath?: string;
   store?: Store;
   provider?: LLMProvider;
@@ -145,7 +149,11 @@ export class Jini extends EventEmitter {
   readonly store: Store;
   readonly broker: PermissionBroker;
   readonly router: IntentRouter;
-  readonly skills: SkillRegistry;
+  skills: SkillRegistry;
+  private baseSkillDirs: string[] = [];
+  private readonly streamReplies: boolean;
+  private activeSession?: string;
+  readonly plugins: PluginManager;
   readonly mcp: McpManager;
   readonly workforce: Workforce;
   readonly scheduler: AutomationScheduler;
@@ -157,7 +165,6 @@ export class Jini extends EventEmitter {
   readonly tools: ToolRegistry;
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
-  readonly voice: VoiceEngine;
   readonly freefall: FreefallBridge;
   private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
@@ -176,14 +183,24 @@ export class Jini extends EventEmitter {
     this.ownsStore = !opts.store;
     this.store = opts.store ?? new Store(opts.dbPath ?? defaultDbPath());
     this.provider = opts.provider ?? createProvider(this.store, this.env);
+    this.streamReplies = opts.streamReplies ?? false;
     this.router = new IntentRouter(this.provider);
     this.broker = new PermissionBroker(this.store, opts.approver, opts.approvalTimeoutMs);
     this.broker.onEvent = (e) => this.emitEvent(e);
     this.dataDir = opts.dataDir ?? this.env.JINI_DATA_DIR ?? (opts.dbPath && opts.dbPath !== ':memory:' ? dirname(opts.dbPath) : join(tmpdir(), `jini-${randomUUID()}`));
     this.mcp = new McpManager();
     this.capabilities = new CapabilityManager({ store: this.store, broker: this.broker, mcp: this.mcp, dataDir: this.dataDir });
-    this.skills = new SkillRegistry([...(opts.skillDirs ?? []), this.capabilities.skillsDir]);
+    this.plugins = new PluginManager({
+      dir: join(this.dataDir, 'plugins'),
+      mcp: this.mcp,
+      getState: () => this.store.getSetting('plugins.state'),
+      setState: (st) => this.store.setSetting('plugins.state', st),
+      approve: async (summary) => (await this.broker.request({ type: 'plugin.install', description: summary, params: {} }, 'user', 'controlled')).approved
+    });
+    this.baseSkillDirs = [...(opts.skillDirs ?? []), this.capabilities.skillsDir];
+    this.skills = new SkillRegistry([...this.baseSkillDirs, ...this.plugins.load()]);
     this.skills.load();
+    for (const c of this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []) this.mcp.add({ ...c, authorized: ['jini'] });
     this.capabilities.restore();
     this.capabilities.onEvent = (e) => {
       this.skills.load();
@@ -209,15 +226,6 @@ export class Jini extends EventEmitter {
 
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
-    this.voice = new VoiceEngine(join(this.dataDir, 'voice'), {
-      onStatus: (status) => this.emitEvent({ type: 'voice.status', status }),
-      onSpeechStart: (client) => this.emitEvent({ type: 'voice.speechStart', client }),
-      onTranscript: (client, text) => this.emitEvent({ type: 'voice.transcript', client, text }),
-      onAudio: (c) => this.emitEvent({ type: 'voice.audio', ...c })
-    });
-    const vc = this.store.getSetting<import('./voice.js').VoiceConfig>('voice.config');
-    if (vc) void this.voice.configure(vc).catch(() => undefined);
-    else void this.voice.load();
     this.freefall = new FreefallBridge(this.mcp, {
       mode: () => this.screenMode(),
       onStatus: (status) => {
@@ -233,7 +241,9 @@ export class Jini extends EventEmitter {
     this.memoryTimer.unref?.();
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
-    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory)]);
+    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), this.skillTool()]);
+    this.tools.register(todoTool(() => this.activeSession, (sid, todos) => this.saveTodos(sid, todos)));
+    this.tools.register(this.routineTool());
     this.tools.registerAll(
       builtinTools({
         launcher: this.launcher,
@@ -479,7 +489,23 @@ export class Jini extends EventEmitter {
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */
+  private mcpFailedAt = new Map<string, number>();
+
   async refreshMcpTools(): Promise<void> {
+    // Connect servers that Jini may use but that are not connected yet (plugins, user-added).
+    // A server that failed is retried after a minute, so one broken server does not slow every turn.
+    const now = Date.now();
+    await Promise.all(
+      this.mcp
+        .list()
+        .filter((m) => !m.connected && m.authorized.includes('jini') && now - (this.mcpFailedAt.get(m.id) ?? 0) > 60000)
+        .map((m) =>
+          Promise.race([this.mcp.connect(m.id), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15000).unref?.())]).then(
+            () => this.mcpFailedAt.delete(m.id),
+            () => this.mcpFailedAt.set(m.id, Date.now())
+          )
+        )
+    );
     const defs = await mcpToolDefs(this.mcp);
     this.tools.unregisterWhere((n) => n.startsWith('mcp_'));
     for (const d of defs) if (!this.tools.get(d.name)) this.tools.register(d);
@@ -494,12 +520,17 @@ export class Jini extends EventEmitter {
     const fromAutomation = opts.origin === 'automation';
     const session = fromAutomation ? undefined : opts.sessionId ? this.openSession(opts.sessionId) : this.currentSession();
     const history = session ? this.sessions.history(session.id) : [];
-    const goal = this.newGoal(text);
+    // "/command args" from an installed plugin becomes that command's prompt.
+    const said = text;
+    const expanded = this.plugins.expand(text);
+    text = expanded.text;
+    const goal = this.newGoal(said);
+    if (expanded.command) goal.decisions.push(`command: ${expanded.command}`);
     goal.decisions.push('mode: agent');
     this.save(goal);
     if (session) {
-      this.sessions.append(session.id, 'user', [{ type: 'text', text }], goal.id);
-      if (session.messageCount === 0) this.sessions.rename(session.id, text.slice(0, 60));
+      this.sessions.append(session.id, 'user', [{ type: 'text', text: said }], goal.id);
+      if (session.messageCount === 0) this.sessions.rename(session.id, said.slice(0, 60));
     }
 
     const parts: MessagePart[] = [];
@@ -509,15 +540,35 @@ export class Jini extends EventEmitter {
 
     let reply: string;
     let outcomes: ToolOutcome[] = [];
+    this.activeSession = session?.id;
+    const mode = this.agentMode();
+    const prompt = await this.plugins.runHooks('UserPromptSubmit', { prompt: text, session_id: session?.id });
+    if (prompt.blocked) {
+      reply = `A plugin stopped this message: ${prompt.reason}`;
+      goal.status = 'blocked';
+      this.save(goal);
+      if (session) this.sessions.append(session.id, 'assistant', [{ type: 'text', text: reply }], goal.id);
+      return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
+    }
+    this.tools.unregisterWhere((n) => n === 'delegate');
+    this.tools.register(this.delegateTool(model, 0, signal));
     try {
-      const r = await runAgent({
+      const input: AgentInput = {
         model,
+        fallbacks: await this.fallbackModels(),
         registry: this.tools,
         history,
         text,
-        system: `${AGENT_SYSTEM}${this.runtimeContext()}${this.memory.contextFor(text)}${await this.skillContext(text)}`,
+        system: `${AGENT_SYSTEM}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${this.todoContext(session?.id)}${this.memory.contextFor(text)}${await this.skillContext(text)}${this.helperContext()}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
+        onDelta: this.streamReplies ? (t) => this.emitEvent({ type: 'message.delta', goalId: goal.id, text: t } as never) : undefined,
         ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user' },
         hooks: {
+          beforeCall: async (name, args) => {
+            if (!this.plugins.hasHooks('PreToolUse')) return undefined;
+            const h = await this.plugins.runHooks('PreToolUse', { tool_name: name, tool_input: args, session_id: session?.id }, name);
+            return h.blocked ? { tool: name, status: 'denied', message: `Blocked by a plugin hook: ${h.reason}` } : undefined;
+          },
           onStart: (name, args, id) => {
             const step = this.mk(goal, goal.plan, name, name, `Tool ${name}`, (args ?? {}) as Record<string, unknown>);
             step.status = 'running';
@@ -542,9 +593,15 @@ export class Jini extends EventEmitter {
             goal.activeWorkers = goal.activeWorkers.filter((w) => w !== step.title);
             this.emitEvent({ type: 'step.finished', goalId: goal.id, step: { ...step } });
             this.save(goal);
+            if (this.plugins.hasHooks('PostToolUse')) void this.plugins.runHooks('PostToolUse', { tool_name: o.tool, tool_response: { status: o.status, message: o.message }, session_id: session?.id }, o.tool);
           }
         }
-      });
+      };
+      const provider = this.provider instanceof ConfigurableProvider ? this.provider.config : undefined;
+      const useCline = this.store.getSetting<string>('agent.engine') === 'cline' && provider && !this.modelOverride;
+      // Loaded only when switched on; Cline's provider kit is large.
+      const r = useCline ? await (await import('./cline-engine.js')).runClineAgent(input, provider) : await runAgent(input);
+      goal.decisions.push(`engine: ${useCline ? 'cline' : 'jini'}${r.model ? ` (${r.model})` : ''}`);
       outcomes = r.outcomes;
       reply = r.text ? guardClaims(r.text, r.outcomes) : fallbackReply(r.outcomes, r.hitStepLimit);
       const bad = outcomes.filter((o) => o.status !== 'ok');
@@ -565,7 +622,119 @@ export class Jini extends EventEmitter {
       this.emitEvent({ type: 'session.updated', sessionId: session.id });
     }
     this.emitEvent({ type: 'message', goalId: goal.id, text: reply });
+    // Fold older turns into a summary once the chat gets long, after the reply is out.
+    if (session && !signal.aborted) void compactSession(this.sessions, session.id, model).catch(() => undefined);
     return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
+  }
+
+  agentMode(): AgentMode {
+    return this.store.getSetting<AgentMode>('agent.mode') === 'plan' ? 'plan' : 'act';
+  }
+
+  todos(sessionId: string): Todo[] {
+    return this.store.getSetting<Todo[]>(`todos.${sessionId}`) ?? [];
+  }
+
+  private saveTodos(sessionId: string, todos: Todo[]): void {
+    this.store.setSetting(`todos.${sessionId}`, todos);
+    this.emitEvent({ type: 'todos.updated', sessionId, todos } as never);
+  }
+
+  private todoContext(sessionId?: string): string {
+    const t = sessionId ? this.todos(sessionId) : [];
+    if (!t.length) return '';
+    return `\n\nYour to-do list for this chat:\n${t.map((x) => `- [${x.status === 'completed' ? 'x' : x.status === 'in_progress' ? '~' : ' '}] ${x.text}`).join('\n')}`;
+  }
+
+  private async fallbackModels(): Promise<LanguageModel[]> {
+    const list = this.store.getSetting<ProviderConfig[]>('provider.fallbacks') ?? [];
+    const out: LanguageModel[] = [];
+    for (const c of list) {
+      try {
+        out.push(await languageModelFor(c));
+      } catch {
+        // A broken backup entry is skipped, not fatal.
+      }
+    }
+    return out;
+  }
+
+  helperProfiles(): HelperProfile[] {
+    return this.plugins.agents().map((a) => ({ name: a.name, description: a.description, prompt: a.prompt, tools: a.tools }));
+  }
+
+  private helperContext(): string {
+    const h = this.helperProfiles();
+    if (!h.length) return '';
+    return `\n\nHelpers you can hand work to with delegate:\n${h.map((x) => `- ${x.name}: ${x.description.slice(0, 160)}`).join('\n')}`;
+  }
+
+  private delegateTool(model: LanguageModel, depth: number, signal: AbortSignal): ToolDef {
+    return helperTool({
+      profiles: () => this.helperProfiles(),
+      depth,
+      run: async ({ task, profile, depth: d }) => {
+        const allowed = profile?.tools?.length ? new Set(profile.tools) : undefined;
+        const sub = await runAgent({
+          model,
+          registry: this.tools,
+          history: [],
+          text: task,
+          system: `${AGENT_SYSTEM}\n\nYou are a helper working on one sub-job for Jini. Do the job, then reply with the result only.${profile ? `\n\n${profile.prompt}` : ''}${this.runtimeContext()}`,
+          allowTools: (n) => n !== 'delegate' && (!allowed || allowed.has(n)) && (this.agentMode() !== 'plan' || planFilter(this.tools)(n)),
+          ctx: { signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: 'user' }
+        });
+        return { text: sub.text || fallbackReply(sub.outcomes, sub.hitStepLimit), ok: sub.outcomes.filter((o) => o.status === 'ok').length, failed: sub.outcomes.filter((o) => o.status !== 'ok').length };
+      }
+    });
+  }
+
+  routines(): Routine[] {
+    return this.store.getSetting<Routine[]>('routines') ?? [];
+  }
+
+  saveRoutine(r: Routine): Routine {
+    const list = this.routines().filter((x) => x.id !== r.id);
+    list.push(r);
+    this.store.setSetting('routines', list);
+    return r;
+  }
+
+  removeRoutine(id: string): boolean {
+    const list = this.routines();
+    this.store.setSetting('routines', list.filter((r) => r.id !== id));
+    return list.some((r) => r.id === id);
+  }
+
+  async runRoutine(id: string, values: Record<string, string> = {}, sessionId?: string): Promise<HandleResult> {
+    const r = this.routines().find((x) => x.id === id || x.title.toLowerCase() === id.toLowerCase());
+    if (!r) throw new Error(`no routine "${id}"`);
+    const { text, missing } = renderRoutine(r, values);
+    if (missing.length) throw new Error(`routine "${r.title}" needs: ${missing.join(', ')}`);
+    return this.handle(text, { sessionId });
+  }
+
+  private routineTool(): ToolDef {
+    return defineTool({
+      name: 'save_routine',
+      summary: 'Save a reusable routine: a named set of instructions the user can run again later.',
+      doc: 'Use when the user asks to save what you just did, or a set of steps, as a routine to rerun. Write instructions as a clear request to yourself. Use {{name}} placeholders for parts that change each time and list them in parameters.',
+      args: z.object({
+        title: z.string().min(2).max(80),
+        instructions: z.string().min(10).max(4000),
+        parameters: z.array(z.object({ key: z.string().regex(/^[\w-]+$/), description: z.string().optional(), default: z.string().optional() })).optional()
+      }),
+      examples: [
+        { say: 'save that as my morning routine', call: { title: 'Morning routine', instructions: 'Open my email in the browser and read me the 3 newest subjects.' } },
+        { say: 'save a routine to search a topic on YouTube', call: { title: 'YouTube search', instructions: 'Open YouTube and search for {{topic}}.', parameters: [{ key: 'topic' }] } }
+      ],
+      risk: 'automatic',
+      timeoutMs: 2000,
+      run: async ({ title, instructions, parameters }) => {
+        const r = this.saveRoutine({ id: randomUUID(), title, instructions, parameters, createdAt: Date.now() });
+        return { status: 'ok', say: `Saved routine "${r.title}"` };
+      }
+    }) as unknown as ToolDef;
   }
 
   private synthesizeReply(goal: Goal): string {
@@ -710,11 +879,51 @@ export class Jini extends EventEmitter {
     }
   }
 
-  private async skillContext(text: string): Promise<string> {
-    const m = this.skills.match(text, 1, 0.3)[0];
-    if (!m) return '';
-    const body = this.skills.readBody(m.skill.name) ?? '';
-    return `\n\nRelevant skill "${m.skill.name}":\n${body.slice(0, 4000)}`;
+  /** Skills are listed by name; the model loads one with the skill tool when it fits (Claude Code style). */
+  private async skillContext(_text: string): Promise<string> {
+    const list = this.skills.list();
+    if (!list.length) return '';
+    return `\n\nSkills you can load with the skill tool when a task matches:\n${list.map((k) => `- ${k.name}: ${k.description.slice(0, 200)}`).join('\n')}`;
+  }
+
+  private skillTool(): ToolDef {
+    return defineTool({
+      name: 'skill',
+      summary: 'Load a skill: step-by-step instructions for a kind of task, from an installed plugin or skill.',
+      doc: 'Call with the exact skill name from the skills list before doing a task the skill covers, then follow what it says.',
+      args: z.object({ name: z.string().min(1) }),
+      examples: [
+        { say: 'make a PDF report', call: { name: 'pdf' } },
+        { say: 'review this pull request', call: { name: 'code-review' } }
+      ],
+      risk: 'automatic',
+      timeoutMs: 5000,
+      run: async ({ name }) => {
+        const k = this.skills.get(name);
+        const body = k ? this.skills.readBody(k.name) : undefined;
+        if (!k || body === undefined) return { status: 'not_possible', reason: `No skill named "${name}". Available: ${this.skills.list().map((x) => x.name).join(', ') || 'none'}` };
+        return { status: 'ok', say: `Loaded skill ${k.name}. Its files are in ${k.dir}.`, data: body.slice(0, 20000) };
+      }
+    }) as unknown as ToolDef;
+  }
+
+  /** Reload plugins after an install, removal or toggle, and pick up their skills and MCP servers. */
+  reloadPlugins(): void {
+    this.skills = new SkillRegistry([...this.baseSkillDirs, ...this.plugins.load()]);
+    this.skills.load();
+    this.emitEvent({ type: 'plugins.changed' } as never);
+  }
+
+  addMcpServer(cfg: McpServerConfig): void {
+    const list = (this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []).filter((c) => c.id !== cfg.id);
+    list.push(cfg);
+    this.store.setSetting('mcp.user', list);
+    this.mcp.add({ ...cfg, authorized: ['jini'] });
+  }
+
+  async removeMcpServer(id: string): Promise<boolean> {
+    this.store.setSetting('mcp.user', (this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []).filter((c) => c.id !== id));
+    return this.mcp.remove(id);
   }
 
   private async execute(step: PlanStep, data: RunData, text: string, goal: Goal, signal: AbortSignal): Promise<string> {

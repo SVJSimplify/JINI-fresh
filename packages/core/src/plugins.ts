@@ -1,0 +1,431 @@
+/**
+ * Plugins in the Claude Code plugin layout, so existing plugins work in Jini as they are.
+ *
+ *   my-plugin/
+ *     .claude-plugin/plugin.json   name, version, description (also accepted at the root)
+ *     skills/<skill>/SKILL.md      skills the model can load on demand
+ *     commands/<name>.md           slash commands; $ARGUMENTS, $1..$9 are filled in
+ *     agents/<name>.md             helper agents (frontmatter: name, description, tools)
+ *     hooks/hooks.json             PreToolUse, PostToolUse, UserPromptSubmit, SessionStart
+ *     .mcp.json                    MCP servers; ${CLAUDE_PLUGIN_ROOT} points at the plugin
+ *
+ * A marketplace is a repo with .claude-plugin/marketplace.json listing plugins and where
+ * each one lives. Installing asks for approval and lists every command the plugin would run.
+ */
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import type { McpManager, McpServerConfig } from './mcp.js';
+import { parseFrontmatter } from './skills.js';
+
+export interface PluginManifest {
+  name: string;
+  version?: string;
+  description?: string;
+  author?: { name?: string } | string;
+}
+
+export interface PluginCommand {
+  name: string;
+  plugin: string;
+  description: string;
+  argumentHint?: string;
+  body: string;
+}
+
+export interface PluginAgent {
+  name: string;
+  plugin: string;
+  description: string;
+  tools?: string[];
+  prompt: string;
+}
+
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'SessionStart' | 'Stop';
+interface HookCommand {
+  type: 'command';
+  command: string;
+  timeout?: number;
+}
+interface HookGroup {
+  matcher?: string;
+  hooks: HookCommand[];
+}
+
+export interface PluginInfo {
+  name: string;
+  version?: string;
+  description?: string;
+  enabled: boolean;
+  source: string;
+  dir: string;
+  skills: string[];
+  commands: string[];
+  agents: string[];
+  hooks: { event: HookEvent; matcher?: string; command: string }[];
+  mcp: { id: string; summary: string }[];
+}
+
+export interface HookResult {
+  blocked: boolean;
+  reason?: string;
+  context?: string;
+}
+
+interface State {
+  [name: string]: { enabled: boolean; source: string };
+}
+
+interface Deps {
+  dir: string;
+  mcp: McpManager;
+  getState: () => State | undefined;
+  setState: (s: State) => void;
+  fetchImpl?: typeof fetch;
+  /** Ask the user before anything is installed. Gets a plain-language summary. */
+  approve: (summary: string) => Promise<boolean>;
+}
+
+const HOOK_EVENTS: HookEvent[] = ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'Stop'];
+
+function readJson<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function walk(dir: string, ext: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const e of readdirSync(dir)) {
+    const p = join(dir, e);
+    const st = statSync(p);
+    if (st.isDirectory()) out.push(...walk(p, ext));
+    else if (e.endsWith(ext)) out.push(p);
+  }
+  return out;
+}
+
+/** Fill $ARGUMENTS and $1..$9 the way Claude Code commands expect. */
+export function renderCommand(body: string, args: string): string {
+  const parts = args.trim() ? args.trim().split(/\s+/) : [];
+  let out = body.replace(/\$ARGUMENTS/g, args.trim());
+  for (let i = 9; i >= 1; i--) out = out.replace(new RegExp(`\\$${i}`, 'g'), parts[i - 1] ?? '');
+  return out;
+}
+
+/** Claude Code matchers are tool names or a regex like "Edit|Write"; "*" or empty matches all. */
+export function matches(matcher: string | undefined, tool: string): boolean {
+  if (!matcher || matcher === '*') return true;
+  try {
+    return new RegExp(`^(?:${matcher})$`).test(tool);
+  } catch {
+    return matcher === tool;
+  }
+}
+
+/** Minimal reader for the .tar.gz archives GitHub serves (ustar, pax and GNU long names). */
+export function untarGz(gz: Buffer, dest: string): void {
+  const buf = gunzipSync(gz);
+  let off = 0;
+  let longName: string | undefined;
+  const root = resolve(dest);
+  while (off + 512 <= buf.length) {
+    const h = buf.subarray(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const str = (a: number, n: number) => h.subarray(a, a + n).toString('utf8').replace(/\0.*$/s, '');
+    const size = parseInt(str(124, 12).trim() || '0', 8);
+    const type = String.fromCharCode(h[156] || 48);
+    const prefix = str(345, 155);
+    let name = longName ?? (prefix ? `${prefix}/${str(0, 100)}` : str(0, 100));
+    longName = undefined;
+    const data = buf.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === 'L') {
+      longName = data.toString('utf8').replace(/\0.*$/s, '');
+      continue;
+    }
+    if (type === 'x') {
+      const m = /\d+ path=([^\n]*)\n/.exec(data.toString('utf8'));
+      if (m) longName = m[1];
+      continue;
+    }
+    if (type === 'g') continue;
+    const target = resolve(root, name);
+    if (target !== root && !target.startsWith(root + sep)) throw new Error(`unsafe path in archive: ${name}`);
+    if (type === '5') mkdirSync(target, { recursive: true });
+    else if (type === '0' || type === '\0' || type === '7') {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, data);
+    }
+  }
+}
+
+/** "owner/repo", "owner/repo/sub/dir", "owner/repo@ref" or a github.com URL. */
+export function parseGitHub(src: string): { owner: string; repo: string; ref?: string; path?: string } | undefined {
+  const s = src.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/tree\/([^/]+)\/?/, '@$1/');
+  const m = /^([\w.-]+)\/([\w.-]+)(?:@([\w./-]+?))?(?:\/(.+))?$/.exec(s.replace(/\/+$/, ''));
+  if (!m) return undefined;
+  const [, owner, repo, refAndPath, path] = m;
+  if (refAndPath && refAndPath.includes('/') && !path) {
+    const [ref, ...rest] = refAndPath.split('/');
+    return { owner: owner!, repo: repo!, ref, path: rest.join('/') };
+  }
+  return { owner: owner!, repo: repo!, ref: refAndPath, path };
+}
+
+export class PluginManager {
+  private plugins = new Map<string, PluginInfo>();
+  private commandMap = new Map<string, PluginCommand>();
+  private agentList: PluginAgent[] = [];
+  private hookMap = new Map<HookEvent, { plugin: string; dir: string; group: HookGroup }[]>();
+
+  constructor(private readonly deps: Deps) {
+    mkdirSync(deps.dir, { recursive: true });
+  }
+
+  /** Read every plugin from disk and register its MCP servers. Returns the skill folders to load. */
+  load(): string[] {
+    const before = new Set([...this.plugins.values()].flatMap((p) => p.mcp.map((m) => m.id)));
+    this.plugins.clear();
+    this.commandMap.clear();
+    this.agentList = [];
+    this.hookMap.clear();
+    const state = this.deps.getState() ?? {};
+    const skillDirs: string[] = [];
+    for (const entry of readdirSync(this.deps.dir)) {
+      const dir = join(this.deps.dir, entry);
+      if (!statSync(dir).isDirectory()) continue;
+      const info = this.inspect(dir, state[entry]?.source ?? 'local');
+      if (!info) continue;
+      info.enabled = state[info.name]?.enabled !== false;
+      this.plugins.set(info.name, info);
+      if (!info.enabled) continue;
+      if (existsSync(join(dir, 'skills'))) skillDirs.push(join(dir, 'skills'));
+      for (const f of walk(join(dir, 'commands'), '.md')) {
+        const { meta, body } = parseFrontmatter(readFileSync(f, 'utf8'));
+        const name = relative(join(dir, 'commands'), f).replace(/\.md$/, '').split(sep).join(':');
+        const cmd: PluginCommand = { name, plugin: info.name, description: meta.description ?? body.split('\n').find((l) => l.trim())?.slice(0, 100) ?? '', argumentHint: meta['argument-hint'], body };
+        this.commandMap.set(`${info.name}:${name}`, cmd);
+        if (!this.commandMap.has(name)) this.commandMap.set(name, cmd);
+      }
+      for (const f of walk(join(dir, 'agents'), '.md')) {
+        const { meta, body } = parseFrontmatter(readFileSync(f, 'utf8'));
+        this.agentList.push({ name: meta.name || basename(f, '.md'), plugin: info.name, description: meta.description ?? '', tools: meta.tools?.split(',').map((t) => t.trim()).filter(Boolean), prompt: body });
+      }
+      const hooks = this.readHooks(dir);
+      for (const ev of HOOK_EVENTS) for (const group of hooks[ev] ?? []) this.hookMap.set(ev, [...(this.hookMap.get(ev) ?? []), { plugin: info.name, dir, group }]);
+      for (const cfg of this.readMcp(dir, info.name)) {
+        before.delete(cfg.id);
+        if (!this.deps.mcp.list().some((m) => m.id === cfg.id)) this.deps.mcp.add(cfg);
+      }
+    }
+    // Servers from plugins that were removed or turned off.
+    for (const id of before) void this.deps.mcp.remove(id);
+    return skillDirs;
+  }
+
+  list(): PluginInfo[] {
+    return [...this.plugins.values()];
+  }
+
+  commands(): PluginCommand[] {
+    const seen = new Set<PluginCommand>();
+    return [...this.commandMap.entries()].filter(([k, c]) => k === c.name && !seen.has(c) && seen.add(c)).map(([, c]) => c);
+  }
+
+  agents(): PluginAgent[] {
+    return this.agentList;
+  }
+
+  /** "/name args" becomes the command's prompt. Anything else is returned unchanged. */
+  expand(text: string): { text: string; command?: string } {
+    const m = /^\/([\w:-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+    if (!m) return { text };
+    const cmd = this.commandMap.get(m[1]!);
+    if (!cmd) return { text };
+    return { text: renderCommand(cmd.body, m[2] ?? ''), command: `${cmd.plugin}:${cmd.name}` };
+  }
+
+  /** Run every hook for an event. Exit code 2, or {"decision":"block"} on stdout, blocks. */
+  async runHooks(event: HookEvent, payload: Record<string, unknown>, tool?: string): Promise<HookResult> {
+    const groups = (this.hookMap.get(event) ?? []).filter((g) => tool === undefined || matches(g.group.matcher, tool));
+    const context: string[] = [];
+    for (const { dir, group } of groups) {
+      for (const h of group.hooks) {
+        if (h.type !== 'command') continue;
+        const r = await runHookCommand(h.command, dir, { hook_event_name: event, ...payload }, (h.timeout ?? 60) * 1000);
+        let parsed: { decision?: string; reason?: string; additionalContext?: string } | undefined;
+        try {
+          parsed = r.stdout.trim().startsWith('{') ? JSON.parse(r.stdout) : undefined;
+        } catch {
+          parsed = undefined;
+        }
+        if (r.code === 2 || parsed?.decision === 'block' || parsed?.decision === 'deny') return { blocked: true, reason: (parsed?.reason ?? r.stderr.trim()) || 'blocked by a plugin hook' };
+        const extra = parsed?.additionalContext ?? (event === 'UserPromptSubmit' || event === 'SessionStart' ? (parsed ? undefined : r.stdout.trim()) : undefined);
+        if (extra) context.push(extra.slice(0, 4000));
+      }
+    }
+    return { blocked: false, context: context.join('\n') || undefined };
+  }
+
+  hasHooks(event: HookEvent): boolean {
+    return (this.hookMap.get(event)?.length ?? 0) > 0;
+  }
+
+  setEnabled(name: string, enabled: boolean): void {
+    const state = this.deps.getState() ?? {};
+    const p = this.plugins.get(name);
+    if (!p) throw new Error(`no plugin "${name}"`);
+    state[name] = { enabled, source: p.source };
+    this.deps.setState(state);
+  }
+
+  remove(name: string): boolean {
+    const p = this.plugins.get(name);
+    if (!p) return false;
+    rmSync(p.dir, { recursive: true, force: true });
+    const state = this.deps.getState() ?? {};
+    delete state[name];
+    this.deps.setState(state);
+    return true;
+  }
+
+  /**
+   * Install from a local folder, a GitHub repo ("owner/repo", "owner/repo/path", a URL),
+   * or a marketplace entry ("plugin@owner/repo").
+   */
+  async install(source: string): Promise<PluginInfo> {
+    const tmp = mkdtempSync(join(tmpdir(), 'jini-plugin-'));
+    try {
+      let dir: string;
+      const at = /^([\w.-]+)@(.+)$/.exec(source.trim());
+      if (existsSync(source)) dir = resolve(source);
+      else if (at && !existsSync(at[2]!) && parseGitHub(at[2]!)) dir = await this.fromMarketplace(at[1]!, at[2]!, tmp);
+      else {
+        const gh = parseGitHub(source);
+        if (!gh) throw new Error('Give a folder path, owner/repo, or plugin@owner/repo');
+        const root = await this.download(gh, tmp);
+        dir = gh.path ? join(root, gh.path) : root;
+      }
+      const info = this.inspect(dir, source);
+      if (!info) throw new Error('No plugin here: expected .claude-plugin/plugin.json, skills/, commands/ or .mcp.json');
+      const ok = await this.deps.approve(describe(info));
+      if (!ok) throw new Error('Install was not approved');
+      const dest = join(this.deps.dir, info.name);
+      for (const m of this.plugins.get(info.name)?.mcp ?? []) await this.deps.mcp.remove(m.id);
+      rmSync(dest, { recursive: true, force: true });
+      cpSync(dir, dest, { recursive: true });
+      const state = this.deps.getState() ?? {};
+      state[info.name] = { enabled: true, source };
+      this.deps.setState(state);
+      this.load();
+      return this.plugins.get(info.name)!;
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  private async fromMarketplace(name: string, repo: string, tmp: string): Promise<string> {
+    const gh = parseGitHub(repo)!;
+    const root = await this.download(gh, tmp);
+    const base = gh.path ? join(root, gh.path) : root;
+    const mk = readJson<{ plugins?: { name: string; source: string | { source: string; repo?: string; url?: string; path?: string } }[] }>(join(base, '.claude-plugin', 'marketplace.json'));
+    const entry = mk?.plugins?.find((p) => p.name === name);
+    if (!entry) throw new Error(`"${name}" is not in that marketplace`);
+    const src = entry.source;
+    if (typeof src === 'string') return resolve(base, src);
+    if (src.source === 'github' && src.repo) {
+      const sub = await this.download({ ...parseGitHub(src.repo)!, path: src.path }, mkdtempSync(join(tmp, 'sub-')));
+      return src.path ? join(sub, src.path) : sub;
+    }
+    throw new Error(`Marketplace source type "${src.source}" is not supported yet`);
+  }
+
+  private async download(gh: { owner: string; repo: string; ref?: string; path?: string }, into: string): Promise<string> {
+    const f = this.deps.fetchImpl ?? fetch;
+    const url = `https://codeload.github.com/${gh.owner}/${gh.repo}/tar.gz/${gh.ref ?? 'HEAD'}`;
+    const res = await f(url);
+    if (!res.ok) throw new Error(`Download failed (${res.status}) for ${gh.owner}/${gh.repo}`);
+    untarGz(Buffer.from(await res.arrayBuffer()), into);
+    const top = readdirSync(into).find((e) => statSync(join(into, e)).isDirectory() && !e.startsWith('sub-'));
+    if (!top) throw new Error('Empty archive');
+    return join(into, top);
+  }
+
+  private inspect(dir: string, source: string): PluginInfo | undefined {
+    const manifest = readJson<PluginManifest & { mcpServers?: unknown }>(join(dir, '.claude-plugin', 'plugin.json')) ?? readJson<PluginManifest>(join(dir, 'plugin.json'));
+    const has = (p: string) => existsSync(join(dir, p));
+    if (!manifest && !has('skills') && !has('commands') && !has('.mcp.json')) return undefined;
+    const name = (manifest?.name ?? basename(dir)).replace(/[^\w.-]/g, '-');
+    const skills = has('skills') ? readdirSync(join(dir, 'skills')).filter((s) => existsSync(join(dir, 'skills', s, 'SKILL.md'))) : [];
+    const commands = walk(join(dir, 'commands'), '.md').map((f) => relative(join(dir, 'commands'), f).replace(/\.md$/, '').split(sep).join(':'));
+    const agents = walk(join(dir, 'agents'), '.md').map((f) => basename(f, '.md'));
+    const hookCfg = this.readHooks(dir);
+    const hooks = HOOK_EVENTS.flatMap((event) => (hookCfg[event] ?? []).flatMap((g) => g.hooks.map((h) => ({ event, matcher: g.matcher, command: h.command }))));
+    const mcp = this.readMcp(dir, name).map((c) => ({ id: c.id, summary: c.transport === 'stdio' ? [c.command, ...(c.args ?? [])].join(' ') : c.url }));
+    return { name, version: manifest?.version, description: manifest?.description, enabled: true, source, dir, skills, commands, agents, hooks, mcp };
+  }
+
+  private readHooks(dir: string): Partial<Record<HookEvent, HookGroup[]>> {
+    const j = readJson<{ hooks?: Partial<Record<HookEvent, HookGroup[]>> }>(join(dir, 'hooks', 'hooks.json'));
+    return j?.hooks ?? {};
+  }
+
+  private readMcp(dir: string, plugin: string): McpServerConfig[] {
+    const fromFile = readJson<{ mcpServers?: Record<string, RawMcp> }>(join(dir, '.mcp.json'))?.mcpServers;
+    const manifest = readJson<{ mcpServers?: Record<string, RawMcp> | string }>(join(dir, '.claude-plugin', 'plugin.json'));
+    const fromManifest = typeof manifest?.mcpServers === 'object' ? manifest.mcpServers : typeof manifest?.mcpServers === 'string' ? readJson<{ mcpServers?: Record<string, RawMcp> }>(join(dir, manifest.mcpServers))?.mcpServers : undefined;
+    const all = { ...(fromManifest ?? {}), ...(fromFile ?? {}) };
+    const root = (s: string) => s.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, dir).replace(/\$\{JINI_PLUGIN_ROOT\}/g, dir);
+    return Object.entries(all).map(([key, m]): McpServerConfig => {
+      const id = `plugin_${plugin}_${key}`.replace(/[^\w]/g, '_');
+      if (m.url) return { id, name: `${plugin}: ${key}`, transport: 'http', url: root(m.url), headers: m.headers, authorized: ['jini'] };
+      return { id, name: `${plugin}: ${key}`, transport: 'stdio', command: root(m.command ?? ''), args: (m.args ?? []).map(root), env: Object.fromEntries(Object.entries(m.env ?? {}).map(([k, v]) => [k, root(v)])), cwd: dir, authorized: ['jini'] };
+    });
+  }
+}
+
+interface RawMcp {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  type?: string;
+  headers?: Record<string, string>;
+}
+
+function describe(p: PluginInfo): string {
+  const lines = [`Install plugin "${p.name}"${p.version ? ` v${p.version}` : ''} from ${p.source}.`];
+  if (p.description) lines.push(p.description);
+  if (p.skills.length) lines.push(`Skills: ${p.skills.join(', ')}`);
+  if (p.commands.length) lines.push(`Commands: ${p.commands.map((c) => `/${c}`).join(', ')}`);
+  if (p.agents.length) lines.push(`Helper agents: ${p.agents.join(', ')}`);
+  for (const h of p.hooks) lines.push(`Runs on ${h.event}${h.matcher ? ` (${h.matcher})` : ''}: ${h.command}`);
+  for (const m of p.mcp) lines.push(`Starts MCP server: ${m.summary}`);
+  return lines.join('\n');
+}
+
+function runHookCommand(command: string, cwd: string, input: unknown, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((done) => {
+    const child = spawn(command.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, cwd), { cwd, shell: true, windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: cwd, JINI_PLUGIN_ROOT: cwd } });
+    let stdout = '';
+    let stderr = '';
+    const t = setTimeout(() => child.kill(), timeoutMs);
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('error', (e) => {
+      clearTimeout(t);
+      done({ code: 1, stdout, stderr: e.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(t);
+      done({ code: code ?? 1, stdout: stdout.slice(0, 20000), stderr: stderr.slice(0, 4000) });
+    });
+    child.stdin.end(JSON.stringify(input));
+  });
+}

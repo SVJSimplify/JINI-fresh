@@ -2,7 +2,32 @@ import { randomUUID } from 'node:crypto';
 import type { Action, PermissionRequest, RiskLevel } from './contracts.js';
 import type { Store } from './store.js';
 
-export type Approver = (req: PermissionRequest) => Promise<boolean | { approved: boolean; reason?: string }>;
+export type Approver = (req: PermissionRequest) => Promise<boolean | { approved: boolean; reason?: string; always?: boolean }>;
+
+/**
+ * A standing rule for tool calls: allow without asking, always ask, or never allow.
+ * `tool` and `match` are wildcards (* matches anything); `match` is tested against the
+ * call's arguments as JSON. The last matching rule wins. Pattern adapted from the
+ * permission policy in sst/opencode (MIT).
+ */
+export interface PermissionRule {
+  id: string;
+  tool: string;
+  match?: string;
+  effect: 'allow' | 'ask' | 'deny';
+}
+
+export function wildcard(pattern: string, value: string): boolean {
+  const re = new RegExp(`^${pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's');
+  return re.test(value);
+}
+
+export function ruleFor(rules: PermissionRule[], tool: string, params: unknown): PermissionRule | undefined {
+  const args = JSON.stringify(params ?? {});
+  let hit: PermissionRule | undefined;
+  for (const r of rules) if (wildcard(r.tool, tool) && (!r.match || wildcard(r.match, args))) hit = r;
+  return hit;
+}
 
 export interface Decision {
   approved: boolean;
@@ -64,6 +89,25 @@ export class PermissionBroker {
     this.approver = a;
   }
 
+  rules(): PermissionRule[] {
+    return this.store.getSetting<PermissionRule[]>('permissions.rules') ?? [];
+  }
+
+  addRule(r: Omit<PermissionRule, 'id'> & { id?: string }): PermissionRule {
+    const rule: PermissionRule = { id: r.id ?? randomUUID(), tool: r.tool, match: r.match || undefined, effect: r.effect };
+    const list = this.rules().filter((x) => x.id !== rule.id && !(x.tool === rule.tool && x.match === rule.match));
+    list.push(rule);
+    this.store.setSetting('permissions.rules', list);
+    return rule;
+  }
+
+  removeRule(id: string): boolean {
+    const list = this.rules();
+    const next = list.filter((r) => r.id !== id);
+    this.store.setSetting('permissions.rules', next);
+    return next.length !== list.length;
+  }
+
   classify(action: Pick<Action, 'type'> & Partial<Action>): RiskLevel {
     return classify(action);
   }
@@ -75,7 +119,11 @@ export class PermissionBroker {
   async request(action: Action, actor = 'jini', declared?: RiskLevel): Promise<Decision> {
     const risk = declared ? withFloor(action, declared) : this.classify(action);
     const req: PermissionRequest = { id: randomUUID(), action, risk, actor };
-    if (risk === 'automatic') return this.finish(req, true, 'auto', 'automatic');
+    const rule = ruleFor(this.rules(), action.type, action.params);
+    if (rule?.effect === 'deny') return this.finish(req, false, 'denied', `blocked by your rule for ${rule.tool}`);
+    // A standing "allow" never skips the question for critical actions.
+    if (rule?.effect === 'allow' && risk !== 'critical') return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
+    if (risk === 'automatic' && rule?.effect !== 'ask') return this.finish(req, true, 'auto', 'automatic');
     this.onEvent?.({ type: 'permission.requested', request: req });
     if (!this.approver) return this.finish(req, false, 'denied', 'no approver available');
     let timer: NodeJS.Timeout | undefined;
@@ -87,6 +135,7 @@ export class PermissionBroker {
       const r = await Promise.race([this.approver(req), timeout]);
       if (r === 'timeout') return this.finish(req, false, 'denied', 'approval timed out');
       const approved = typeof r === 'boolean' ? r : r.approved;
+      if (typeof r === 'object' && r.always && approved && risk !== 'critical') this.addRule({ tool: action.type, effect: 'allow' });
       const reason = typeof r === 'boolean' ? (r ? 'approved by user' : 'denied by user') : (r.reason ?? (r.approved ? 'approved by user' : 'denied by user'));
       return this.finish(req, approved, approved ? 'approved' : 'denied', reason);
     } catch (e) {

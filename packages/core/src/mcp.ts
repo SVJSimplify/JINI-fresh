@@ -80,6 +80,10 @@ export class McpManager {
         ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: { ...getDefaultEnv(), ...(c.env ?? {}) }, cwd: c.cwd, stderr: 'ignore' })
         : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } });
     await client.connect(transport);
+    // If the server goes away, forget the client so the next call reconnects.
+    client.onclose = () => {
+      if (this.clients.get(id) === client) this.clients.delete(id);
+    };
     this.clients.set(id, client);
   }
 
@@ -103,7 +107,15 @@ export class McpManager {
   async callTool(serverId: string, tool: string, args: Record<string, unknown> = {}, employeeId: string = SYSTEM_ACTOR, signal?: AbortSignal): Promise<unknown> {
     this.authorize(serverId, employeeId);
     await this.connect(serverId);
-    return this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });
+    try {
+      return await this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });
+    } catch (e) {
+      // One reconnect for a dropped connection; tool errors and aborts are passed on.
+      if (signal?.aborted || !/closed|not connected|ECONNRESET|EPIPE|socket|fetch failed/i.test((e as Error).message)) throw e;
+      await this.disconnect(serverId);
+      await this.connect(serverId);
+      return this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });
+    }
   }
 
   async health(id: string): Promise<McpHealth> {
