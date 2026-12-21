@@ -215,7 +215,9 @@ export class Jini extends EventEmitter {
       onTranscript: (client, text) => this.emitEvent({ type: 'voice.transcript', client, text }),
       onAudio: (c) => this.emitEvent({ type: 'voice.audio', ...c })
     });
-    void this.voice.load();
+    const vc = this.store.getSetting<import('./voice.js').VoiceConfig>('voice.config');
+    if (vc) void this.voice.configure(vc).catch(() => undefined);
+    else void this.voice.load();
     this.freefall = new FreefallBridge(this.mcp, {
       mode: () => this.screenMode(),
       onStatus: (status) => {
@@ -545,7 +547,8 @@ export class Jini extends EventEmitter {
       });
       outcomes = r.outcomes;
       reply = r.text ? guardClaims(r.text, r.outcomes) : fallbackReply(r.outcomes, r.hitStepLimit);
-      goal.status = signal.aborted ? 'cancelled' : 'completed';
+      const bad = outcomes.filter((o) => o.status !== 'ok');
+      goal.status = signal.aborted ? 'cancelled' : outcomes.length && bad.length === outcomes.length ? 'failed' : 'completed';
     } catch (err) {
       const msg = (err as Error).message || String(err);
       goal.status = signal.aborted ? 'cancelled' : 'failed';
