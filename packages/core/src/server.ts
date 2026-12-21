@@ -106,6 +106,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
     'tools.list': () => jini.tools.catalog(),
+    'memory.list': () => jini.memory.list(),
+    'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
     'sessions.get': (p) => ({ session: jini.openSession(String(p.id ?? '')), messages: jini.sessions.messages(String(p.id ?? '')) }),
     'sessions.new': () => jini.newSession(),

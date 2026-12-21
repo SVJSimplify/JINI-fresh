@@ -28,6 +28,8 @@ import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js'
 import { builtinTools } from './tools/builtin.js';
 import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
+import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
+import { MemoryGraph, memoryTools } from './memory.js';
 import type { ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -152,6 +154,8 @@ export class Jini extends EventEmitter {
   readonly dataDir: string;
   readonly tools: ToolRegistry;
   readonly sessions: SessionStore;
+  readonly memory: MemoryGraph;
+  private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
   private cachedModel?: Promise<LanguageModel>;
   private extensionManager?: ExtensionManager;
@@ -201,7 +205,13 @@ export class Jini extends EventEmitter {
 
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
-    this.tools = new ToolRegistry(this.broker);
+    this.memory = new MemoryGraph(this.store.db);
+    this.memory.maintain();
+    this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
+    this.memoryTimer.unref?.();
+    const outputs = new ToolOutputStore(this.store.db);
+    this.tools = new ToolRegistry(this.broker, outputs);
+    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory)]);
     this.tools.registerAll(
       builtinTools({
         launcher: this.launcher,
@@ -285,6 +295,7 @@ export class Jini extends EventEmitter {
   }
 
   close(): void {
+    if (this.memoryTimer) clearInterval(this.memoryTimer);
     this.scheduler.stop();
     this.workforce.queue.cancelAll();
     void this.mcp.disconnectAll();
@@ -448,7 +459,7 @@ export class Jini extends EventEmitter {
         registry: this.tools,
         history,
         text,
-        system: `${AGENT_SYSTEM}${await this.skillContext(text)}`,
+        system: `${AGENT_SYSTEM}${this.memory.contextFor(text)}${await this.skillContext(text)}`,
         ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user' },
         hooks: {
           onStart: (name, args, id) => {

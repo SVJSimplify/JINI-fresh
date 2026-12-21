@@ -106,7 +106,11 @@ Without the signing secret CI still builds the installer but skips the release a
 
 Jini's core runs an agent loop: the model picks from a fixed set of typed tools (`packages/core/src/tools/`), fills in their arguments, sees each result and continues until the request is done. Every tool has a schema, a usage doc and examples. Arguments are checked in code before anything runs; a bad call is sent back to the model with the tool's doc instead of running. Each call ends as `ok`, `failed`, `rejected_args`, `denied`, `not_possible` or `unknown_tool`, and the app shows which. Tools from connected MCP servers are added automatically. Conversations are saved in the local SQLite database and earlier turns are sent as context.
 
-Server methods: `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
+Long-term memory is a layered fact graph in SQLite (`packages/core/src/memory.ts`): `working` facts for the current task expire after a day, `episodic` facts fade if unused, and `core` facts (what the user asks Jini to remember, or facts recalled often) stay. Updating a fact closes the old one instead of deleting it. Relevant and core facts are added to each turn's prompt. The layering follows ideas from Letta/MemGPT and Graphiti; the code is Jini's own.
+
+Large tool outputs (over about 1.5 KB) are stored in SQLite with full-text search, and the model receives a short reference plus a preview; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.
+
+Server methods: `memory.list`, `memory.forget`, `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
 
 ## License
 

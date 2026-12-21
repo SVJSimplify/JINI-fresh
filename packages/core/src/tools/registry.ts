@@ -2,6 +2,7 @@ import { jsonSchema, tool, type ToolSet } from 'ai';
 import { z } from 'zod/v4';
 import type { RiskLevel } from '../contracts.js';
 import type { PermissionBroker } from '../permissions.js';
+import type { ToolOutputStore } from './output-store.js';
 import type { ToolCtx, ToolDef, ToolOutcome } from './types.js';
 
 const NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -57,7 +58,10 @@ function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal): Promise
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDef>();
 
-  constructor(private readonly broker: Broker) {}
+  constructor(
+    private readonly broker: Broker,
+    private readonly outputs?: ToolOutputStore
+  ) {}
 
   register(def: ToolDef): void {
     if (!NAME_RE.test(def.name)) throw new Error(`invalid tool name "${def.name}"`);
@@ -103,7 +107,8 @@ export class ToolRegistry {
   async call(name: string, raw: unknown, ctx: ToolCtx, hooks: ToolHooks = {}): Promise<ToolOutcome> {
     hooks.onStart?.(name, raw, ctx.callId);
     const finish = (o: ToolOutcome): ToolOutcome => {
-      const out = { ...o, data: clip(o.data) };
+      const keepWhole = !this.outputs || name === 'result_query';
+      const out = { ...o, data: keepWhole ? clip(o.data) : this.outputs!.offload(name, o.data) };
       hooks.onFinish?.(out, ctx.callId);
       return out;
     };
