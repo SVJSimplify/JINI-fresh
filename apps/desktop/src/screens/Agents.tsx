@@ -25,26 +25,26 @@ export function Agents() {
 
   return (
     <div className="stack">
-      <Panel title="AGENTS" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>REFRESH</button>}>
+      <Panel title="Agents" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>Refresh</button>}>
         <Gate r={r} empty="// NO AGENTS REGISTERED">
           {(d) => (
             <div className="cards">
               {d.map((a) => (
                 <div className="card" key={a.id}>
                   <div className="mono accent">{a.name}</div>
-                  <div className="dim">{a.role ?? "—"}</div>
-                  <div className="mono small amber">{a.status ?? ""}</div>
+                  <div className="dim clamp-3" title={a.role ?? ""}>{a.role ?? "—"}</div>
+                  <div><span className={`status status-${a.status ?? "idle"}`}>{a.status ?? ""}</span></div>
                 </div>
               ))}
             </div>
           )}
         </Gate>
       </Panel>
-      <Panel title="NEW AGENT">
+      <Panel title="New agent">
         <form className="row" onSubmit={create}>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" required />
           <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Role" required />
-          <button className="btn primary" disabled={s !== "connected"}>CREATE</button>
+          <button className="btn primary" disabled={s !== "connected"}>Create</button>
         </form>
         {msg && <div className="err mono">{msg}</div>}
       </Panel>

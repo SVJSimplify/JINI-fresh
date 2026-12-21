@@ -63,7 +63,7 @@ export function Extensions() {
 
   return (
     <div className="stack">
-      <Panel title="NEW EXTENSION">
+      <Panel title="New extension">
         <div className="row">
           <input
             className="mono"
@@ -84,13 +84,13 @@ export function Extensions() {
         </div>
         {err && <div className="err mono">{err}</div>}
       </Panel>
-      <Panel title="INSTALLED EXTENSIONS">
+      <Panel title="Installed extensions">
         {list.length === 0 ? (
           <Empty text="// NO EXTENSIONS INSTALLED" />
         ) : (
           <table className="tbl">
             <thead>
-              <tr><th></th><th>TITLE</th><th>VERSION</th><th>DESCRIPTION</th><th></th></tr>
+              <tr><th></th><th>Title</th><th>Version</th><th>Description</th><th></th></tr>
             </thead>
             <tbody>
               {list.map((m) => (
@@ -101,8 +101,8 @@ export function Extensions() {
                   <td className="small">{m.description}</td>
                   <td>
                     <div className="row">
-                      <button className={preview === m.id ? "btn on" : "btn"} onClick={() => setPreview(preview === m.id ? null : m.id)}>PREVIEW</button>
-                      <button className="btn" disabled={busy || m.version < 2} onClick={() => void remoteExtensions.rollback(m.id)}>ROLLBACK</button>
+                      <button className={preview === m.id ? "btn on" : "btn"} onClick={() => setPreview(preview === m.id ? null : m.id)}>Preview</button>
+                      <button className="btn" disabled={busy || m.version < 2} onClick={() => void remoteExtensions.rollback(m.id)}>Rollback</button>
                       <button
                         className="btn"
                         disabled={busy}
@@ -111,7 +111,7 @@ export function Extensions() {
                           void remoteExtensions.remove(m.id);
                         }}
                       >
-                        REMOVE
+                        Remove
                       </button>
                     </div>
                   </td>

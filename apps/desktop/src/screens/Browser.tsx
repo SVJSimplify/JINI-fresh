@@ -24,7 +24,7 @@ function Bridge({ token, port }: { token: string; port?: number }) {
           {show ? "HIDE" : "REVEAL"}
         </button>
         <button className="btn" onClick={() => void copy()}>
-          COPY
+          Copy
         </button>
       </div>
       {port !== undefined && <div className="mono small dim">BRIDGE PORT {port}</div>}
@@ -48,10 +48,10 @@ export function BrowserScreen() {
   return (
     <div className="stack">
       <Panel
-        title="BROWSER BRIDGE"
+        title="Browser bridge"
         right={
           <button className="btn" onClick={r.reload} disabled={s !== "connected"}>
-            REFRESH
+            Refresh
           </button>
         }
       >
@@ -63,15 +63,15 @@ export function BrowserScreen() {
           <Empty text="LOADING" />
         ) : (
           <div className="kv">
-            <span className="dim mono small">EXTENSION</span>
+            <span className="dim mono small">Extension</span>
             <span className={`mono ${d.connected ? "cy" : "amber"}`}>{d.connected ? "CONNECTED" : "NOT CONNECTED"}</span>
-            <span className="dim mono small">OPEN TABS</span>
+            <span className="dim mono small">Open tabs</span>
             <span className="mono">{d.tabs.length}</span>
           </div>
         )}
       </Panel>
 
-      <Panel title="TABS">
+      <Panel title="Tabs">
         {s !== "connected" ? (
           <Offline />
         ) : !d ? (
@@ -85,7 +85,7 @@ export function BrowserScreen() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>TITLE</th>
+                  <th>Title</th>
                   <th>URL</th>
                 </tr>
               </thead>
@@ -102,7 +102,7 @@ export function BrowserScreen() {
         )}
       </Panel>
 
-      <Panel title="BRIDGE TOKEN">
+      <Panel title="Bridge token">
         {s !== "connected" ? (
           <Offline />
         ) : d?.bridgeToken ? (
@@ -112,7 +112,7 @@ export function BrowserScreen() {
         )}
       </Panel>
 
-      <Panel title="LOAD THE EXTENSION">
+      <Panel title="Load the extension">
         <ol className="steps">
           <li>Open your Chromium browser and go to <code className="mono">chrome://extensions</code>.</li>
           <li>Switch on <b>Developer mode</b>.</li>

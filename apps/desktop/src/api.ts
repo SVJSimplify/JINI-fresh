@@ -45,7 +45,9 @@ export type RpcMethod =
   | "voice.audio"
   | "voice.flush"
   | "voice.speak"
-  | "voice.stop";
+  | "voice.stop"
+  | "freefall.status"
+  | "freefall.set";
 
 export interface SessionInfo {
   id: string;

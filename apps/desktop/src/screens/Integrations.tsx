@@ -91,16 +91,16 @@ export function Integrations() {
 
   return (
     <div className="stack">
-      <Panel title="CORE LINK" right={<span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>}>
+      <Panel title="Core link" right={<span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>}>
         <div className="kv">
-          <span className="dim mono small">ENDPOINT</span>
+          <span className="dim mono small">Endpoint</span>
           <span className="mono">{client.url}</span>
-          <span className="dim mono small">STATE</span>
+          <span className="dim mono small">State</span>
           <span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>
         </div>
       </Panel>
 
-      <Panel title="DISCOVER CAPABILITIES">
+      <Panel title="Discover capabilities">
         {!on ? (
           <Offline />
         ) : (
@@ -138,10 +138,10 @@ export function Integrations() {
       </Panel>
 
       <Panel
-        title="INSTALLED CAPABILITIES"
+        title="Installed capabilities"
         right={
           <button className="btn" onClick={installed.reload} disabled={!on}>
-            REFRESH
+            Refresh
           </button>
         }
       >

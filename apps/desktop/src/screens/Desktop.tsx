@@ -34,10 +34,10 @@ export function DesktopScreen() {
   return (
     <div className="stack">
       <Panel
-        title="OPEN WINDOWS"
+        title="Open windows"
         right={
           <button className="btn" onClick={wins.reload} disabled={s !== "connected"}>
-            REFRESH
+            Refresh
           </button>
         }
       >
@@ -47,9 +47,9 @@ export function DesktopScreen() {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>TITLE</th>
-                    <th>PROCESS</th>
-                    <th>HANDLE</th>
+                    <th>Title</th>
+                    <th>Process</th>
+                    <th>Handle</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -68,10 +68,10 @@ export function DesktopScreen() {
       </Panel>
 
       <Panel
-        title="APP LAUNCHER"
+        title="App launcher"
         right={
           <button className="btn" onClick={apps.reload} disabled={s !== "connected"}>
-            REFRESH
+            Refresh
           </button>
         }
       >

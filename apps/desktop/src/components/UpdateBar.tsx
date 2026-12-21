@@ -35,7 +35,7 @@ export function UpdateBar() {
       <div role="status" style={bar}>
         <span>Jini v{state.version} available</span>
         <button type="button" style={button} onClick={() => install()}>
-          UPDATE NOW
+          Update now
         </button>
       </div>
     );
@@ -62,7 +62,7 @@ export function UpdateBar() {
     <div role="alert" style={bar}>
       <span>{state.message}</span>
       <button type="button" style={button} onClick={() => dismiss()}>
-        DISMISS
+        Dismiss
       </button>
     </div>
   );

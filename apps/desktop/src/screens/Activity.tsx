@@ -36,15 +36,15 @@ export function Activity() {
   const s = useStatus();
   return (
     <div className="stack">
-      <Panel title="ACTIONS BY TYPE">
+      <Panel title="Actions by type">
         <Gate r={r} empty="// NO AUDIT ENTRIES">{(d) => <Hist d={d} />}</Gate>
       </Panel>
-      <Panel title="AUDIT LOG" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>REFRESH</button>}>
+      <Panel title="Audit log" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>Refresh</button>}>
         <Gate r={r} empty="// NO AUDIT ENTRIES">
           {(d) => (
             <table className="tbl">
               <thead>
-                <tr><th>TIME</th><th>ACTOR</th><th>ACTION</th><th>DETAIL</th></tr>
+                <tr><th>Time</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
               </thead>
               <tbody>
                 {d.map((x) => (
@@ -52,7 +52,7 @@ export function Activity() {
                     <td className="mono small">{typeof x.ts === "number" ? new Date(x.ts).toLocaleString() : x.ts}</td>
                     <td className="mono">{x.actor ?? "—"}</td>
                     <td className="mono accent">{x.action}</td>
-                    <td className="small">{x.detail ?? ""}</td>
+                    <td className="small"><div className="clamp-2" title={x.detail ?? ""}>{x.detail ?? ""}</div></td>
                   </tr>
                 ))}
               </tbody>

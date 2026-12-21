@@ -12,21 +12,21 @@ export function Tasks() {
   };
   return (
     <div className="stack">
-      <Panel title="GOALS" right={<button className="btn" onClick={refresh} disabled={s !== "connected"}>REFRESH</button>}>
+      <Panel title="Goals" right={<button className="btn" onClick={refresh} disabled={s !== "connected"}>Refresh</button>}>
         <Gate r={g} empty="// NO GOALS">
           {(d) => (
             <table className="tbl">
               <thead>
-                <tr><th>GOAL</th><th>STATUS</th><th>PROGRESS</th></tr>
+                <tr><th>Goal</th><th>Status</th><th>Progress</th></tr>
               </thead>
               <tbody>
                 {d.map((x) => (
                   <tr key={x.id}>
-                    <td>{x.title}</td>
-                    <td className="mono amber">{x.status ?? "—"}</td>
+                    <td className="goal-title">{x.title ?? (x as { objective?: string }).objective ?? "Untitled"}</td>
+                    <td><span className={`status status-${x.status ?? "unknown"}`}>{x.status ?? "—"}</span></td>
                     <td>
                       {typeof x.progress === "number" ? (
-                        <div className="bar"><i style={{ width: `${Math.max(0, Math.min(100, x.progress))}%` }} /></div>
+                        <div className="bar"><i style={{ width: `${Math.max(0, Math.min(100, x.progress <= 1 ? x.progress * 100 : x.progress))}%` }} /></div>
                       ) : (
                         "—"
                       )}
@@ -38,12 +38,12 @@ export function Tasks() {
           )}
         </Gate>
       </Panel>
-      <Panel title="AUTOMATIONS">
+      <Panel title="Automations">
         <Gate r={a} empty="// NO AUTOMATIONS">
           {(d) => (
             <table className="tbl">
               <thead>
-                <tr><th>NAME</th><th>TRIGGER</th><th>ENABLED</th><th>LAST RUN</th></tr>
+                <tr><th>Name</th><th>Trigger</th><th>Enabled</th><th>Last run</th></tr>
               </thead>
               <tbody>
                 {d.map((x) => (

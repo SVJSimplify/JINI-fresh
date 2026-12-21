@@ -55,7 +55,7 @@ function Pairing({ p, onExpire }: { p: PairingStart; onExpire: () => void }) {
         {img ? <img src={img} width={240} height={240} alt="Pairing QR code. Scan it with the Jini mobile app." /> : err ? <Empty tone="red" text="QR FAILED" hint={err} /> : <Empty text="RENDERING" />}
       </div>
       <div className="stack tight">
-        <div className="mono small dim">EXPIRES IN</div>
+        <div className="mono small dim">Expires in</div>
         <div className={`count mono ${left <= 15 ? "amber" : "cy"}`} role="timer" aria-label={`Pairing code expires in ${left} seconds`}>
           {mm}:{ss}
         </div>
@@ -119,7 +119,7 @@ export function Devices() {
   return (
     <div className="stack">
       <Panel
-        title="PAIR A DEVICE"
+        title="Pair a device"
         right={
           <button className="btn primary" onClick={() => void start()} disabled={s !== "connected" || busy}>
             {pair ? "NEW CODE" : "START PAIRING"}
@@ -134,7 +134,7 @@ export function Devices() {
         )}
       </Panel>
 
-      <Panel title="TUNNEL ADDRESS">
+      <Panel title="Tunnel address">
         {s !== "connected" ? (
           <Offline />
         ) : tun.data ? (
@@ -144,7 +144,7 @@ export function Devices() {
             {tun.data.error && <div className="mono small err">{tun.data.error}</div>}
             {tun.data.changed && (
               <div className="amber mono small" role="alert">
-                ADDRESS CHANGED SINCE YOUR PHONES PAIRED. EACH PHONE MUST SCAN A NEW QR CODE.
+                Address changed since your phones paired. each phone must scan a new QR code.
               </div>
             )}
           </div>
@@ -154,10 +154,10 @@ export function Devices() {
       </Panel>
 
       <Panel
-        title="PAIRED DEVICES"
+        title="Paired devices"
         right={
           <button className="btn" onClick={devs.reload} disabled={s !== "connected"}>
-            REFRESH
+            Refresh
           </button>
         }
       >
@@ -167,11 +167,11 @@ export function Devices() {
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>DEVICE</th>
-                    <th>PAIRED</th>
-                    <th>LAST SEEN</th>
+                    <th>Device</th>
+                    <th>Paired</th>
+                    <th>Last seen</th>
                     <th>
-                      <span className="sr">ACTION</span>
+                      <span className="sr">Action</span>
                     </th>
                   </tr>
                 </thead>

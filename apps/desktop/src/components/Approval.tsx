@@ -68,16 +68,16 @@ export function Approval({ req, more, drop }: { req: PermissionRequest; more: nu
         <i className="br bl" aria-hidden />
         <i className="br brr" aria-hidden />
         <div className="ap-top mono">
-          <span id="ap-t">AUTHORIZATION REQUIRED</span>
+          <span id="ap-t">Authorization required</span>
           <RiskBadge risk={req.risk} />
         </div>
         <p id="ap-d" className="ap-desc">
           {req.action.description}
         </p>
         <div className="kv ap-kv">
-          <span className="dim mono small">ACTOR</span>
+          <span className="dim mono small">Actor</span>
           <span className="mono">{req.actor}</span>
-          <span className="dim mono small">ACTION</span>
+          <span className="dim mono small">Action</span>
           <span className="mono">{req.action.type}</span>
         </div>
         {params && params !== "{}" && <pre className="ap-pre mono small">{params}</pre>}
@@ -85,10 +85,10 @@ export function Approval({ req, more, drop }: { req: PermissionRequest; more: nu
         {err && <div className="mono small ap-warn">RESPONSE FAILED: {err}</div>}
         <div className="ap-btns">
           <button ref={deny} className="btn big deny" onClick={() => void respond(false)} disabled={busy || !live}>
-            DENY
+            Deny
           </button>
           <button ref={approve} className="btn big go" onClick={() => void respond(true)} disabled={busy || !live}>
-            APPROVE
+            Approve
           </button>
         </div>
         {more > 0 && <div className="mono small dim ap-more">{more} MORE PENDING</div>}

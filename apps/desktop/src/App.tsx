@@ -102,7 +102,7 @@ export function App() {
       <nav className="side" aria-label="Primary">
         <div className="brand" aria-hidden>
           <img src={lampUrl} alt="" />
-          JINI
+          JIni
         </div>
         {HEAD.map((n) => item(n, n.id))}
         {exts.map((e) => (

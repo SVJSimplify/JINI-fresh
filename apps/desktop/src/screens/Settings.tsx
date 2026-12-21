@@ -3,7 +3,8 @@ import { client, statusLabel, type ProviderKind, type ProviderKindInfo } from ".
 import { loadCoreToken, saveToken, storedToken, useStatus } from "../hooks";
 import { Panel } from "../components/ui";
 import { setPrefs, usePrefs } from "../prefs";
-import { useVoice } from "../voice";
+import { useVoice, voice } from "../voice";
+import { useCoreEvent } from "../hooks";
 import "./settings.css";
 
 export function connect(token: string) {
@@ -147,7 +148,7 @@ export function Settings() {
 
   return (
     <div className="stack">
-      <Panel title="CONNECTION" right={<span className={`set-pill ${on ? "ok" : "off"}`}>{statusLabel[s]}</span>}>
+      <Panel title="Connection" right={<span className={`set-pill ${on ? "ok" : "off"}`}>{statusLabel[s]}</span>}>
         <div className="set-body">
           {on ? (
             <div className="set-row">
@@ -176,31 +177,47 @@ export function Settings() {
           </details>
         </div>
       </Panel>
-      <Panel title="VOICE">
+      <ScreenControl />
+      <Panel title="Voice">
         <div className="form">
           <label className="tgl-row">
             <input type="checkbox" checked={prefs.wake} onChange={(e) => setPrefs({ wake: e.target.checked })} disabled={!vs.sttSupported} />
             <span>
               <span className="mono small">WAKE WORD "JINI"</span>
-              <span className="dim small blk">Keeps the microphone listening for the wake word. Audio is handled by your system speech service.</span>
+              <span className="dim small blk">Keeps the microphone listening for the wake word. Speech is recognised on this PC; audio never leaves it.</span>
             </span>
           </label>
-          {!vs.sttSupported && <div className="mono small amber">Speech recognition is unavailable in this runtime.</div>}
+          {!vs.sttSupported && (
+            <div className="small dim">
+              {vs.core.state === "missing" ? (
+                <>
+                  Jini's voice runs on this PC and needs a one-time download.{" "}
+                  <button type="button" className="btn" onClick={() => void voice.prepare()}>Download voice</button>
+                </>
+              ) : vs.core.state === "downloading" ? (
+                `Downloading the ${vs.core.item}: ${Math.round(vs.core.progress * 100)}%`
+              ) : vs.core.state === "error" ? (
+                <span className="amber">Voice error: {vs.core.error}</span>
+              ) : (
+                "Loading voice models…"
+              )}
+            </div>
+          )}
           {vs.error && <div className="mono small amber">{vs.error}</div>}
           <label className="tgl-row">
             <input type="checkbox" checked={prefs.voiceReply} onChange={(e) => setPrefs({ voiceReply: e.target.checked })} disabled={!vs.ttsSupported} />
             <span>
-              <span className="mono small">SPOKEN REPLIES</span>
+              <span className="mono small">Spoken replies</span>
               <span className="dim small blk">Short spoken summaries. Full text stays on screen.</span>
             </span>
           </label>
           <label>
-            <span className="dim mono small">FORM OF ADDRESS</span>
+            <span className="dim mono small">Form of address</span>
             <input value={prefs.address} onChange={(e) => setPrefs({ address: e.target.value.slice(0, 24) })} onBlur={() => !prefs.address.trim() && setPrefs({ address: "sir" })} placeholder="sir" maxLength={24} aria-label="Form of address" />
           </label>
         </div>
       </Panel>
-      <Panel title="LLM PROVIDER">
+      <Panel title="LLM Provider">
         <form className="set-body set-form" onSubmit={save}>
           <div className="seg" role="radiogroup" aria-label="Provider type">
             {KINDS.map((k) => (
@@ -219,12 +236,12 @@ export function Settings() {
           </div>
 
           <div className="set-field">
-            <label htmlFor="pv-url" className="set-lbl">BASE URL</label>
+            <label htmlFor="pv-url" className="set-lbl">Base URL</label>
             <input id="pv-url" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); touch(); }} disabled={!on} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} />
           </div>
 
           <div className="set-field">
-            <label htmlFor="pv-key" className="set-lbl">API KEY</label>
+            <label htmlFor="pv-key" className="set-lbl">API Key</label>
             <div className="key-wrap">
               <input id="pv-key" type={showKey ? "text" : "password"} value={apiKey} onChange={(e) => { setApiKey(e.target.value); touch(); }} disabled={!on} autoComplete="off" spellCheck={false} placeholder={info.configured ? "Saved. Type to replace" : "Paste your API key"} />
               <button type="button" className="btn key-toggle" onClick={() => setShowKey((v) => !v)} aria-pressed={showKey} disabled={!on}>{showKey ? "Hide" : "Show"}</button>
@@ -234,7 +251,7 @@ export function Settings() {
 
           <div className="set-field">
             <div className="set-lbl-row">
-              <label htmlFor="pv-model" className="set-lbl">MODEL</label>
+              <label htmlFor="pv-model" className="set-lbl">Model</label>
               <button type="button" className="btn icon-btn" onClick={loadModels} disabled={!on || loadingModels} aria-label="Refresh model list" title="Refresh model list">
                 <span aria-hidden="true" className={loadingModels ? "spin" : undefined}>&#x21bb;</span>
               </button>
@@ -262,5 +279,46 @@ export function Settings() {
         {saveMsg && <div className="set-err" role="alert">{saveMsg}</div>}
       </Panel>
     </div>
+  );
+}
+
+type FreefallState = { state: string; reason?: string; error?: string; enabled?: boolean };
+
+function ScreenControl() {
+  const status = useStatus();
+  const [ff, setFf] = useState<FreefallState>({ state: "stopped", enabled: true });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (status === "connected") void client.call<FreefallState>("freefall.status").then(setFf, () => undefined);
+  }, [status]);
+  useCoreEvent((e) => {
+    if (e.type === "freefall.status") setFf((f) => ({ ...f, ...(e.status as FreefallState) }));
+  });
+  const toggle = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      const s = await client.call<FreefallState>("freefall.set", { enabled }, 60000);
+      setFf({ ...s, enabled });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label: Record<string, string> = { ready: "Ready", starting: "Starting…", stopped: "Off", unavailable: "Unavailable", error: "Error" };
+  return (
+    <Panel title="Screen control">
+      <div className="form">
+        <label className="tgl-row">
+          <input type="checkbox" checked={ff.enabled !== false} disabled={busy || status !== "connected"} onChange={(e) => void toggle(e.target.checked)} />
+          <span>
+            Let Jini see and use your apps
+            <span className="dim small blk">Powered by Freefall (MIT). It starts in dry-run, so it only plans until you allow it to act, and every action that changes something asks you first. Press Esc twice to stop it at any time.</span>
+          </span>
+        </label>
+        <div>
+          <span className={`status status-${ff.state === "ready" ? "active" : ff.state === "error" ? "failed" : "blocked"}`}>{label[ff.state] ?? ff.state}</span>
+          {(ff.reason || ff.error) && <span className="small dim"> {ff.reason ?? ff.error}</span>}
+        </div>
+      </div>
+    </Panel>
   );
 }

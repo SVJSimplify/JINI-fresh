@@ -27,7 +27,7 @@ export function Strip() {
       {a.ram !== null && <Meter label="RAM" v={a.ram} />}
       {a.active !== null && a.total !== null && (
         <span className="rd" aria-label={`${a.active} of ${a.total} agents active`}>
-          <span className="dim">AGENTS</span>
+          <span className="dim">Agents</span>
           <b className={a.active > 0 ? "cy" : ""}>
             {a.active}/{a.total}
           </b>
