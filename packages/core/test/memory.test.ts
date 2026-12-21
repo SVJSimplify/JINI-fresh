@@ -72,3 +72,36 @@ describe('voice helpers', async () => {
     expect(sentences('no punctuation here')).toEqual(['no punctuation here']);
   });
 });
+
+describe('voice model download', async () => {
+  const { downloadVerified } = await import('../src/voice.js');
+  const { mkdtempSync, writeFileSync, readFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const body = Buffer.from('0123456789'.repeat(1000));
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  const fakeFetch = (log: string[]) =>
+    (async (_url: string, init?: { headers?: Record<string, string> }) => {
+      const range = init?.headers?.range;
+      log.push(range ?? 'full');
+      const from = range ? Number(/bytes=(\d+)-/.exec(range)![1]) : 0;
+      return new Response(body.subarray(from), { status: range ? 206 : 200 });
+    }) as unknown as typeof fetch;
+
+  it('resumes a partial file and verifies it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jv-'));
+    const dest = join(dir, 'm.bin');
+    writeFileSync(`${dest}.part`, body.subarray(0, 4000));
+    const log: string[] = [];
+    await downloadVerified({ name: 'm.bin', url: 'x', bytes: body.length, sha256 }, dest, () => undefined, fakeFetch(log));
+    expect(log).toEqual(['bytes=4000-']);
+    expect(readFileSync(dest).equals(body)).toBe(true);
+    expect(existsSync(`${dest}.part`)).toBe(false);
+  });
+
+  it('rejects a file whose checksum does not match', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jv-'));
+    await expect(downloadVerified({ name: 'm.bin', url: 'x', bytes: body.length, sha256: 'f'.repeat(64) }, join(dir, 'm.bin'), () => undefined, fakeFetch([]))).rejects.toThrow(/checksum mismatch/);
+  }, 60000);
+});

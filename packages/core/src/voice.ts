@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,12 +11,31 @@ import { pipeline } from 'node:stream/promises';
  * turns it into text, Kokoro-82M (Apache-2.0) speaks replies.
  */
 
-const REL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download';
-export const VOICE_MODELS = {
-  vad: { url: `${REL}/asr-models/silero_vad.onnx`, file: 'silero_vad.onnx', bytes: 643854 },
-  asr: { url: `${REL}/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2`, dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8', bytes: 482440461 },
-  tts: { url: `${REL}/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2`, dir: 'kokoro-int8-multi-lang-v1_0', bytes: 132353410 }
-} as const;
+const HF = 'https://huggingface.co';
+const PARAKEET = `${HF}/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114`;
+const KOKORO = `${HF}/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2`;
+
+export interface ModelFile {
+  dir: string;
+  name: string;
+  url: string;
+  bytes: number;
+  sha256: string;
+  label: string;
+}
+
+/** Every file is fetched on its own (no archives to unpack) from a pinned revision and checked by size and SHA-256. */
+export const VOICE_FILES: ModelFile[] = [
+  { dir: 'vad', name: 'silero_vad.onnx', url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx', bytes: 643854, sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6', label: 'voice detector' },
+  { dir: 'asr', name: 'tokens.txt', url: `${PARAKEET}/tokens.txt`, bytes: 9384, sha256: 'ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d', label: 'speech recognizer' },
+  { dir: 'asr', name: 'decoder.int8.onnx', url: `${PARAKEET}/decoder.int8.onnx`, bytes: 7257753, sha256: '4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41', label: 'speech recognizer' },
+  { dir: 'asr', name: 'joiner.int8.onnx', url: `${PARAKEET}/joiner.int8.onnx`, bytes: 1739080, sha256: '77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428', label: 'speech recognizer' },
+  { dir: 'asr', name: 'encoder.int8.onnx', url: `${PARAKEET}/encoder.int8.onnx`, bytes: 652282309, sha256: '92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b', label: 'speech recognizer' },
+  { dir: 'tts', name: 'tokens.txt', url: `${KOKORO}/tokens.txt`, bytes: 687, sha256: '6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425', label: 'voice' },
+  { dir: 'tts', name: 'lexicon-us-en.txt', url: `${KOKORO}/lexicon-us-en.txt`, bytes: 5956885, sha256: '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14', label: 'voice' },
+  { dir: 'tts', name: 'voices.bin', url: `${KOKORO}/voices.bin`, bytes: 28200960, sha256: '1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29', label: 'voice' },
+  { dir: 'tts', name: 'model.int8.onnx', url: `${KOKORO}/model.int8.onnx`, bytes: 114202993, sha256: '75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e', label: 'voice' }
+];
 
 export const SAMPLE_RATE = 16000;
 
@@ -85,44 +104,38 @@ export class VoiceEngine {
     this.events.onStatus?.(s);
   }
 
+  private path(f: ModelFile): string {
+    return join(this.dir, f.dir, f.name);
+  }
+
+  private present(f: ModelFile): boolean {
+    try {
+      return statSync(this.path(f)).size === f.bytes;
+    } catch {
+      return false;
+    }
+  }
+
   private haveModels(): boolean {
-    return existsSync(join(this.dir, VOICE_MODELS.vad.file)) && existsSync(join(this.dir, VOICE_MODELS.asr.dir)) && existsSync(join(this.dir, VOICE_MODELS.tts.dir));
+    return VOICE_FILES.every((f) => this.present(f));
   }
 
   private missingBytes(): number {
-    let n = 0;
-    if (!existsSync(join(this.dir, VOICE_MODELS.vad.file))) n += VOICE_MODELS.vad.bytes;
-    if (!existsSync(join(this.dir, VOICE_MODELS.asr.dir))) n += VOICE_MODELS.asr.bytes;
-    if (!existsSync(join(this.dir, VOICE_MODELS.tts.dir))) n += VOICE_MODELS.tts.bytes;
-    return n;
+    return VOICE_FILES.filter((f) => !this.present(f)).reduce((n, f) => n + f.bytes, 0);
   }
 
-  /** Download any missing models (one time, about 615 MB), then load them. */
+  /** Download any missing model files (one time, about 810 MB), then load them. Resumable and verified. */
   async prepare(): Promise<VoiceStatus> {
     if (this.status.state === 'ready' || this.status.state === 'downloading') return this.status;
+    const todo = VOICE_FILES.filter((f) => !this.present(f));
+    const total = todo.reduce((n, f) => n + f.bytes, 0);
+    let done = 0;
     try {
-      mkdirSync(this.dir, { recursive: true });
-      const total = this.missingBytes();
-      let done = 0;
-      const fetchTo = async (url: string, dest: string, item: string) => {
-        const res = await fetch(url);
-        if (!res.ok || !res.body) throw new Error(`download of ${item} failed: HTTP ${res.status}`);
-        const tmp = `${dest}.part`;
-        const counter = Readable.fromWeb(res.body as never);
-        counter.on('data', (c: Buffer) => {
-          done += c.length;
-          this.set({ state: 'downloading', item, progress: total ? Math.min(1, done / total) : 1 });
-        });
-        await pipeline(counter, createWriteStream(tmp));
-        renameSync(tmp, dest);
-      };
-      if (!existsSync(join(this.dir, VOICE_MODELS.vad.file))) await fetchTo(VOICE_MODELS.vad.url, join(this.dir, VOICE_MODELS.vad.file), 'voice detector');
-      for (const [item, m] of [['speech recognizer', VOICE_MODELS.asr], ['voice', VOICE_MODELS.tts]] as const) {
-        if (existsSync(join(this.dir, m.dir))) continue;
-        const archive = join(this.dir, `${m.dir}.tar.bz2`);
-        await fetchTo(m.url, archive, item);
-        await extract(archive, this.dir);
-        rmSync(archive, { force: true });
+      for (const f of todo) {
+        mkdirSync(join(this.dir, f.dir), { recursive: true });
+        this.set({ state: 'downloading', item: f.label, progress: total ? done / total : 1 });
+        await downloadVerified(f, this.path(f), (n) => this.set({ state: 'downloading', item: f.label, progress: total ? Math.min(1, (done + n) / total) : 1 }));
+        done += f.bytes;
       }
       await this.load();
     } catch (e) {
@@ -137,7 +150,7 @@ export class VoiceEngine {
     this.set({ state: 'loading' });
     try {
       this.sherpa ??= loadSherpa();
-      const asr = join(this.dir, VOICE_MODELS.asr.dir);
+      const asr = join(this.dir, 'asr');
       this.recognizer = await this.sherpa.OfflineRecognizer.createAsync({
         featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
         modelConfig: {
@@ -148,9 +161,9 @@ export class VoiceEngine {
           provider: 'cpu'
         }
       });
-      const tts = join(this.dir, VOICE_MODELS.tts.dir);
+      const tts = join(this.dir, 'tts');
       this.tts = new this.sherpa.OfflineTts({
-        model: { kokoro: { model: join(tts, 'model.int8.onnx'), voices: join(tts, 'voices.bin'), tokens: join(tts, 'tokens.txt'), lexicon: join(tts, 'lexicon-us-en.txt'), dataDir: join(tts, 'espeak-ng-data'), lang: 'en-us' }, numThreads: this.threads, provider: 'cpu' },
+        model: { kokoro: { model: join(tts, 'model.int8.onnx'), voices: join(tts, 'voices.bin'), tokens: join(tts, 'tokens.txt'), lexicon: join(tts, 'lexicon-us-en.txt'), lang: 'en-us' }, numThreads: this.threads, provider: 'cpu' },
         maxNumSentences: 1
       });
       await this.tts.generateAsync({ text: 'Ready.', sid: 0, speed: 1 }); // warm-up so the first reply is not slow
@@ -164,7 +177,7 @@ export class VoiceEngine {
     let v = this.vads.get(client);
     if (!v) {
       const vad = new this.sherpa.Vad(
-        { sileroVad: { model: join(this.dir, VOICE_MODELS.vad.file), threshold: 0.5, minSilenceDuration: 0.6, minSpeechDuration: 0.25, maxSpeechDuration: 30, windowSize: 512 }, sampleRate: SAMPLE_RATE, numThreads: 1 },
+        { sileroVad: { model: join(this.dir, 'vad', 'silero_vad.onnx'), threshold: 0.5, minSilenceDuration: 0.6, minSpeechDuration: 0.25, maxSpeechDuration: 30, windowSize: 512 }, sampleRate: SAMPLE_RATE, numThreads: 1 },
         60
       );
       v = { vad, speaking: false };
@@ -238,11 +251,51 @@ export class VoiceEngine {
   }
 }
 
-function extract(archive: string, dest: string): Promise<void> {
-  // Windows 10+ ships bsdtar as tar.exe, which reads .tar.bz2.
-  return new Promise((resolve, reject) => {
-    const p = spawn('tar', ['-xjf', archive, '-C', dest], { stdio: 'ignore' });
-    p.once('error', reject);
-    p.once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`could not unpack ${archive} (tar exit ${code})`))));
-  });
+export const RETRIES = Number(process.env.JINI_DOWNLOAD_RETRIES ?? 4);
+
+/**
+ * Download one file to `dest`, resuming a partial `.part` file with an HTTP Range request,
+ * retrying with back-off, then checking size and SHA-256 before it is moved into place.
+ */
+export async function downloadVerified(f: Pick<ModelFile, 'url' | 'bytes' | 'sha256' | 'name'>, dest: string, onBytes: (n: number) => void, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const part = `${dest}.part`;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    try {
+      let have = existsSync(part) ? statSync(part).size : 0;
+      if (have > f.bytes) {
+        rmSync(part, { force: true });
+        have = 0;
+      }
+      if (have < f.bytes) {
+        const res = await fetchImpl(f.url, { headers: have ? { range: `bytes=${have}-` } : {}, redirect: 'follow' });
+        if (res.status === 200 && have) have = 0; // server ignored the range: start over
+        else if (!(res.ok || res.status === 206)) throw new Error(`HTTP ${res.status}`);
+        if (!res.body) throw new Error('empty response');
+        const out = createWriteStream(part, { flags: have ? 'a' : 'w' });
+        let got = have;
+        const counted = Readable.fromWeb(res.body as never);
+        counted.on('data', (c: Buffer) => {
+          got += c.length;
+          onBytes(got);
+        });
+        await pipeline(counted, out);
+      }
+      const size = statSync(part).size;
+      if (size !== f.bytes) throw new Error(`size ${size}, expected ${f.bytes}`);
+      const hash = createHash('sha256');
+      await pipeline(createReadStream(part), hash);
+      const digest = hash.digest('hex');
+      if (digest !== f.sha256) {
+        rmSync(part, { force: true });
+        throw new Error('checksum mismatch');
+      }
+      renameSync(part, dest);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < RETRIES) await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+  throw new Error(`Could not download ${f.name}: ${(lastErr as Error)?.message ?? lastErr}. Check your internet connection and try again; finished parts are kept.`);
 }
