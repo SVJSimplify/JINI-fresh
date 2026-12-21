@@ -34,14 +34,14 @@ export function Empty({ text, hint, tone }: { text: string; hint?: string; tone?
 }
 
 export function Offline() {
-  return <Empty tone="amber" text="CORE OFFLINE" hint="No data is shown while the core is unreachable. Link a core token in Settings." />;
+  return <Empty tone="amber" text="Core offline" hint="No data is shown while the core is unreachable. Link a core token in Settings." />;
 }
 
 export function Gate<T>({ r, empty, children }: { r: Loaded<T[]>; empty: string; children: (d: T[]) => ReactNode }) {
   const s = useStatus();
   if (s !== "connected") return <Offline />;
-  if (r.loading && !r.data) return <Empty text="LOADING" />;
-  if (r.err) return <Empty tone="red" text="REQUEST FAILED" hint={r.err} />;
+  if (r.loading && !r.data) return <Empty text="Loading…" />;
+  if (r.err) return <Empty tone="red" text="Request failed" hint={r.err} />;
   if (!r.data || r.data.length === 0) return <Empty text={empty} />;
   return <>{children(r.data)}</>;
 }

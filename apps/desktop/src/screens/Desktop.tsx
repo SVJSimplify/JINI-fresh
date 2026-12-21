@@ -91,7 +91,7 @@ export function DesktopScreen() {
                       <span className="mono small dim brk">{a.path}</span>
                     </div>
                     <button className="btn" onClick={() => void launch(a)} disabled={busy !== ""} aria-label={`Launch ${a.name}`}>
-                      {busy === a.path ? "..." : "LAUNCH"}
+                      {busy === a.path ? "..." : "Launch"}
                     </button>
                   </li>
                 ))}

@@ -76,7 +76,7 @@ export function Extensions() {
             disabled={busy}
           />
           <button className="btn primary" onClick={() => void create()} disabled={busy || !prompt.trim()}>
-            {busy ? "GENERATING" : "GENERATE"}
+            {busy ? "Generating…" : "Generate"}
           </button>
         </div>
         <div className="dim small" style={{ marginTop: 8 }}>
@@ -86,7 +86,7 @@ export function Extensions() {
       </Panel>
       <Panel title="Installed extensions">
         {list.length === 0 ? (
-          <Empty text="// NO EXTENSIONS INSTALLED" />
+          <Empty text="No extensions installed yet" />
         ) : (
           <table className="tbl">
             <thead>

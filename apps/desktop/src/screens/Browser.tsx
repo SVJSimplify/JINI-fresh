@@ -9,7 +9,7 @@ function Bridge({ token, port }: { token: string; port?: number }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(token);
-      setNote("COPIED");
+      setNote("Copied");
     } catch {
       setNote("COPY BLOCKED. SELECT AND COPY MANUALLY.");
     }
@@ -21,7 +21,7 @@ function Bridge({ token, port }: { token: string; port?: number }) {
           {show ? token : "•".repeat(Math.min(32, token.length))}
         </code>
         <button className="btn" onClick={() => setShow(!show)} aria-pressed={show}>
-          {show ? "HIDE" : "REVEAL"}
+          {show ? "Hide" : "Reveal"}
         </button>
         <button className="btn" onClick={() => void copy()}>
           Copy
@@ -58,13 +58,13 @@ export function BrowserScreen() {
         {s !== "connected" ? (
           <Offline />
         ) : r.err ? (
-          <Empty tone="red" text="REQUEST FAILED" hint={r.err} />
+          <Empty tone="red" text="Request failed" hint={r.err} />
         ) : !d ? (
-          <Empty text="LOADING" />
+          <Empty text="Loading…" />
         ) : (
           <div className="kv">
             <span className="dim mono small">Extension</span>
-            <span className={`mono ${d.connected ? "cy" : "amber"}`}>{d.connected ? "CONNECTED" : "NOT CONNECTED"}</span>
+            <span className={`mono ${d.connected ? "cy" : "amber"}`}>{d.connected ? "Connected" : "NOT CONNECTED"}</span>
             <span className="dim mono small">Open tabs</span>
             <span className="mono">{d.tabs.length}</span>
           </div>
@@ -75,9 +75,9 @@ export function BrowserScreen() {
         {s !== "connected" ? (
           <Offline />
         ) : !d ? (
-          <Empty text={r.err ? "TABS UNAVAILABLE" : "LOADING"} />
+          <Empty text={r.err ? "Tabs unavailable" : "Loading…"} />
         ) : !d.connected ? (
-          <Empty text="BRIDGE NOT CONNECTED" hint="Load the extension below and paste the bridge token. Tabs appear here once it connects." />
+          <Empty text="Bridge not connected" hint="Load the extension below and paste the bridge token. Tabs appear here once it connects." />
         ) : d.tabs.length === 0 ? (
           <Empty text="NO TABS REPORTED" />
         ) : (
@@ -108,7 +108,7 @@ export function BrowserScreen() {
         ) : d?.bridgeToken ? (
           <Bridge token={d.bridgeToken} port={d.bridgePort} />
         ) : (
-          <Empty text="TOKEN NOT REPORTED" hint="The core did not include a bridge token in its status. Read it from the core configuration." />
+          <Empty text="Token not reported" hint="The core did not include a bridge token in its status. Read it from the core configuration." />
         )}
       </Panel>
 

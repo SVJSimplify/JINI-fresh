@@ -10,6 +10,7 @@ import { Strip } from "./components/Strip";
 import { Approval } from "./components/Approval";
 import { UpdateBar } from "./components/UpdateBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { toggleFullscreen } from "./fullscreen";
 import { Home } from "./screens/Home";
 import { Agents } from "./screens/Agents";
 import { Tasks } from "./screens/Tasks";
@@ -79,6 +80,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        void toggleFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
     voice.setAddress(prefs.address);
   }, [prefs.address]);
 
@@ -103,7 +115,7 @@ export function App() {
       <nav className="side" aria-label="Primary">
         <div className="brand" aria-hidden>
           <img src={lampUrl} alt="" />
-          JIni
+          Jini
         </div>
         {HEAD.map((n) => item(n, n.id))}
         {exts.map((e) => (

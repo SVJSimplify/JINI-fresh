@@ -26,7 +26,7 @@ export function Agents() {
   return (
     <div className="stack">
       <Panel title="Agents" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>Refresh</button>}>
-        <Gate r={r} empty="// NO AGENTS REGISTERED">
+        <Gate r={r} empty="No agents yet">
           {(d) => (
             <div className="cards">
               {d.map((a) => (

@@ -82,7 +82,7 @@ function MermaidView({ src }: { src: string }) {
       live = false;
     };
   }, [src]);
-  return err ? <Empty tone="red" text="DIAGRAM FAILED" hint={err} /> : <div ref={ref} className="mermaid-box" />;
+  return err ? <Empty tone="red" text="Diagram failed" hint={err} /> : <div ref={ref} className="mermaid-box" />;
 }
 
 export function Visual() {
@@ -104,21 +104,21 @@ export function Visual() {
         <span className="row">
           <select value={gid} onChange={(e) => setGid(e.target.value)} disabled={!goals.data?.length} aria-label="Goal">
             {(goals.data ?? []).map((g) => (
-              <option key={g.id} value={g.id}>{g.title}</option>
+              <option key={g.id} value={g.id}>{(g.title ?? (g as { objective?: string }).objective ?? "Untitled").slice(0, 60)}</option>
             ))}
           </select>
-          <button className="btn" onClick={() => setMode(mode === "flow" ? "mermaid" : "flow")}>{mode === "flow" ? "MERMAID" : "GRAPH"}</button>
+          <button className="btn" onClick={() => setMode(mode === "flow" ? "mermaid" : "flow")}>{mode === "flow" ? "Text view" : "Graph view"}</button>
         </span>
       }
     >
       {s !== "connected" ? (
         <Offline />
       ) : !gid ? (
-        <Empty text="NO GOALS TO MAP" hint="Give Jini a goal on Home and its plan appears here." />
+        <Empty text="No tasks to map yet" hint="Give Jini a goal on Home and its plan appears here." />
       ) : map.err ? (
-        <Empty tone="red" text="REQUEST FAILED" hint={map.err} />
+        <Empty tone="red" text="Request failed" hint={map.err} />
       ) : !map.data || map.data.nodes.length === 0 ? (
-        <Empty text={map.loading ? "LOADING" : "EMPTY MIND MAP"} />
+        <Empty text={map.loading ? "Loading…" : "Empty mind map"} />
       ) : mode === "mermaid" ? (
         <MermaidView src={toMermaid(map.data)} />
       ) : (

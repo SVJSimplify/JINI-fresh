@@ -117,7 +117,7 @@ jobs:
         shell: pwsh
         run: |
           # Freefall is a windowed build: give it real stdout/stderr handles, as the Jini core does.
-          $env:FREEFALL_MCP_TOKEN = -join ((48..57) + (97..102) | Get-Random -Count 40 | ForEach-Object { [char]$_ })
+          $env:FREEFALL_MCP_TOKEN = ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N"))
           $p = Start-Process -FilePath 'apps/desktop/src-tauri/resources/freefall/Freefall.exe' -ArgumentList '--brain-subprocess','mcp','--http','127.0.0.1:8799' -RedirectStandardOutput ff.out -RedirectStandardError ff.err -PassThru
           $ok = $false
           for ($i = 0; $i -lt 90; $i++) {

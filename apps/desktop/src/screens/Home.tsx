@@ -150,8 +150,9 @@ export function Home() {
   return (
     <div className="chat-layout">
       <aside className="chats" aria-label="Chats">
-        <motion.button className="btn primary" whileTap={{ scale: 0.95 }} onClick={() => void newChat()} disabled={status !== "connected"}>
-          + New chat
+        <motion.button className="btn new-chat" whileTap={{ scale: 0.96 }} onClick={() => void newChat()} disabled={status !== "connected"}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+          New chat
         </motion.button>
         <AnimatePresence initial={false}>
           {sessions.map((s) => (
@@ -204,7 +205,7 @@ export function Home() {
                   </div>
                 </>
               )}
-              {core.state === "loading" && <span className="small">Loading voice models…</span>}
+              {core.state === "loading" && <span className="small dim"><span className="spin" aria-hidden /> Getting the voice ready…</span>}
               {core.state === "error" && <span className="small amber">Voice error: {core.error}</span>}
             </div>
           )}
@@ -243,25 +244,39 @@ export function Home() {
             }}
           >
             <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask Jini, or say “Jini”…" aria-label="Message" disabled={busy} />
+            <button
+              type="button"
+              className={`icon-btn ${prefs.voiceReply ? "on" : ""}`}
+              onClick={() => setPrefs({ voiceReply: !prefs.voiceReply })}
+              aria-pressed={prefs.voiceReply}
+              title={prefs.voiceReply ? "Spoken replies on" : "Spoken replies off"}
+              aria-label="Spoken replies"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M11 5 6 9H3v6h3l5 4V5z" />
+                {prefs.voiceReply ? <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /> : <path d="m16 9 5 6M21 9l-5 6" />}
+              </svg>
+            </button>
             <motion.button
               type="button"
-              whileTap={{ scale: 0.92 }}
-              className={`btn ${listening ? "on" : ""}`}
+              whileTap={{ scale: 0.9 }}
+              className={`icon-btn mic ${listening ? "on" : ""}`}
               onClick={() => (listening ? voice.stopListening() : voice.listenOnce())}
               disabled={!v.sttSupported}
               aria-pressed={listening}
               aria-label={listening ? "Stop listening" : "Start voice input"}
               title={v.sttSupported ? "Voice input" : "Download the voice models first"}
             >
-              {listening ? "Stop" : "Mic"}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
             </motion.button>
-            <motion.button type="submit" whileTap={{ scale: 0.92 }} className="btn primary" disabled={busy || !text.trim()}>
-              Send
+            <motion.button type="submit" whileTap={{ scale: 0.9 }} className="send-btn" disabled={busy || !text.trim()} aria-label="Send">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
             </motion.button>
-            <label className="tgl small" title="Spoken replies">
-              <input type="checkbox" checked={prefs.voiceReply} onChange={(e) => setPrefs({ voiceReply: e.target.checked })} />
-              <span>Voice</span>
-            </label>
           </form>
           {v.error && <div className="small amber">{v.error}</div>}
         </div>

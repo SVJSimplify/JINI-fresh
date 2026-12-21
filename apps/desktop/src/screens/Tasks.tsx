@@ -1,6 +1,18 @@
 import { client } from "../api";
 import { useRpc, useStatus } from "../hooks";
 import { Gate, Panel } from "../components/ui";
+import type { Goal } from "../api";
+
+type Step = { status?: string };
+const steps = (g: Goal): Step[] => (Array.isArray(g.plan) ? (g.plan as Step[]) : []);
+// Plain chat turns that ran no tool are conversation, not tasks.
+const isTask = (g: Goal) => steps(g).length > 0;
+function progressOf(g: Goal): number {
+  const p = steps(g);
+  if (!p.length) return 0;
+  return p.filter((x) => x.status === "done").length / p.length;
+}
+const LABEL: Record<string, string> = { completed: "Done", failed: "Didn't work", blocked: "Needs you", active: "Running", planning: "Planning", cancelled: "Cancelled" };
 
 export function Tasks() {
   const g = useRpc(() => client.goals());
@@ -13,8 +25,10 @@ export function Tasks() {
   return (
     <div className="stack">
       <Panel title="Goals" right={<button className="btn" onClick={refresh} disabled={s !== "connected"}>Refresh</button>}>
-        <Gate r={g} empty="// NO GOALS">
-          {(d) => (
+        <Gate r={g} empty="No tasks yet">
+          {(all) => {
+            const d = all.filter(isTask);
+            return d.length === 0 ? <p className="dim small">Nothing yet. When Jini uses a tool for you, it shows up here.</p> : (
             <table className="tbl">
               <thead>
                 <tr><th>Goal</th><th>Status</th><th>Progress</th></tr>
@@ -23,23 +37,20 @@ export function Tasks() {
                 {d.map((x) => (
                   <tr key={x.id}>
                     <td className="goal-title">{x.title ?? (x as { objective?: string }).objective ?? "Untitled"}</td>
-                    <td><span className={`status status-${x.status ?? "unknown"}`}>{x.status ?? "—"}</span></td>
+                    <td><span className={`status status-${x.status ?? "unknown"}`}>{LABEL[x.status ?? ""] ?? x.status ?? "—"}</span></td>
                     <td>
-                      {typeof x.progress === "number" ? (
-                        <div className="bar"><i style={{ width: `${Math.max(0, Math.min(100, x.progress <= 1 ? x.progress * 100 : x.progress))}%` }} /></div>
-                      ) : (
-                        "—"
-                      )}
+                      <div className="bar"><i style={{ width: `${Math.round(progressOf(x) * 100)}%` }} /></div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
+            );
+          }}
         </Gate>
       </Panel>
       <Panel title="Automations">
-        <Gate r={a} empty="// NO AUTOMATIONS">
+        <Gate r={a} empty="No automations yet">
           {(d) => (
             <table className="tbl">
               <thead>

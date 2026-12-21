@@ -5,7 +5,7 @@ import { useCoreEvent, useRpc, useStatus } from "../hooks";
 import { Empty, Gate, Offline, Panel } from "../components/ui";
 
 function fmt(v: number | string | null | undefined): string {
-  if (v === null || v === undefined || v === "") return "NEVER";
+  if (v === null || v === undefined || v === "") return "Never";
   const d = typeof v === "number" ? new Date(v) : new Date(v);
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
 }
@@ -52,7 +52,7 @@ function Pairing({ p, onExpire }: { p: PairingStart; onExpire: () => void }) {
         <i className="br tr" aria-hidden />
         <i className="br bl" aria-hidden />
         <i className="br brr" aria-hidden />
-        {img ? <img src={img} width={240} height={240} alt="Pairing QR code. Scan it with the Jini mobile app." /> : err ? <Empty tone="red" text="QR FAILED" hint={err} /> : <Empty text="RENDERING" />}
+        {img ? <img src={img} width={240} height={240} alt="Pairing QR code. Scan it with the Jini mobile app." /> : err ? <Empty tone="red" text="QR FAILED" hint={err} /> : <Empty text="Rendering…" />}
       </div>
       <div className="stack tight">
         <div className="mono small dim">Expires in</div>
@@ -122,11 +122,11 @@ export function Devices() {
         title="Pair a device"
         right={
           <button className="btn primary" onClick={() => void start()} disabled={s !== "connected" || busy}>
-            {pair ? "NEW CODE" : "START PAIRING"}
+            {pair ? "NEW CODE" : "Start pairing…"}
           </button>
         }
       >
-        {s !== "connected" ? <Offline /> : pair ? <Pairing p={pair} onExpire={expire} /> : <Empty text={busy ? "REQUESTING CODE" : "NO ACTIVE PAIRING"} hint="Start pairing to show a one-time QR code for the mobile app." />}
+        {s !== "connected" ? <Offline /> : pair ? <Pairing p={pair} onExpire={expire} /> : <Empty text={busy ? "Requesting code" : "NO ACTIVE PAIRING"} hint="Start pairing to show a one-time QR code for the mobile app." />}
         {err && (
           <div className="err mono small" role="alert">
             {err}
@@ -149,7 +149,7 @@ export function Devices() {
             )}
           </div>
         ) : (
-          <Empty text="TUNNEL STATUS UNAVAILABLE" />
+          <Empty text="Tunnel status unavailable" />
         )}
       </Panel>
 
@@ -183,7 +183,7 @@ export function Devices() {
                       <td className="mono small">{fmt(x.lastSeen)}</td>
                       <td>
                         <button className="btn danger" onClick={() => void revoke(x.id)} disabled={revoking !== ""} aria-label={`Revoke ${x.name}`}>
-                          {revoking === x.id ? "..." : "REVOKE"}
+                          {revoking === x.id ? "..." : "Revoke"}
                         </button>
                       </td>
                     </tr>

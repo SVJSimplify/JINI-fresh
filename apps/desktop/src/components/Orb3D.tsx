@@ -5,7 +5,7 @@ import lampUrl from "../assets/brand/jini-mark-dark.svg";
 import type { OrbState } from "./Orb";
 
 /**
- * The HUD orb: one shader sphere plus one point cloud of "wish dust" (two draw calls).
+ * The HUD orb: one glassy shader sphere and one soft halo behind it (two draw calls).
  * Built for integrated graphics: pixel ratio starts low and adapts to frame time,
  * frames are capped, and rendering stops when the window is hidden or the orb is off screen.
  */
@@ -37,16 +37,15 @@ float snoise(vec3 v){
 
 const SPHERE_VS = /* glsl */ `
 uniform float uTime; uniform float uLevel; uniform float uState;
-varying vec3 vN; varying vec3 vView; varying float vDisp;
+varying vec3 vN; varying vec3 vView; varying vec3 vPos;
 ${NOISE}
 void main(){
-  float speed = uState == 2. ? 1.6 : uState == 4. ? .15 : .55;
-  float amp = (uState == 4. ? .03 : .09) + uLevel * .55 + (uState == 1. ? .05 : 0.);
-  float n = snoise(normal * 1.6 + vec3(uTime * speed)) ;
-  float n2 = snoise(normal * 4.0 - vec3(uTime * speed * 1.7)) * .35;
-  float d = (n + n2) * amp;
-  vDisp = d;
+  // A calm, almost perfect sphere. Voice adds a soft, low-frequency swell, never spikes.
+  float speed = uState == 2. ? .9 : .35;
+  float amp = (uState == 4. ? .0 : .018) + uLevel * .09 + (uState == 2. ? .012 : 0.);
+  float d = snoise(normal * .9 + vec3(uTime * speed)) * amp;
   vec3 p = position + normal * d;
+  vPos = position;
   vec4 mv = modelViewMatrix * vec4(p, 1.);
   vN = normalize(normalMatrix * normal);
   vView = normalize(-mv.xyz);
@@ -55,41 +54,41 @@ void main(){
 
 const SPHERE_FS = /* glsl */ `
 uniform float uTime; uniform float uState; uniform vec3 uColor; uniform float uLevel;
-varying vec3 vN; varying vec3 vView; varying float vDisp;
+varying vec3 vN; varying vec3 vView; varying vec3 vPos;
+${NOISE}
 void main(){
-  float fres = pow(1. - max(dot(vN, vView), 0.), 2.4);
-  float core = smoothstep(.2, -.25, vDisp);
-  vec3 deep = vec3(.03, .04, .035);
-  float dim = uState == 4. ? .25 : 1.;
-  vec3 col = mix(deep, uColor * .35, smoothstep(-.1, .25, vDisp));
-  col += uColor * fres * (1.4 + uLevel * 2.) * dim;
-  col += vec3(.85, 1., .8) * pow(fres, 6.) * .6 * dim;
-  col *= 1. - core * .25;
-  gl_FragColor = vec4(col, .55 + fres * .45);
+  float ndv = max(dot(vN, vView), 0.);
+  float fres = pow(1. - ndv, 3.);
+  float on = uState == 4. ? .2 : 1.;
+  float speed = uState == 2. ? .5 : .16;
+  // Slow inner "smoke": two octaves of noise folded into soft bands.
+  float n = snoise(vPos * 1.4 + vec3(0., uTime * speed, uTime * speed * .6));
+  n += .5 * snoise(vPos * 2.8 - vec3(uTime * speed * .8));
+  float wisps = smoothstep(.15, .9, n * .5 + .5);
+  vec3 base = vec3(.018, .022, .02);
+  vec3 col = base + uColor * wisps * (.16 + uLevel * .5) * ndv * on;
+  col += uColor * fres * (.9 + uLevel * 1.2) * on;
+  // Soft highlight from the top left, like light on glass.
+  vec3 L = normalize(vec3(-.5, .7, .6));
+  float spec = pow(max(dot(reflect(-L, vN), vView), 0.), 40.);
+  col += vec3(.9, 1., .9) * spec * .35;
+  gl_FragColor = vec4(col, 1.);
 }`;
 
-const DUST_VS = /* glsl */ `
-uniform float uTime; uniform float uLevel; uniform float uPx; uniform float uState;
-attribute float aSeed;
-varying float vA;
+const HALO_FS = /* glsl */ `
+uniform vec3 uColor; uniform float uLevel; uniform float uState; uniform float uTime;
+varying vec2 vUv;
 void main(){
-  float t = fract(aSeed * 13.7 + uTime * (.05 + aSeed * .06) * (uState == 2. ? 2.5 : 1.));
-  float ang = aSeed * 40. + t * 6.2831 * (1. + aSeed);
-  float r = 1.25 + t * .9 + uLevel * .4;
-  vec3 p = vec3(cos(ang) * r, -1.1 + t * 2.6, sin(ang) * r * .6);
-  vA = sin(t * 3.1416) * (uState == 4. ? .15 : .9);
-  vec4 mv = modelViewMatrix * vec4(p, 1.);
-  gl_PointSize = (2. + aSeed * 3.) * uPx * (3.2 / -mv.z);
-  gl_Position = projectionMatrix * mv;
+  float d = length(vUv - .5) * 2.;
+  float on = uState == 4. ? .15 : 1.;
+  float pulse = .85 + .15 * sin(uTime * (uState == 2. ? 3. : 1.2));
+  float a = smoothstep(1., .38, d) * (.22 + uLevel * .35) * pulse * on;
+  gl_FragColor = vec4(uColor * a, a);
 }`;
 
-const DUST_FS = /* glsl */ `
-uniform vec3 uColor; varying float vA;
-void main(){
-  float d = length(gl_PointCoord - .5);
-  float a = smoothstep(.5, 0., d) * vA;
-  gl_FragColor = vec4(uColor * 1.3, a);
-}`;
+const HALO_VS = /* glsl */ `
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`;
 
 function hasWebGL(): boolean {
   try {
@@ -112,7 +111,7 @@ export function Orb3D({ state }: { state: OrbState }) {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: "low-power" });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
     } catch {
       return;
     }
@@ -128,23 +127,15 @@ export function Orb3D({ state }: { state: OrbState }) {
     const common = { uTime: { value: 0 }, uLevel: { value: 0 }, uState: { value: 0 }, uColor: { value: color } };
 
     const sphere = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1, 24),
-      new THREE.ShaderMaterial({ uniforms: common, vertexShader: SPHERE_VS, fragmentShader: SPHERE_FS, transparent: true, depthWrite: false })
+      new THREE.IcosahedronGeometry(0.82, 28),
+      new THREE.ShaderMaterial({ uniforms: common, vertexShader: SPHERE_VS, fragmentShader: SPHERE_FS })
     );
     scene.add(sphere);
 
-    const COUNT = 180;
-    const seeds = new Float32Array(COUNT).map(() => Math.random());
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(COUNT * 3), 3));
-    dustGeo.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
-    const dust = new THREE.Points(
-      dustGeo,
-      new THREE.ShaderMaterial({ uniforms: { ...common, uPx: { value: dpr } }, vertexShader: DUST_VS, fragmentShader: DUST_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
-    );
-    dust.frustumCulled = false;
-    scene.add(dust);
-
+    const haloMat = new THREE.ShaderMaterial({ uniforms: common, vertexShader: HALO_VS, fragmentShader: HALO_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.2), haloMat);
+    halo.position.z = -1.2;
+    scene.add(halo);
     const resize = () => {
       const w = el.clientWidth || 1;
       const h = el.clientHeight || 1;
@@ -182,8 +173,8 @@ export function Orb3D({ state }: { state: OrbState }) {
       common.uTime.value = t;
       common.uLevel.value = s === "speaking" || s === "listening" ? level : 0;
       common.uState.value = STATE_ID[s];
-      sphere.rotation.y = t * 0.12;
-      const k = 1 + Math.sin(t * 1.4) * 0.015 + common.uLevel.value * 0.08;
+      sphere.rotation.y = t * 0.08;
+      const k = 1 + Math.sin(t * 1.1) * 0.01 + common.uLevel.value * 0.05;
       sphere.scale.setScalar(k);
       const t0 = performance.now();
       renderer.render(scene, camera);
@@ -195,7 +186,6 @@ export function Orb3D({ state }: { state: OrbState }) {
         if (Math.abs(next - dpr) > 0.01) {
           dpr = next;
           renderer.setPixelRatio(dpr);
-          (dust.material as THREE.ShaderMaterial).uniforms.uPx!.value = dpr;
           resize();
         }
         frames = 0;
@@ -217,8 +207,8 @@ export function Orb3D({ state }: { state: OrbState }) {
       renderer.domElement.removeEventListener("webglcontextlost", lost);
       sphere.geometry.dispose();
       (sphere.material as THREE.Material).dispose();
-      dustGeo.dispose();
-      (dust.material as THREE.Material).dispose();
+      halo.geometry.dispose();
+      haloMat.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };

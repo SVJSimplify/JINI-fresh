@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { client, statusLabel, type Candidate } from "../api";
+import { client, type Candidate } from "../api";
 import { useCoreEvent, useRpc, useStatus } from "../hooks";
 import { Empty, Gate, Offline, Panel, RiskBadge } from "../components/ui";
 
@@ -14,7 +14,7 @@ function CapCard({ c, action, label, busy, disabled }: { c: Candidate; action: (
       {c.description && <div className="cap-d">{c.description}</div>}
       {c.source && <div className="mono small dim brk">{c.source}</div>}
       <div className="cap-a">
-        <button className={`btn ${label === "REMOVE" ? "danger" : "primary"}`} onClick={action} disabled={disabled} aria-label={`${label.toLowerCase()} ${c.name}`}>
+        <button className={`btn ${label === "Remove" ? "danger" : "primary"}`} onClick={action} disabled={disabled} aria-label={`${label.toLowerCase()} ${c.name}`}>
           {busy ? "..." : label}
         </button>
       </div>
@@ -91,15 +91,6 @@ export function Integrations() {
 
   return (
     <div className="stack">
-      <Panel title="Core link" right={<span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>}>
-        <div className="kv">
-          <span className="dim mono small">Endpoint</span>
-          <span className="mono">{client.url}</span>
-          <span className="dim mono small">State</span>
-          <span className={`mono ${on ? "cy" : "amber"}`}>{statusLabel[s]}</span>
-        </div>
-      </Panel>
-
       <Panel title="Discover capabilities">
         {!on ? (
           <Offline />
@@ -108,7 +99,7 @@ export function Integrations() {
             <form className="row" onSubmit={(e) => void search(e)}>
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search skills and MCP servers" aria-label="Search capabilities" />
               <button className="btn primary" disabled={searching || !q.trim()}>
-                {searching ? "SEARCHING" : "SEARCH"}
+                {searching ? "Searching…" : "Search"}
               </button>
             </form>
             <p className="dim small">Installing is a controlled action. Jini asks for your approval before anything is added.</p>
@@ -129,7 +120,7 @@ export function Integrations() {
             ) : (
               <ul className="caps">
                 {found.map((c) => (
-                  <CapCard key={c.id} c={c} label={have.has(c.id) ? "INSTALLED" : "INSTALL"} action={() => void install(c)} busy={busy === c.id} disabled={busy !== "" || have.has(c.id)} />
+                  <CapCard key={c.id} c={c} label={have.has(c.id) ? "Installed" : "Install"} action={() => void install(c)} busy={busy === c.id} disabled={busy !== "" || have.has(c.id)} />
                 ))}
               </ul>
             )}
@@ -145,11 +136,11 @@ export function Integrations() {
           </button>
         }
       >
-        <Gate r={installed} empty="NOTHING INSTALLED">
+        <Gate r={installed} empty="Nothing installed">
           {(d) => (
             <ul className="caps">
               {d.map((c) => (
-                <CapCard key={c.id} c={c} label="REMOVE" action={() => void remove(c)} busy={busy === c.id} disabled={busy !== ""} />
+                <CapCard key={c.id} c={c} label="Remove" action={() => void remove(c)} busy={busy === c.id} disabled={busy !== ""} />
               ))}
             </ul>
           )}

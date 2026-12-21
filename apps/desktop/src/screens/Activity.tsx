@@ -37,10 +37,10 @@ export function Activity() {
   return (
     <div className="stack">
       <Panel title="Actions by type">
-        <Gate r={r} empty="// NO AUDIT ENTRIES">{(d) => <Hist d={d} />}</Gate>
+        <Gate r={r} empty="No activity yet">{(d) => <Hist d={d} />}</Gate>
       </Panel>
       <Panel title="Audit log" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>Refresh</button>}>
-        <Gate r={r} empty="// NO AUDIT ENTRIES">
+        <Gate r={r} empty="No activity yet">
           {(d) => (
             <table className="tbl">
               <thead>
