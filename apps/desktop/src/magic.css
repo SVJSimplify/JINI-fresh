@@ -299,3 +299,22 @@ select { padding: 0 28px 0 10px; color: var(--text); }
 .thinking-ln { display: flex; align-items: center; gap: 10px; }
 .empty { display: grid; justify-items: center; gap: 6px; padding: 28px 12px; text-align: center; }
 .empty-h { color: var(--faint); font-size: 12.5px; max-width: 380px; }
+
+/* ---------- Voice-first home ---------- */
+.hud.voice { grid-template-rows: minmax(220px, 46vh) 1fr; }
+.hud.voice .hud-orb { cursor: default; }
+.voice-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+.captions { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 10px; text-align: center; padding: 4px 8px; }
+.cap { margin: 0; max-width: 640px; line-height: 1.55; }
+.cap-you { color: var(--dim); font-size: 14px; }
+.cap-jini { color: var(--text); font-size: 17px; font-weight: 450; letter-spacing: -0.01em; }
+.cap-sys { color: #f0a08f; font-size: 13.5px; }
+.voice-bar { display: flex; align-items: center; justify-content: center; gap: 28px; padding-bottom: 6px; }
+.talk-btn {
+  width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; border: 1px solid var(--line-strong);
+  background: var(--panel-2); color: var(--text); transition: background 0.2s var(--ease), color 0.2s, border-color 0.2s, box-shadow 0.3s var(--ease);
+}
+.talk-btn:hover:not(:disabled) { background: var(--panel-3); }
+.talk-btn.live { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); animation: listen 1.8s ease-in-out infinite; }
+.talk-btn.paused { color: var(--dim); }
+.talk-btn:disabled { opacity: 0.4; cursor: not-allowed; }

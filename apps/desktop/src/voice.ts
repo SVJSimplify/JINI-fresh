@@ -7,7 +7,7 @@ import { client, type VoiceCoreStatus } from "./api";
  * PCM chunks and are played sentence by sentence. Talking over Jini stops it.
  */
 
-export type VoiceMode = "off" | "wake" | "command";
+export type VoiceMode = "off" | "wake" | "command" | "convo";
 
 export interface VoiceState {
   mode: VoiceMode;
@@ -41,7 +41,10 @@ function fromB64(b64: string): Float32Array {
   return out;
 }
 
-export function briefReply(text: string, address: string): string {
+/** Spoken version of a reply. Text chat keeps it short; voice mode reads most of it out. */
+export function briefReply(text: string, address: string, long = false): string {
+  const cap = long ? 600 : 170;
+  const enough = long ? 500 : 90;
   const clean = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
@@ -53,11 +56,11 @@ export function briefReply(text: string, address: string): string {
   const parts = clean.split(/(?<=[.!?])\s+/);
   let out = "";
   for (const p of parts) {
-    if (out && (out + " " + p).length > 170) break;
+    if (out && (out + " " + p).length > cap) break;
     out = out ? `${out} ${p}` : p;
-    if (out.length >= 90) break;
+    if (out.length >= enough) break;
   }
-  if (out.length > 200) out = `${out.slice(0, 197).trimEnd()}...`;
+  if (out.length > cap + 30) out = `${out.slice(0, cap + 27).trimEnd()}...`;
   const cut = out.length < clean.length;
   return cut ? `${out} The rest is on screen, ${address}.` : out;
 }
@@ -77,6 +80,9 @@ class Voice {
   private handler: ((t: string) => void) | null = null;
   private address = "sir";
   private wakeOn = false;
+  private convoOn = false;
+  private busy = false;
+  private muteUntil = 0;
   private stream: MediaStream | null = null;
   private micCtx: AudioContext | null = null;
   private proc: ScriptProcessorNode | null = null;
@@ -120,7 +126,37 @@ class Voice {
     const ready = core.state === "ready";
     const mic = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
     this.set({ core, sttSupported: ready && mic, ttsSupported: ready, error: core.state === "error" ? core.error : this.st.error });
-    if (ready && this.wakeOn && !this.stream) void this.openMic();
+    if (ready && this.convoOn && this.st.mode !== "convo") {
+      this.set({ mode: "convo" });
+      void this.openMic();
+    } else if (ready && this.wakeOn && !this.stream) void this.openMic();
+  }
+
+  /**
+   * Hands-free conversation: the mic stays open, each finished sentence is sent to Jini,
+   * and the reply is spoken. Half duplex: the mic is ignored while Jini talks or thinks
+   * (and for a moment after), so Jini never hears itself. Tap the orb to cut a reply short.
+   */
+  startConversation() {
+    this.convoOn = true;
+    if (!this.st.sttSupported) return;
+    this.set({ mode: "convo", error: "" });
+    void this.openMic();
+  }
+
+  stopConversation() {
+    this.convoOn = false;
+    if (this.st.mode === "convo") {
+      void client.voiceFlush(CLIENT).catch(() => undefined);
+      this.set({ mode: this.wakeOn ? "wake" : "off" });
+      if (!this.wakeOn) this.closeMic();
+    }
+  }
+
+  /** While Jini is working on a reply, what the mic hears is not sent. */
+  setBusy(b: boolean) {
+    this.busy = b;
+    if (!b) this.muteUntil = Math.max(this.muteUntil, performance.now() + 150);
   }
 
   /** Download and load the on-device voice models (one time). */
@@ -154,15 +190,23 @@ class Voice {
 
   stopListening() {
     void client.voiceFlush(CLIENT).catch(() => undefined);
-    this.set({ mode: this.wakeOn ? "wake" : "off" });
-    if (!this.wakeOn) this.closeMic();
+    const back = this.convoOn ? "convo" : this.wakeOn ? "wake" : "off";
+    this.set({ mode: back });
+    if (back === "off") this.closeMic();
   }
 
   private heard(text: string) {
     if (!text) return;
+    if (this.st.mode === "convo") {
+      if (this.busy || this.st.speaking) return;
+      this.set({ heard: text });
+      this.handler?.(text);
+      return;
+    }
     if (this.st.mode === "command") {
-      this.set({ heard: text, mode: this.wakeOn ? "wake" : "off" });
-      if (!this.wakeOn) this.closeMic();
+      const back = this.convoOn ? "convo" : this.wakeOn ? "wake" : "off";
+      this.set({ heard: text, mode: back });
+      if (back === "off") this.closeMic();
       this.handler?.(text);
       return;
     }
@@ -186,6 +230,7 @@ class Voice {
       this.proc = this.micCtx.createScriptProcessor(4096, 1, 1);
       this.proc.onaudioprocess = (ev) => {
         if (this.st.mode === "off") return;
+        if (this.st.mode === "convo" && (this.busy || this.st.speaking || performance.now() < this.muteUntil)) return;
         const f = ev.inputBuffer.getChannelData(0);
         const i16 = new Int16Array(f.length);
         for (let i = 0; i < f.length; i++) i16[i] = Math.max(-32768, Math.min(32767, Math.round(f[i]! * 32767)));
@@ -275,6 +320,8 @@ class Voice {
 
   private finish() {
     this.utt = "";
+    // A short pause after Jini stops talking, so the tail of its own voice is not heard as you.
+    this.muteUntil = performance.now() + 350;
     this.set({ speaking: false });
     const d = this.onDone;
     this.onDone = null;
