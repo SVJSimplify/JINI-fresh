@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { client, type PermissionRequest } from "../api";
 import { useStatus } from "../hooks";
 import { getPrefs } from "../prefs";
-import { voice } from "../voice";
 import { RiskBadge } from "./ui";
 
 function summary(p: Record<string, unknown>): string {
@@ -26,17 +25,14 @@ export function Approval({ req, more, drop }: { req: PermissionRequest; more: nu
     setErr("");
     setBusy(false);
     deny.current?.focus();
-    const a = getPrefs().address;
-    voice.speak(`${a}, approval required. ${req.action.description}. Approve or deny?`);
-    return () => voice.cancelSpeech();
   }, [req.id, req.action.description]);
 
-  const respond = async (approved: boolean) => {
+  const respond = async (approved: boolean, always = false) => {
     if (busy) return;
     setBusy(true);
     setErr("");
     try {
-      await client.permissionRespond({ requestId: req.id, approved });
+      await client.permissionRespond({ requestId: req.id, approved, always });
       drop(req.id);
     } catch (e) {
       setErr((e as Error).message);
@@ -81,17 +77,22 @@ export function Approval({ req, more, drop }: { req: PermissionRequest; more: nu
           <span className="mono">{req.action.type}</span>
         </div>
         {params && params !== "{}" && <pre className="ap-pre mono small">{params}</pre>}
-        {!live && <div className="mono small ap-warn">LINK LOST. Reconnect to respond.</div>}
-        {err && <div className="mono small ap-warn">RESPONSE FAILED: {err}</div>}
+        {!live && <div className="mono small ap-warn">Connection lost. Reconnect to answer</div>}
+        {err && <div className="mono small ap-warn">Answer failed: {err}</div>}
         <div className="ap-btns">
           <button ref={deny} className="btn big deny" onClick={() => void respond(false)} disabled={busy || !live}>
             Deny
           </button>
-          <button ref={approve} className="btn big go" onClick={() => void respond(true)} disabled={busy || !live}>
+          {req.risk !== "critical" && (
+            <button className="btn big" onClick={() => void respond(true, true)} disabled={busy || !live} title={`Allow ${req.action.type} from now on without asking`}>
+              Always allow
+            </button>
+          )}
+          <button ref={approve} className="btn big primary" onClick={() => void respond(true)} disabled={busy || !live}>
             Approve
           </button>
         </div>
-        {more > 0 && <div className="mono small dim ap-more">{more} MORE PENDING</div>}
+        {more > 0 && <div className="mono small dim ap-more">{more} more waiting</div>}
       </div>
     </div>
   );

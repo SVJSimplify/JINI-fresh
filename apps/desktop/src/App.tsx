@@ -4,7 +4,6 @@ import lampUrl from "./assets/brand/jini-mark-dark.svg";
 import { client } from "./api";
 import { isTauri, loadCoreToken, saveToken, storedToken, useExtensions, usePermissionQueue } from "./hooks";
 import { usePrefs } from "./prefs";
-import { voice } from "./voice";
 import { Icon } from "./components/Icon";
 import { Strip } from "./components/Strip";
 import { Approval } from "./components/Approval";
@@ -90,20 +89,12 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    voice.setAddress(prefs.address);
-  }, [prefs.address]);
-
-  useEffect(() => {
-    voice.setWake(prefs.wake);
-    return () => voice.setWake(false);
-  }, [prefs.wake]);
 
   const ext = exts.find((e) => `ext:${e.id}` === tab);
 
   const item = (n: NavItem, icon: string) => (
     <button key={n.id} className={`nav ${tab === n.id ? "act" : ""}`} onClick={() => setTab(n.id)} aria-current={tab === n.id ? "page" : undefined}>
-      {tab === n.id && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ type: "spring", stiffness: 500, damping: 36 }} />}
+      {tab === n.id && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} />}
       <Icon id={icon} />
       <span>{n.label}</span>
     </button>

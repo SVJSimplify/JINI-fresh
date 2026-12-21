@@ -1,15 +1,11 @@
 import { useSyncExternalStore } from "react";
 
 export interface Prefs {
-  wake: boolean;
   address: string;
-  voiceReply: boolean;
-  /** Voice is the default way to talk to Jini; text chat is the option. */
-  textMode: boolean;
 }
 
 const KEY = "jini.prefs";
-const DEFAULTS: Prefs = { wake: false, address: "sir", voiceReply: true, textMode: false };
+const DEFAULTS: Prefs = { address: "sir" };
 
 function load(): Prefs {
   try {
@@ -17,10 +13,7 @@ function load(): Prefs {
     if (!raw) return DEFAULTS;
     const o = JSON.parse(raw) as Partial<Prefs>;
     return {
-      wake: o.wake === true,
-      address: typeof o.address === "string" && o.address.trim() ? o.address.trim().slice(0, 24) : DEFAULTS.address,
-      voiceReply: o.voiceReply !== false,
-      textMode: o.textMode === true
+      address: typeof o.address === "string" && o.address.trim() ? o.address.trim().slice(0, 24) : DEFAULTS.address
     };
   } catch {
     return DEFAULTS;

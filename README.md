@@ -102,6 +102,20 @@ Maintainer one-time setup for signed updates:
 
 Without the signing secret CI still builds the installer but skips the release and `latest.json`.
 
+## Plugins, skills and MCP
+
+Jini reads plugins in the Claude Code layout, so existing plugins work as they are:
+`.claude-plugin/plugin.json`, `skills/*/SKILL.md`, `commands/*.md` (slash commands with `$ARGUMENTS`),
+`agents/*.md` (helpers for the `delegate` tool), `hooks/hooks.json` (PreToolUse, PostToolUse,
+UserPromptSubmit, SessionStart) and `.mcp.json`. Install from Integrations with `owner/repo`,
+`plugin@owner/marketplace` or a folder path. Jini lists every command and server a plugin would run
+and asks before installing it. MCP servers can also be added by hand and reconnect on their own.
+
+Other agent features: Act and Plan modes, a to-do list per chat, permission rules (allow, ask or
+never, with wildcards, plus "Always allow" on approvals), retries and backup models, chat
+summaries for long conversations, helper agents, routines (Goose recipe format) and streamed
+replies. Settings, Agent can switch the loop to Cline's open-source agent runtime.
+
 ## Agent and tools
 
 Jini's core runs an agent loop: the model picks from a fixed set of typed tools (`packages/core/src/tools/`), fills in their arguments, sees each result and continues until the request is done. Every tool has a schema, a usage doc and examples. Arguments are checked in code before anything runs; a bad call is sent back to the model with the tool's doc instead of running. Each call ends as `ok`, `failed`, `rejected_args`, `denied`, `not_possible` or `unknown_tool`, and the app shows which. Tools from connected MCP servers are added automatically. Conversations are saved in the local SQLite database and earlier turns are sent as context.

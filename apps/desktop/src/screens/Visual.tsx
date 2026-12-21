@@ -99,7 +99,7 @@ export function Visual() {
 
   return (
     <Panel
-      title="Visual intelligence"
+      title="Plan map"
       right={
         <span className="row">
           <select value={gid} onChange={(e) => setGid(e.target.value)} disabled={!goals.data?.length} aria-label="Goal">

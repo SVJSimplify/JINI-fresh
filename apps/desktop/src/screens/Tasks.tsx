@@ -1,6 +1,7 @@
 import { client } from "../api";
 import { useRpc, useStatus } from "../hooks";
 import { Gate, Panel } from "../components/ui";
+import { RoutinesPanel } from "./AgentPanels";
 import type { Goal } from "../api";
 
 type Step = { status?: string };
@@ -49,6 +50,7 @@ export function Tasks() {
           }}
         </Gate>
       </Panel>
+      <RoutinesPanel />
       <Panel title="Automations">
         <Gate r={a} empty="No automations yet">
           {(d) => (

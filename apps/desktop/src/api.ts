@@ -2,6 +2,25 @@ export type ConnStatus = "disconnected" | "connecting" | "connected" | "unauthor
 
 export type RpcMethod =
   | "handle"
+  | "commands.list"
+  | "plugins.list"
+  | "plugins.install"
+  | "plugins.remove"
+  | "plugins.setEnabled"
+  | "mcp.list"
+  | "mcp.add"
+  | "mcp.remove"
+  | "mcp.reconnect"
+  | "permissions.rules"
+  | "permissions.setRule"
+  | "permissions.removeRule"
+  | "routines.list"
+  | "routines.run"
+  | "routines.save"
+  | "routines.remove"
+  | "agent.engine.get"
+  | "agent.engine.set"
+  | "todos.get"
   | "goals.list"
   | "employees.list"
   | "employees.create"
@@ -40,16 +59,8 @@ export type RpcMethod =
   | "sessions.new"
   | "sessions.rename"
   | "sessions.delete"
-  | "voice.status"
-  | "voice.prepare"
-  | "voice.audio"
-  | "voice.flush"
-  | "voice.speak"
-  | "voice.stop"
   | "freefall.status"
-  | "freefall.set"
-  | "voice.config.get"
-  | "voice.config.set";
+  | "freefall.set";
 
 export interface SessionInfo {
   id: string;
@@ -70,7 +81,6 @@ export interface ChatMessage {
   parts: MessagePart[];
 }
 
-export type VoiceCoreStatus = { state: "missing"; downloadBytes: number } | { state: "downloading"; progress: number; item: string } | { state: "loading" } | { state: "ready" } | { state: "error"; error: string };
 
 export type RiskLevel = "automatic" | "controlled" | "critical";
 
@@ -95,6 +105,7 @@ export interface PermissionRequest {
 export interface PermissionRespondParams {
   requestId: string;
   approved: boolean;
+  always?: boolean;
 }
 
 export interface SystemStats {
@@ -430,24 +441,6 @@ export class JiniClient {
   deleteSession(id: string) {
     return this.call<boolean>("sessions.delete", { id });
   }
-  voiceStatus() {
-    return this.call<VoiceCoreStatus>("voice.status");
-  }
-  voicePrepare() {
-    return this.call<VoiceCoreStatus>("voice.prepare");
-  }
-  voiceAudio(client: string, pcm: string) {
-    return this.call<boolean>("voice.audio", { client, pcm }, 30000);
-  }
-  voiceFlush(client: string) {
-    return this.call<boolean>("voice.flush", { client }, 30000);
-  }
-  voiceSpeak(text: string) {
-    return this.call<string>("voice.speak", { text });
-  }
-  voiceStop() {
-    return this.call<boolean>("voice.stop");
-  }
   goals() {
     return this.call<Goal[]>("goals.list");
   }
@@ -479,7 +472,7 @@ export class JiniClient {
     return this.call<string[]>("provider.models", { ...p }, 30000);
   }
   permissionRespond(p: PermissionRespondParams) {
-    return this.call<{ ok?: boolean }>("permission.respond", { requestId: p.requestId, approved: p.approved }, 15000);
+    return this.call<{ ok?: boolean }>("permission.respond", { requestId: p.requestId, approved: p.approved, always: p.always }, 15000);
   }
   systemStats() {
     return this.call<SystemStats>("system.stats", undefined, 5000);

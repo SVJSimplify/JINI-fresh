@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { client, type Candidate } from "../api";
+import { McpPanel, PluginsPanel } from "./AgentPanels";
 import { useCoreEvent, useRpc, useStatus } from "../hooks";
 import { Empty, Gate, Offline, Panel, RiskBadge } from "../components/ui";
 
@@ -91,7 +92,9 @@ export function Integrations() {
 
   return (
     <div className="stack">
-      <Panel title="Discover capabilities">
+      <PluginsPanel />
+      <McpPanel />
+      <Panel title="Find skills and MCP servers">
         {!on ? (
           <Offline />
         ) : (
