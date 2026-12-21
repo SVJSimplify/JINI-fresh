@@ -4,6 +4,7 @@ import { client, type ChatMessage, type SessionInfo } from "../api";
 import { useCoreEvent, useStatus } from "../hooks";
 import { setPrefs, usePrefs } from "../prefs";
 import { briefReply, voice, useVoice } from "../voice";
+import { Echo } from "../components/Echo";
 import { Orb3D } from "../components/Orb3D";
 import type { OrbState } from "../components/Orb";
 
@@ -211,7 +212,13 @@ export function Home() {
           )}
 
           <div className="log" aria-live="polite" aria-label="Conversation">
-            {lines.length === 0 && !busy && <div className="card-ln empty-ln small">{status === "connected" ? "Ask me anything, or tap the mic." : "Core offline. Link a token in Settings."}</div>}
+            {lines.length === 0 && !busy && (
+              <div className="hello">
+                <Echo size={92} mood={status === "connected" ? (orb === "listening" ? "listening" : "idle") : "offline"} wake label="Echo, Jini's genie" />
+                <h3>{status === "connected" ? "What can I do for you?" : "Jini is offline"}</h3>
+                <p>{status === "connected" ? "Ask me anything, or tap the mic." : "Link a core token in Settings."}</p>
+              </div>
+            )}
             {lines.map((l) => (
               <div key={l.id} className={`card-ln ln-${l.role}`}>
                 <span className="who small">{l.role === "you" ? "You" : l.role === "jini" ? "Jini" : "System"}</span>
@@ -225,10 +232,13 @@ export function Home() {
                 {live.length ? (
                   <Tools runs={live} />
                 ) : (
-                  <span className="typing" aria-label="Thinking">
-                    <i />
-                    <i />
-                    <i />
+                  <span className="thinking-ln" aria-label="Thinking">
+                    <Echo size={30} mood="thinking" />
+                    <span className="typing" aria-hidden>
+                      <i />
+                      <i />
+                      <i />
+                    </span>
                   </span>
                 )}
               </div>

@@ -72,6 +72,9 @@ void main(){
   vec3 L = normalize(vec3(-.5, .7, .6));
   float spec = pow(max(dot(reflect(-L, vN), vView), 0.), 40.);
   col += vec3(.9, 1., .9) * spec * .35;
+  // Thin neon rim that brightens and thickens with the voice level.
+  float rim = smoothstep(.86 - uLevel * .12, .97, 1. - ndv);
+  col += uColor * rim * (.55 + uLevel * 2.6) * on;
   gl_FragColor = vec4(col, 1.);
 }`;
 

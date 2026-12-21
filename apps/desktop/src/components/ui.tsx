@@ -1,3 +1,4 @@
+import { Echo } from "./Echo";
 import type { ReactNode } from "react";
 import type { Loaded } from "../hooks";
 import { useStatus } from "../hooks";
@@ -22,13 +23,18 @@ export function Panel({ title, right, children, className }: { title: string; ri
 export function Empty({ text, hint, tone }: { text: string; hint?: string; tone?: "amber" | "red" }) {
   return (
     <div className={`empty ${tone ?? ""}`} role="status">
-      <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden>
-        <circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="4 5" />
-        <circle cx="24" cy="24" r="9" fill="none" stroke="currentColor" strokeWidth="1" />
-        <path d="M24 2v7M24 39v7M2 24h7M39 24h7" stroke="currentColor" strokeWidth="1" />
-      </svg>
+      <Echo size={56} mood={tone === "amber" ? "offline" : "idle"} />
       <div className="mono empty-t">{text.replace(/^\/\/\s*/, "")}</div>
       {hint && <div className="empty-h">{hint}</div>}
+    </div>
+  );
+}
+
+export function Loading({ text = "Loading…" }: { text?: string }) {
+  return (
+    <div className="empty" role="status">
+      <Echo size={56} mood="thinking" />
+      <div className="empty-t">{text}</div>
     </div>
   );
 }
@@ -40,7 +46,7 @@ export function Offline() {
 export function Gate<T>({ r, empty, children }: { r: Loaded<T[]>; empty: string; children: (d: T[]) => ReactNode }) {
   const s = useStatus();
   if (s !== "connected") return <Offline />;
-  if (r.loading && !r.data) return <Empty text="Loading…" />;
+  if (r.loading && !r.data) return <Loading />;
   if (r.err) return <Empty tone="red" text="Request failed" hint={r.err} />;
   if (!r.data || r.data.length === 0) return <Empty text={empty} />;
   return <>{children(r.data)}</>;
