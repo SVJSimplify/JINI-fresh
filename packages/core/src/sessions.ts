@@ -109,12 +109,28 @@ export class SessionStore {
     this.db.prepare('INSERT INTO summaries (session_id, upto, text, created) VALUES (?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET upto = excluded.upto, text = excluded.text, created = excluded.created').run(sessionId, upto, text, Date.now());
   }
 
-  /** Messages after the summary point, as the model sees them (text plus one line per tool). */
+  /**
+   * Messages after the summary point, as the model sees them. What the tools did is noted under the
+   * request that caused it, never in Jini's own words: a small model that sees itself writing tool
+   * lines soon writes new ones instead of calling the tool, and reports things that never happened.
+   */
   unsummarized(sessionId: string): { id: string; role: 'user' | 'assistant'; content: string }[] {
     const sum = this.summary(sessionId);
     const msgs = this.messages(sessionId);
     const from = sum ? msgs.findIndex((m) => m.id === sum.upto) + 1 : 0;
-    return msgs.slice(from).map((m) => ({ id: m.id, role: m.role, content: renderParts(m.parts) })).filter((m) => m.content.trim() !== '');
+    const out: { id: string; role: 'user' | 'assistant'; content: string }[] = [];
+    for (const m of msgs.slice(from)) {
+      const text = m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+      const log = m.parts.flatMap((p) => (p.type === 'tool' ? [toolLine(p)] : []));
+      if (log.length) {
+        const note = `(Log of what was done for this request, for your information:\n${log.join('\n')})`;
+        const last = out.at(-1);
+        if (last?.role === 'user') last.content += `\n\n${note}`;
+        else out.push({ id: m.id, role: 'user', content: note });
+      }
+      if (text.trim() || log.length) out.push({ id: m.id, role: m.role, content: text.trim() ? text : 'OK.' });
+    }
+    return out.filter((m) => m.content.trim() !== '');
   }
 
   history(sessionId: string, maxChars = 24000, maxMessages = 200): { role: 'user' | 'assistant'; content: string }[] {
@@ -138,14 +154,7 @@ export class SessionStore {
   }
 }
 
-export function renderParts(parts: MessagePart[]): string {
-  const lines: string[] = [];
-  for (const p of parts) {
-    if (p.type === 'text') lines.push(p.text);
-    else if (p.type === 'tool') {
-      const args = JSON.stringify(p.args ?? {});
-      lines.push(`[used ${p.tool} ${args.length > 160 ? args.slice(0, 160) + '…' : args} -> ${p.status}${p.message ? `: ${String(p.message).split('\n')[0]!.slice(0, 160)}` : ''}]`);
-    }
-  }
-  return lines.join('\n');
+function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
+  const args = JSON.stringify(p.args ?? {});
+  return `- ${p.tool} ${args.length > 160 ? `${args.slice(0, 160)}…` : args}: ${p.status}${p.message ? `, ${String(p.message).split('\n')[0]!.slice(0, 160)}` : ''}`;
 }

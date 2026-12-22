@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { guardClaims, repeatGuard } from '../src/agent.js';
 import { appTools, FreefallBridge, stepWords, tidyStep, weighty, type FreefallOptions, type ScreenMode } from '../src/freefall.js';
 import { Jini } from '../src/orchestrator.js';
+import { SessionStore } from '../src/sessions.js';
+import { Store } from '../src/store.js';
 import type { PermissionRule } from '../src/permissions.js';
 import type { ToolReturn } from '../src/tools/types.js';
 
@@ -172,6 +174,22 @@ describe('in Jini', () => {
 });
 
 describe('claim guard', () => {
+  it('never passes on a tool call that was only written down', () => {
+    expect(guardClaims('[used open_app {"app":"Calculator"} -> ok: Opened Calculator.]', [])).toMatch(/haven't actually done anything/);
+    expect(guardClaims('[used look_at_app {"app":"X"} -> ok: Looked.]\nThe count is 3.', [{ tool: 'look_at_app', status: 'ok', message: '' }])).toBe('The count is 3.');
+  });
+
+  it('shows the model past actions under the request, never as its own words', () => {
+    const s = new SessionStore(new Store(':memory:').db);
+    const c = s.create('x');
+    s.append(c.id, 'user', [{ type: 'text', text: 'open calc' }]);
+    s.append(c.id, 'assistant', [{ type: 'tool', callId: '1', tool: 'open_app', args: { app: 'Calc' }, status: 'ok', message: 'Opened Calc.' }, { type: 'text', text: 'It is open.' }]);
+    const h = s.history(c.id);
+    expect(h.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(h[0]!.content).toContain('- open_app {"app":"Calc"}: ok, Opened Calc.');
+    expect(h[1]!.content).toBe('It is open.');
+  });
+
   it('replaces a claimed action when no tool succeeded', () => {
     expect(guardClaims('I opened Spotify and played your playlist.', [])).toMatch(/haven't actually done anything/);
     expect(guardClaims('Done, I clicked play.', [{ tool: 'use_app', status: 'failed', message: 'no window' }])).toMatch(/didn't happen/);

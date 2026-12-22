@@ -202,11 +202,16 @@ function spoken(steps: { text: string }[]): string {
 
 const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
 
+/** A tool call written out as words. It looks like a result, but nothing ran. */
+const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]+)+ \{.*\}: (?:ok|failed|denied|not_possible).*)\s*$/gm;
+
 /**
  * Last line of defence against claimed-but-not-done actions: if the reply says something
  * was done but no tool succeeded this turn, say so instead of passing the claim on.
  */
-export function guardClaims(reply: string, outcomes: ToolOutcome[]): string {
+export function guardClaims(said: string, outcomes: ToolOutcome[]): string {
+  const reply = said.replace(FAKE_CALL, '').trim();
+  if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;

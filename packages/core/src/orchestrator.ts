@@ -1122,6 +1122,7 @@ export class Jini extends EventEmitter {
         if (!this.customLauncher && process.platform === 'win32') {
           const r = await this.desktop.run({ cmd: 'launch', name: String(p.app) }, 'jini');
           if (r.ok) return `Opened ${String(p.app)}.`;
+          if (r.error.code === 'NOT_FOUND') throw new Error(`there is no app called ${String(p.app)} on this PC`);
         }
         await this.launcher(String(p.app), 'app');
         return `Opened ${String(p.app)}.`;
