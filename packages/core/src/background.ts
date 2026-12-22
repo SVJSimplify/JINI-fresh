@@ -1,7 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { generateText, type LanguageModel } from 'ai';
 import { z as z4 } from 'zod/v4';
-import { ModelGate } from './gate.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent } from './agent.js';
 import { firstJsonObject } from './llm.js';
 import { nowText, replan as newSteps, type PlanContext, type Step, type Worker } from './plan.js';
@@ -45,6 +44,7 @@ const aborted = (s?: AbortSignal) =>
     s?.addEventListener('abort', () => no(s.reason ?? new Error('cancelled')), { once: true });
   });
 
+const DAY_MS = 86400000;
 const pause = (ms: number, s: AbortSignal) => Promise.race([new Promise<void>((r) => setTimeout(r, ms)), aborted(s)]);
 
 export interface Host {
@@ -52,8 +52,6 @@ export interface Host {
   jobs(): Jobs;
   /** The model for work that can wait. */
   model(): Promise<LanguageModel | undefined>;
-  /** Asked when that one does not answer. */
-  backups(): Promise<LanguageModel[]>;
   roomForTurn(model: LanguageModel): Promise<number>;
   context(allow: (tool: string) => boolean): string;
   memory(text: string): string;
@@ -189,7 +187,8 @@ export class Worksite implements JobWork {
     try {
       return await runAgent({
         model,
-        fallbacks: await this.host.backups(),
+        // The model looks after itself: it waits for a busy service, and asks another one when it goes silent.
+        stallMs: DAY_MS,
         registry: this.host.tools(),
         history: [],
         text: o.text,
@@ -306,7 +305,7 @@ export class Worksite implements JobWork {
       const got = read(r.text);
       if (got) return got;
     }
-    const model = await this.steady();
+    const model = await this.host.model();
     if (!model) throw new Error('no language model is set up');
     for (let i = 0; i < 2; i++) {
       const r = await generateText({ model, system: CHECK, prompt: `${text}${i ? '\n\nAnswer with the JSON object only.' : ''}`, abortSignal: signal, maxRetries: 2 });
@@ -318,14 +317,8 @@ export class Worksite implements JobWork {
     return { met: ok, evidence: ok ? 'Every step reported that it worked.' : 'Not every step worked.', answer: real.filter((s) => s.state === 'done').at(-1)?.result ?? '' };
   }
 
-  /** The user's model, with the ones that stand by behind it when it stalls. */
-  private async steady(): Promise<LanguageModel | undefined> {
-    const model = await this.host.model();
-    return model && ModelGate.chain([model, ...(await this.host.backups())], 60000);
-  }
-
   async replan(job: Job, why: string, signal: AbortSignal): Promise<Step[] | null> {
-    const model = await this.steady();
+    const model = await this.host.model();
     if (!model) return null;
     const said = job.notes.length ? `\nThe user said later:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '';
     return newSteps(model, { goal: job.goal, request: `${job.request}${said}`, steps: job.steps }, why, this.host.planContext(signal, job.request));

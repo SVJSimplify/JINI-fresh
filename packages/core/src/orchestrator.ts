@@ -798,6 +798,15 @@ export class Jini extends EventEmitter {
 
   // ---- Agent path: model picks typed tools, sees results, loops until done ----
 
+  /**
+   * For work in the background. Each call to it has its own time limit and moves on to the next model
+   * when one goes silent, in the middle of a step too. Around that, a used up service is waited for.
+   */
+  private async workModel(): Promise<LanguageModel | undefined> {
+    const m = await this.agentModel();
+    return m && this.gate.wrap(ModelGate.chain([m, ...(await this.fallbackModels())], 120000, 300000));
+  }
+
   private async agentModel(): Promise<LanguageModel | undefined> {
     if (this.modelOverride) return this.modelOverride;
     if (!(this.provider instanceof ConfigurableProvider)) return undefined;
@@ -1171,11 +1180,7 @@ export class Jini extends EventEmitter {
     return {
       tools: () => this.tools,
       jobs: () => this.jobs,
-      model: async () => {
-        const m = await this.agentModel();
-        return m && this.gate.wrap(m);
-      },
-      backups: async () => (await this.fallbackModels()).map((m) => this.gate.wrap(m)),
+      model: () => this.workModel(),
       roomForTurn: async (m) => Math.round((await this.contextOf(m)) * 0.5),
       context: (allow) => `${this.runtimeContext(allow)}`,
       memory: (text) => {
@@ -1184,9 +1189,9 @@ export class Jini extends EventEmitter {
       },
       helper: async (name, task, job, step, signal) => {
         const profile = this.helperProfiles().find((p) => p.name === name);
-        const model = await this.agentModel();
+        const model = await this.workModel();
         if (!model) throw new Error('no language model is set up');
-        return this.runHelper(this.gate.wrap(model), task, profile, 1, { signal, actor: `job:${job.no} ${name}`, origin: 'user', sessionId: job.sessionId }, { job: job.id, step: step.id });
+        return this.runHelper(model, task, profile, 1, { signal, actor: `job:${job.no} ${name}`, origin: 'user', sessionId: job.sessionId }, { job: job.id, step: step.id });
       },
       coder: (name) => {
         const c = this.coders.list().find((x) => x.name === name);
@@ -1570,7 +1575,7 @@ export class Jini extends EventEmitter {
         const work = async (signal: AbortSignal) => {
           const sub = await runAgent({
           model,
-          fallbacks: of ? (await this.fallbackModels()).map((m) => this.gate.wrap(m)) : await this.fallbackModels(),
+          ...(of ? { stallMs: 86400000 } : { fallbacks: await this.fallbackModels() }),
           registry: this.tools,
           history: [],
           text: task,

@@ -192,7 +192,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     let answer: ModelMessage[];
     if (input.onDelta) {
       let failure: unknown;
-      const r = streamText({ ...common, onError: ({ error }) => void (failure ??= error) });
+      const r = streamText({ ...common, onChunk: () => alive(), onError: ({ error }) => void (failure ??= error) });
       for await (const piece of r.textStream) {
         alive();
         progress.touched = true;

@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}', NEWTAG: 'jini-autonomous-build-70', OLDTAG: 'jini-upgrade-build-64', UPTAG: 'jini-autonomous-build-69', OSN: '${{ matrix.os }}-${{ matrix.part }}' }
+        env: { GH_TOKEN: '${{ github.token }}', NEWTAG: 'jini-autonomous-build-71', OLDTAG: 'jini-upgrade-build-64', UPTAG: 'jini-autonomous-build-70', OSN: '${{ matrix.os }}-${{ matrix.part }}' }
         run: |
           npm i playwright-core --no-save --no-audit --no-fund | Out-Null
           gh release download $env:NEWTAG -R SVJSimplify/JINI-fresh -p '*setup.exe' -D new
