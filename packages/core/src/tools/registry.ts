@@ -130,7 +130,7 @@ export class ToolRegistry {
 
     if (def.risk !== 'self') {
       const risk = typeof def.risk === 'function' ? def.risk(args) : def.risk;
-      const decision = await this.broker.request({ type: name, description: `${def.summary} ${JSON.stringify(args)}`.slice(0, 500), params: args as Record<string, unknown> }, ctx.actor, risk, def.summary);
+      const decision = await this.broker.request({ type: name, description: (def.asks?.(args as never) ?? `${def.summary} ${JSON.stringify(args)}`).slice(0, 500), params: args as Record<string, unknown> }, ctx.actor, risk, def.summary);
       if (!decision.approved) return finish({ tool: name, status: 'denied', message: `Not allowed: ${decision.reason}` });
     }
 
