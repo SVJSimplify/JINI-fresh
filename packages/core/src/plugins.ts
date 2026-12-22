@@ -65,7 +65,8 @@ export interface PluginInfo {
   commands: string[];
   agents: string[];
   hooks: { event: HookEvent; matcher?: string; command: string }[];
-  mcp: { id: string; summary: string }[];
+  /** `needs`: values the user has to give before the server can start, such as an API key. */
+  mcp: { id: string; summary: string; needs: string[] }[];
 }
 
 export interface HookResult {
@@ -83,6 +84,9 @@ interface Deps {
   mcp: McpManager;
   getState: () => State | undefined;
   setState: (s: State) => void;
+  /** Values the user gave for a plugin's ${NAME} placeholders. */
+  values?: (plugin: string) => Record<string, string>;
+  env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   /** Ask the user before anything is installed. Gets a plain-language summary. */
   approve: (summary: string) => Promise<boolean>;
@@ -239,7 +243,9 @@ export class PluginManager {
       }
       const hooks = this.readHooks(dir);
       for (const ev of HOOK_EVENTS) for (const group of hooks[ev] ?? []) this.hookMap.set(ev, [...(this.hookMap.get(ev) ?? []), { plugin: info.name, dir, group }]);
-      for (const cfg of this.readMcp(dir, info.name)) {
+      for (const { cfg, needs } of this.readMcp(dir, info.name)) {
+        // Without its key a server cannot work, so it is not started until the user gives one.
+        if (needs.length) continue;
         before.delete(cfg.id);
         if (!this.deps.mcp.list().some((m) => m.id === cfg.id)) this.deps.mcp.add(cfg);
       }
@@ -330,6 +336,8 @@ export class PluginManager {
       }
       const info = this.inspect(dir, source);
       if (!info) throw new Error('No plugin here: expected .claude-plugin/plugin.json, skills/, commands/ or .mcp.json');
+      const nothing = this.useless(dir, info);
+      if (nothing) throw new Error(nothing);
       const ok = await this.deps.approve(describe(info));
       if (!ok) throw new Error('Install was not approved');
       const dest = this.folderFor(info.name);
@@ -346,6 +354,14 @@ export class PluginManager {
     }
   }
 
+  /** Why a plugin would do nothing here. Some only serve code editors. */
+  private useless(dir: string, p: PluginInfo): string | undefined {
+    if (p.skills.length || p.commands.length || p.agents.length || p.hooks.length || p.mcp.length) return undefined;
+    const m = readJson<{ lspServers?: unknown }>(join(dir, '.claude-plugin', 'plugin.json'));
+    const what = m?.lspServers || existsSync(join(dir, '.lsp.json')) || /-lsp$/.test(p.name) ? 'only adds a language server for code editors' : existsSync(join(dir, 'themes')) || existsSync(join(dir, 'output-styles')) ? 'only changes how Claude Code looks or writes' : 'has no skills, commands, helpers or servers';
+    return `"${p.name}" ${what}, so there is nothing in it Jini can use. Nothing was installed`;
+  }
+
   /** Where a plugin lives. Refuses names that would point outside the plugins folder. */
   private folderFor(name: string): string {
     const root = resolve(this.deps.dir);
@@ -358,7 +374,7 @@ export class PluginManager {
     const gh = parseGitHub(repo)!;
     const root = await this.download(gh, tmp);
     const base = gh.path ? join(root, gh.path) : root;
-    const mk = readJson<{ plugins?: { name: string; source: string | { source: string; repo?: string; url?: string; path?: string } }[] }>(join(base, '.claude-plugin', 'marketplace.json'));
+    const mk = readJson<{ plugins?: { name: string; source: string | { source: string; repo?: string; url?: string; path?: string; ref?: string; sha?: string } }[] }>(join(base, '.claude-plugin', 'marketplace.json'));
     const entry = mk?.plugins?.find((p) => p.name === name);
     if (!entry) throw new Error(`"${name}" is not in that marketplace`);
     const src = entry.source;
@@ -366,6 +382,13 @@ export class PluginManager {
     if (src.source === 'github' && src.repo) {
       const sub = await this.download({ ...parseGitHub(src.repo)!, path: src.path }, mkdtempSync(join(tmp, 'sub-')));
       return src.path ? join(sub, src.path) : sub;
+    }
+    const git = src.url ? parseGitHub(src.url) : undefined;
+    if (git) {
+      const sub = await this.download({ owner: git.owner, repo: git.repo, ref: src.sha ?? src.ref ?? git.ref, path: src.path ?? git.path }, mkdtempSync(join(tmp, 'sub-')));
+      const dir = resolve(sub, src.path ?? git.path ?? '.');
+      if (dir !== sub && !dir.startsWith(sub + sep)) throw new Error('That marketplace entry points outside its own repository');
+      return dir;
     }
     throw new Error(`Marketplace source type "${src.source}" is not supported yet`);
   }
@@ -384,7 +407,7 @@ export class PluginManager {
   private inspect(dir: string, source: string): PluginInfo | undefined {
     const manifest = readJson<PluginManifest & { mcpServers?: unknown }>(join(dir, '.claude-plugin', 'plugin.json')) ?? readJson<PluginManifest>(join(dir, 'plugin.json'));
     const has = (p: string) => existsSync(join(dir, p));
-    if (!manifest && !has('skills') && !has('commands') && !has('.mcp.json')) return undefined;
+    if (!manifest && !has('skills') && !has('commands') && !has('agents') && !has('.mcp.json')) return undefined;
     const name = String(manifest?.name ?? basename(dir)).replace(/[^\w.-]/g, '-').replace(/^[.-]+/, '').slice(0, 80);
     if (!name) throw new Error('The plugin has no usable name');
     const skills = has('skills') ? readdirSync(join(dir, 'skills')).filter((s) => existsSync(join(dir, 'skills', s, 'SKILL.md'))) : [];
@@ -392,7 +415,8 @@ export class PluginManager {
     const agents = walk(join(dir, 'agents'), '.md').map((f) => basename(f, '.md'));
     const hookCfg = this.readHooks(dir);
     const hooks = HOOK_EVENTS.flatMap((event) => (hookCfg[event] ?? []).flatMap((g) => g.hooks.map((h) => ({ event, matcher: g.matcher, command: h.command }))));
-    const mcp = this.readMcp(dir, name).map((c) => ({ id: c.id, summary: c.transport === 'stdio' ? [c.command, ...(c.args ?? [])].join(' ') : c.url }));
+    // The summary shows the placeholders, never a key that was filled in.
+    const mcp = this.readMcp(dir, name).map(({ cfg, raw, needs }) => ({ id: cfg.id, summary: raw, needs }));
     return { name, version: manifest?.version, description: manifest?.description, enabled: true, source, dir, skills, commands, agents, hooks, mcp };
   }
 
@@ -406,16 +430,42 @@ export class PluginManager {
     return out;
   }
 
-  private readMcp(dir: string, plugin: string): McpServerConfig[] {
-    const fromFile = readJson<{ mcpServers?: Record<string, RawMcp> }>(join(dir, '.mcp.json'))?.mcpServers;
-    const manifest = readJson<{ mcpServers?: Record<string, RawMcp> | string }>(join(dir, '.claude-plugin', 'plugin.json'));
-    const fromManifest = typeof manifest?.mcpServers === 'object' ? manifest.mcpServers : typeof manifest?.mcpServers === 'string' ? readJson<{ mcpServers?: Record<string, RawMcp> }>(join(dir, manifest.mcpServers))?.mcpServers : undefined;
-    const all = { ...(fromManifest ?? {}), ...(fromFile ?? {}) };
-    const root = (s: string) => s.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, dir).replace(/\$\{JINI_PLUGIN_ROOT\}/g, dir);
-    return Object.entries(all).map(([key, m]): McpServerConfig => {
+  private readMcp(dir: string, plugin: string): { cfg: McpServerConfig; raw: string; needs: string[] }[] {
+    // Both ways of writing it are in use: {"mcpServers": {"x": {...}}} and just {"x": {...}}.
+    const servers = (j: unknown): Record<string, RawMcp> => {
+      const o = (j && typeof j === 'object' ? j : {}) as Record<string, unknown>;
+      const inner = (o.mcpServers && typeof o.mcpServers === 'object' ? o.mcpServers : o) as Record<string, RawMcp>;
+      return Object.fromEntries(Object.entries(inner).filter(([, m]) => m && typeof m === 'object' && (typeof m.command === 'string' || typeof m.url === 'string')));
+    };
+    const manifest = readJson<{ mcpServers?: unknown }>(join(dir, '.claude-plugin', 'plugin.json')) ?? readJson<{ mcpServers?: unknown }>(join(dir, 'plugin.json'));
+    const named = manifest?.mcpServers;
+    const inside = (p: string) => {
+      const f = resolve(dir, p);
+      return f.startsWith(resolve(dir) + sep) ? readJson(f) : undefined;
+    };
+    const fromManifest = typeof named === 'string' ? servers(inside(named)) : Array.isArray(named) ? Object.assign({}, ...named.map((n) => (typeof n === 'string' ? servers(inside(n)) : servers(n)))) : named ? servers({ mcpServers: named }) : {};
+    const all: Record<string, RawMcp> = { ...fromManifest, ...servers(readJson(join(dir, '.mcp.json'))) };
+    const given = this.deps.values?.(plugin) ?? {};
+    const env = this.deps.env ?? process.env;
+    return Object.entries(all).map(([key, m]) => {
+      const needs = new Set<string>();
+      const fill = (s: unknown) =>
+        String(s ?? '').replace(/\$\{(\w+)(?::-([^}]*))?\}/g, (whole, name: string, dflt?: string) => {
+          if (name === 'CLAUDE_PLUGIN_ROOT' || name === 'JINI_PLUGIN_ROOT') return dir;
+          if (name === 'CLAUDE_PLUGIN_DATA') return join(dir, '.data');
+          const v = given[name] || env[name] || dflt;
+          if (v !== undefined && v !== '') return v;
+          needs.add(name);
+          return whole;
+        });
+      const each = (o: Record<string, string> | undefined) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fill(v)]));
       const id = `plugin_${plugin}_${key}`.replace(/[^\w]/g, '_');
-      if (m.url) return { id, name: `${plugin}: ${key}`, transport: 'http', url: root(m.url), headers: m.headers, authorized: ['jini'] };
-      return { id, name: `${plugin}: ${key}`, transport: 'stdio', command: root(m.command ?? ''), args: (m.args ?? []).map(root), env: Object.fromEntries(Object.entries(m.env ?? {}).map(([k, v]) => [k, root(v)])), cwd: dir, authorized: ['jini'] };
+      const base = { id, name: `${plugin}: ${key}`, authorized: ['jini'] };
+      const cfg: McpServerConfig = m.url
+        ? { ...base, transport: 'http', url: fill(m.url), headers: each(m.headers) }
+        : { ...base, transport: 'stdio', command: fill(m.command), args: (m.args ?? []).map(fill), env: each(m.env) ?? {}, cwd: m.cwd ? fill(m.cwd) : dir };
+      const raw = m.url ?? [m.command, ...(m.args ?? [])].join(' ');
+      return { cfg, raw, needs: [...needs] };
     });
   }
 }
@@ -424,6 +474,7 @@ interface RawMcp {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
+  cwd?: string;
   url?: string;
   type?: string;
   headers?: Record<string, string>;
@@ -436,7 +487,7 @@ function describe(p: PluginInfo): string {
   if (p.commands.length) lines.push(`Commands: ${p.commands.map((c) => `/${c}`).join(', ')}`);
   if (p.agents.length) lines.push(`Helper agents: ${p.agents.join(', ')}`);
   for (const h of p.hooks) lines.push(`Runs on ${h.event}${h.matcher ? ` (${h.matcher})` : ''}: ${h.command}`);
-  for (const m of p.mcp) lines.push(`Starts MCP server: ${m.summary}`);
+  for (const m of p.mcp) lines.push(`${/^https?:/.test(m.summary) ? 'Connects to' : 'Starts MCP server'}: ${m.summary}${m.needs.length ? ` (you will be asked for ${m.needs.join(', ')})` : ''}`);
   return lines.join('\n');
 }
 

@@ -249,7 +249,7 @@ export class Fabric {
 
   private line(t: Thing): string {
     const what = { app: 'app on this PC', profile: 'browser profile', reminder: 'reminder or automation', agent: 'agent', skill: 'skill', plugin: 'plugin', routine: 'routine', chat: 'chat', you: '', person: 'person', topic: '' }[t.kind];
-    return `${t.name} (${what}${typeof t.data.when === 'string' ? `, ${t.data.when}` : ''})${t.note ? `. Tips: ${t.note.split('\n').slice(-3).join(' | ')}` : ''}`;
+    return `${t.name} (${what}${typeof t.data.when === 'string' ? `, ${t.data.when}` : ''})${typeof t.data.last === 'string' && t.data.last ? `. Last work: ${t.data.last}` : ''}${t.note ? `. Tips: ${t.note.split('\n').slice(-3).join(' | ')}` : ''}`;
   }
 
   /** For the system prompt. Stays the same between messages unless something new was learned. */

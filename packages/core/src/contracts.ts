@@ -1,4 +1,5 @@
 import type { InstalledCapability } from './capabilities.js';
+import type { Run } from './runs.js';
 
 export type RiskLevel = 'automatic' | 'controlled' | 'critical';
 
@@ -131,6 +132,7 @@ export type JiniEvent =
   | { type: 'turn.started'; goalId: string; sessionId: string; text: string }
   | { type: 'turn.finished'; goalId: string; sessionId: string }
   | { type: 'memory.changed' }
+  | { type: 'run.updated'; run: Run }
   | { type: 'apps.changed'; added: number }
   | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
   | { type: 'plugins.changed' }

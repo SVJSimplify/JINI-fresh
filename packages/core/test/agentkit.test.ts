@@ -187,7 +187,7 @@ describe('compaction', () => {
     });
     const j = new Jini({ dbPath: ':memory:', env: {}, model });
     let sid = '';
-    for (let i = 0; i < 24; i++) sid = (await j.handle(`turn ${i} ${'y'.repeat(300)}`)).sessionId!;
+    for (let i = 0; i < 40; i++) sid = (await j.handle(`turn ${i} ${'y'.repeat(300)}`)).sessionId!;
     await new Promise((r) => setTimeout(r, 50));
     expect(j.sessions.summary(sid)?.text).toMatch(/Goa trip/);
     expect(j.sessions.history(sid)[0]!.content).toMatch(/Summary of our earlier conversation/);
