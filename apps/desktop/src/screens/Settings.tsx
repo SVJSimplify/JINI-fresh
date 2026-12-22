@@ -218,12 +218,18 @@ function Rules() {
   const act = useAct();
   const r = useRpc(() => client.call<Rule[]>("permissions.rules"));
   const tools = useRpc(() => client.call<{ name: string; summary: string }[]>("tools.list"));
+  const style = useRpc(() => client.call<{ more: boolean }>("approvals.style"));
   const [tool, setTool] = useState("");
   const [match, setMatch] = useState("");
   const [effect, setEffect] = useState<Rule["effect"]>("allow");
   if (!online) return null;
   return (
-    <Section title="Permissions" about="Decide ahead of time. Installs and anything touching passwords or security always ask">
+    <Section title="Permissions" about="Jini does everyday things by itself. It always asks before it sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
+      {style.data && (
+        <div className="stack">
+          <Switch label="Ask me more often, also before Jini uses an app" value={style.data.more} changeAction={async (more) => void (await act(() => client.call("approvals.style", { more }), more ? "Jini asks more often" : "Jini only asks about the serious things").then(style.reload))} />
+        </div>
+      )}
       <form
         className="inline-form"
         onSubmit={(e) => {

@@ -10,8 +10,10 @@ import * as chats from "../chat";
 import type { Chat, Line, Live, Mode, Todo, ToolRun } from "../chat";
 import { Echo, SPOUT, type EchoMood } from "../components/Echo";
 import { ease } from "../components/Page";
+import { JobCard } from "../components/Jobs";
 import { Smoke } from "../components/Smoke";
 import { isTauri, plain, useAct, useCoreEvent, useOnline, useStatus } from "../hooks";
+import { isOpen, useJobs } from "../jobs";
 import { go } from "../nav";
 import { stepWords } from "../words";
 
@@ -51,7 +53,7 @@ export function Home() {
           </motion.div>
         )}
       </AnimatePresence>
-      <Dock key={current} chat={chat} mode={mode} mood={mood} empty={empty} puff={puff} title={sessions.find((s) => s.id === current)?.title} />
+      <Dock key={current} current={current} chat={chat} mode={mode} mood={mood} empty={empty} puff={puff} title={sessions.find((s) => s.id === current)?.title} />
     </div>
   );
 }
@@ -295,10 +297,11 @@ function useElapsed(since?: number): number {
   return n;
 }
 
-function Dock({ chat, mode, mood, empty, puff }: { chat: Chat; mode: Mode; mood: EchoMood; empty: boolean; puff: number; title?: string }) {
+function Dock({ chat, current, mode, mood, empty, puff }: { chat: Chat; current: string; mode: Mode; mood: EchoMood; empty: boolean; puff: number; title?: string }) {
   const act = useAct();
   const online = useOnline();
   const live = chat.live;
+  const jobs = (useJobs() ?? []).filter((j) => isOpen(j) && j.sessionId === current).slice(0, 3).reverse();
   const secs = useElapsed(live?.startedAt);
   const echo = useRef<HTMLSpanElement>(null);
   const doing = live?.tools.filter((t) => t.status === "running").at(-1);
@@ -308,6 +311,11 @@ function Dock({ chat, mode, mood, empty, puff }: { chat: Chat; mode: Mode; mood:
   return (
     <div className="dock">
       {!empty && live && <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={0.5} className="dock-smoke" />}
+      <AnimatePresence initial={false}>
+        {jobs.map((j, i) => (
+          <JobCard key={j.id} job={j} folded={i > 0 || !!j.loose} />
+        ))}
+      </AnimatePresence>
       {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
       <div className="dock-row">
         {!empty && <Echo ref={echo} size={34} mood={mood} />}
@@ -334,6 +342,14 @@ function Composer({ chat }: { chat: Chat }) {
   const [shut, setShut] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const live = !!chat.live;
+  /** News from the background waits while somebody types. Said again now and then, because it runs out. */
+  const told = useRef(0);
+  const typing = (on: boolean) => {
+    if (on === told.current > 0 && (!on || Date.now() - told.current < 8000)) return;
+    told.current = on ? Date.now() : 0;
+    void client.call("talk.state", { busy: on }).catch(() => undefined);
+  };
+  useEffect(() => () => typing(false), []);
 
   const load = () => void client.call<SlashCommand[]>("commands.list").then(setCommands, () => setCommands([]));
   useEffect(() => {
@@ -358,6 +374,7 @@ function Composer({ chat }: { chat: Chat }) {
     if (!text.trim() || !online) return;
     void chats.send(text);
     setText("");
+    typing(false);
   };
   const take = (c: SlashCommand) => {
     setText(`/${c.name} `);
@@ -430,6 +447,7 @@ function Composer({ chat }: { chat: Chat }) {
           onChange={(e) => {
             setText(e.target.value);
             setShut(false);
+            typing(!!e.target.value.trim());
           }}
           onKeyDown={onKey}
           placeholder={!online ? "Waiting for the core" : live ? "Add the next thing" : commands.length ? "Message Jini, or / for commands" : "Message Jini"}

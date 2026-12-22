@@ -1,4 +1,5 @@
 import type { InstalledCapability } from './capabilities.js';
+import type { Job } from './jobs.js';
 import type { Run } from './runs.js';
 
 export type RiskLevel = 'automatic' | 'controlled' | 'critical';
@@ -144,7 +145,9 @@ export type JiniEvent =
   | { type: 'automation.created'; automation: Automation }
   | { type: 'automation.fired'; automation: Automation; run: AutomationRun }
   | { type: 'ui.extension'; goalId: string; spec: { title: string; description: string } }
-  | { type: 'message'; goalId: string; sessionId?: string; text: string }
+  | { type: 'message'; goalId: string; sessionId?: string; text: string; spoken?: string; /** Told by itself, not as an answer. */ news?: boolean }
+  | { type: 'job.updated'; job: Job }
+  | { type: 'approvals.style'; more: boolean }
   | { type: 'browser.status'; connected: boolean; tabs: { id: number; url: string; title: string; owned?: boolean }[] }
   | { type: 'capability.installed'; capability: InstalledCapability }
   | { type: 'device.paired'; device: { id: string; name: string; pairedAt: number; lastSeen: number } }

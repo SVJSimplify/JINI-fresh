@@ -68,6 +68,7 @@ function useNews() {
       toast({ body, type: run.ok ? "info" : "error", isAutoHide: true, autoHideDuration: 10000, endContent: <Button label="See it" size="sm" onClick={() => go("tasks")} /> });
       void notify(run.ok ? a.name : `${a.name} didn't work`, run.result);
     } else if (e.type === "permission.requested") void notify("Jini needs your OK", String((e.request as { action?: { description?: string } })?.action?.description ?? "").split("\n")[0]!);
+    else if (e.type === "message" && e.news) void notify("Jini", String(e.spoken ?? e.text ?? ""));
     else if (e.type === "extension.changed") void remoteExtensions.refresh();
   });
 }

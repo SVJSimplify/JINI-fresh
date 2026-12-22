@@ -171,6 +171,12 @@ export async function send(text: string, id = state.current) {
   const q = text.trim();
   if (!q || !id) return;
   if (chat(id).live) {
+    // A plain yes or no while Jini waits for an OK is the answer to that, not the next message.
+    if (q.length < 30) {
+      const r = await client.call<{ answer: string | null }>("approvals.say", { text: q }).catch(() => null);
+      if (r?.answer === "yes" || r?.answer === "no") return;
+    }
+    if (!chat(id).live) return send(text, id);
     patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
     return;
   }

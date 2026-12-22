@@ -24,7 +24,7 @@ export interface ToolHooks {
   onFinish?(outcome: ToolOutcome, callId?: string): void;
 }
 
-type Broker = Pick<PermissionBroker, 'request' | 'audit'>;
+type Broker = Pick<PermissionBroker, 'request' | 'audit'> & Partial<Pick<PermissionBroker, 'waiting'>>;
 
 function schemaOf(def: ToolDef): Record<string, unknown> {
   if (def.jsonSchema) return def.jsonSchema;
@@ -39,9 +39,12 @@ function clip(v: unknown): unknown {
   return `${s.slice(0, MAX_DATA_CHARS)}… [truncated ${s.length - MAX_DATA_CHARS} chars]`;
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
+/** Time the user takes to answer a question is not the tool's time. */
+function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal, asking?: () => boolean): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`timed out after ${Math.round(ms / 1000)}s`)), ms);
+    let t: NodeJS.Timeout;
+    const arm = () => (t = setTimeout(() => (asking?.() ? arm() : reject(new Error(`timed out after ${Math.round(ms / 1000)}s`))), ms));
+    arm();
     const onAbort = () => reject(new Error('cancelled'));
     signal.addEventListener('abort', onAbort, { once: true });
     p.then(resolve, reject).finally(() => {
@@ -132,7 +135,7 @@ export class ToolRegistry {
     }
 
     try {
-      const r = await withTimeout(def.run(args, ctx), def.timeoutMs ?? 60000, ctx.signal);
+      const r = await withTimeout(def.run(args, ctx), def.timeoutMs ?? 60000, ctx.signal, () => (this.broker.waiting?.(ctx.actor).length ?? 0) > 0);
       if (r.status === 'ok') {
         // The first line says what happened. The rest can be the contents of an app, which does not belong in a log.
         this.broker.audit(ctx.actor, name, 'automatic', 'executed', r.say.split('\n')[0]!);

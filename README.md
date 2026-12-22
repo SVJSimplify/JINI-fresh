@@ -131,6 +131,10 @@ Apps on Windows come from an index built from the Start menu (`apps.ts`), so not
 
 The user's own agents are real workers: each has a job and instructions, is listed to the model, does its work through the same tools and rules, and its past work is kept (`runs.ts`) and tied into memory. Claude Code, Codex, OpenCode and Hermes are found on the PC and driven through the Agent Client Protocol (`acp.ts`, `coders.ts`). They keep their own sign-in, are always put in a mode that asks, and every question they have is a normal approval that cannot be made permanent. Starting one in a folder asks first. For Claude Code and Codex a small open source adapter is fetched from npm once, after asking.
 
+Bigger requests get a real plan (`plan.ts`: one small model call in a fixed shape, checked in code) and are carried out in the background (`jobs.ts`, `background.ts`) while the chat stays free. Each step has somebody who does it, steps that fail are planned around, the last step looks whether the goal was met, and the result is told when the conversation pauses. Jobs survive a restart. Only one of them uses the screen at a time, and only when nobody is using the PC. A free model's hourly limit makes jobs wait, never the chat (`gate.ts`).
+
+Jini does everyday things by itself. Sending, paying, deleting, installing, changing security or account settings, taking photos and giving out personal details always ask, every time (`permissions.ts`, `weighty` in `freefall.ts`). How a voice plugs in: `docs/voice.md`.
+
 Long chats are folded before they outgrow the model (`compact.ts`): sized by the model's own context, tried with the backup models, with growing pauses after failures, and with the user's own sentences when no model answers. The full messages stay visible and searchable.
 
 Web search (`search.ts`) goes to Exa, then Parallel, then DuckDuckGo, and says which one answered. The first two work without a key up to a daily limit; an Exa key can be added in Settings.

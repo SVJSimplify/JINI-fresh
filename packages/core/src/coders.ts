@@ -254,7 +254,7 @@ export class Coders {
           this.deps.runs.step(log.id, c.toolCallId || `t${++n}`, { what: c.title ?? c.kind ?? 'working', tool: c.kind, args: c.rawInput, status: c.status === 'completed' ? 'ok' : c.status === 'failed' ? 'failed' : 'running' });
         } else if (u.sessionUpdate === 'plan') this.deps.runs.step(log.id, 'plan', { what: `Plan: ${(u.entries ?? []).map((e) => `${e.status === 'completed' ? '✓ ' : ''}${e.content}`).join('; ').slice(0, 600)}`, status: 'ok' });
       },
-      permission: (call, options) => this.ask(o.id, folder, log, { ...calls.get(call.toolCallId), ...pick(call) } as AcpToolCall, options)
+      permission: (call, options) => this.ask(o.id, folder, log, /^job:/.test(actor) ? `${actor} ${k.name}` : k.name, { ...calls.get(call.toolCallId), ...pick(call) } as AcpToolCall, options)
     });
     const mine: Live = { client, folder, stopped: false };
     this.live.set(log.id, mine);
@@ -315,7 +315,7 @@ export class Coders {
     return { ...Object.fromEntries(Object.entries(this.env).filter(([n]) => !/^JINI_|YOLO/i.test(n))), ...k.env };
   }
 
-  private async ask(id: CoderId, folder: string, log: Run, call: AcpToolCall, options: AcpOption[]): Promise<string | undefined> {
+  private async ask(id: CoderId, folder: string, log: Run, actor: string, call: AcpToolCall, options: AcpOption[]): Promise<string | undefined> {
     const yes = options.find((x) => x.kind === 'allow_once');
     const no = options.find((x) => x.kind === 'reject_once') ?? options.find((x) => /^reject/.test(x.kind));
     const name = CODERS[id].name;
@@ -328,7 +328,7 @@ export class Coders {
     if (files.length && !files.every((f) => what.includes(f))) lines.push(`Files: ${files.slice(0, 5).join(', ')}`);
     lines.push(`Working in ${folder}`);
     // The scan sees the exact command, so anything about passwords or security is marked critical.
-    const d = await this.deps.broker.request({ type: 'coder.permission', description: lines.join('\n'), params: { agent: name, folder, what, detail } }, name, 'controlled', `${what} ${detail ?? ''}`);
+    const d = await this.deps.broker.request({ type: 'coder.permission', description: lines.join('\n'), params: { agent: name, folder, what, detail } }, actor, 'controlled', `${what} ${detail ?? ''}`);
     this.deps.runs.step(log.id, `ask:${call.toolCallId}`, { what: `${d.approved ? 'You allowed' : 'You refused'}: ${what}`, status: d.approved ? 'ok' : 'denied' });
     // "Always" is never chosen for the person.
     return d.approved ? yes?.optionId : no?.optionId;

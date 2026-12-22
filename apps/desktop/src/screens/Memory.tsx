@@ -6,14 +6,14 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { AlarmClock, AppWindow, Bot, Hash, MessageSquare, PlaySquare, Plug, Sparkles, User, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
+import { AlarmClock, AppWindow, Bot, Hash, ListChecks, MessageSquare, PlaySquare, Plug, Sparkles, User, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Blank, count, ease, Offline, Page, Rows, RowText, Sure, Waiting, when } from "../components/Page";
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
 import { go } from "../nav";
 
-type Kind = "you" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine";
+type Kind = "you" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job";
 interface Thing {
   id: string;
   kind: Kind;
@@ -63,9 +63,10 @@ const KIND: Record<Kind, [LucideIcon, string]> = {
   agent: [Bot, "Agent"],
   skill: [Wrench, "Skill"],
   plugin: [Plug, "Plugin"],
-  routine: [PlaySquare, "Routine"]
+  routine: [PlaySquare, "Routine"],
+  job: [ListChecks, "Task"]
 };
-const ORDER: Kind[] = ["person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "chat"];
+const ORDER: Kind[] = ["person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "job", "chat"];
 const KEEP: Record<Fact["layer"], string> = { core: "Kept for good", episodic: "Fades if it never comes up", working: "Only for today" };
 
 type Dotted = Node<{ kind: Kind; name: string; state: "" | "on" | "near" | "far" }, "thing">;

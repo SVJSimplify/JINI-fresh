@@ -284,3 +284,16 @@ def window_image(hwnd: int) -> tuple[bytes, int, int, int, int] | None:
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(dc)
         user32.ReleaseDC(None, screen)
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+
+def idle_seconds() -> float:
+    """How long nobody has touched the mouse or keyboard. Input made by Jini counts too, which only makes it wait longer."""
+    i = _LastInput(ctypes.sizeof(_LastInput), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(i)):
+        return 0.0
+    now = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+    return ((now - i.dwTime) & 0xFFFFFFFF) / 1000

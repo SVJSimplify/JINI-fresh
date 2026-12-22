@@ -35,6 +35,21 @@ export function ruleFor(rules: PermissionRule[], tool: string, params: unknown):
  */
 export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start', 'app.careful', 'camera.photo', 'coder.start', 'coder.permission']);
 
+/** Sending, paying, deleting and the like, in a tool somebody else wrote. The name is all there is to go by. */
+const LASTING = /(^|[_ .-])(send|post|publish|share|upload|invite|reply|forward|pay|buy|purchase|order|checkout|transfer|refund|delete|remove|erase|drop|purge|destroy|trash|revoke|install|uninstall|deploy|merge|grant|cancel|book)([_ .-]|$)/i;
+export const lasting = (type: string): boolean => /^mcp_/.test(type) && LASTING.test(type.replace(/([a-z])([A-Z])/g, '$1_$2'));
+
+/** Money, deletions, installs, passwords and settings are answered on the screen, never by a spoken or typed yes. */
+const SCREEN_ONLY = /\b(pay|paying|payment|buy|purchase|order|checkout|check out|donate|subscribe|transfer|refund|bank|card|delete|deleting|remove|erase|discard|trash|empty|format|reset|overwrite|replace|install|uninstall|password|passcode|pin|security|permission|sign out|log out|deactivate|close account)\b/i;
+const SCREEN_ONLY_TYPES = /install|pairing|remove|delete/i;
+export function wordsMayAnswer(req: PermissionRequest): boolean {
+  return req.risk !== 'critical' && !SCREEN_ONLY_TYPES.test(req.action.type) && !SCREEN_ONLY.test(req.action.description);
+}
+
+const YES = /^(yes|yeah|yep|yup|sure|ok|okay|allow( it)?|approve|go ahead|do it|haan)([\s,.!]+(please|do it|go ahead|jini|genie))*[\s.!]*$/i;
+const NO = /^(no|nope|nah|don'?t( do it)?|do not|stop|deny|refuse|cancel|nahi)([\s,.!]+(please|thanks|don'?t|stop|jini|genie))*[\s.!]*$/i;
+export const yesOrNo = (text: string): boolean | undefined => (YES.test(text.trim()) ? true : NO.test(text.trim()) ? false : undefined);
+
 export interface Decision {
   approved: boolean;
   risk: RiskLevel;
@@ -80,8 +95,11 @@ export function classify(action: Pick<Action, 'type'> & Partial<Action>): RiskLe
   return 'controlled';
 }
 
+const JOB_WAITS_MS = 12 * 3600000;
+
 export class PermissionBroker {
   private approver?: Approver;
+  private readonly open = new Map<string, { req: PermissionRequest; answer: (r: { approved: boolean; reason?: string }) => void }>();
   onEvent?: (e: { type: 'permission.requested'; request: PermissionRequest } | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }) => void;
 
   constructor(
@@ -94,6 +112,25 @@ export class PermissionBroker {
 
   setApprover(a: Approver | undefined): void {
     this.approver = a;
+  }
+
+  /** Questions somebody still has to answer. */
+  waiting(actor?: string): PermissionRequest[] {
+    return [...this.open.values()].map((w) => w.req).filter((r) => !actor || r.actor === actor || r.actor.startsWith(`${actor} `));
+  }
+
+  /**
+   * An answer in words, typed or spoken by the user. It counts only when there is exactly one open
+   * question it can belong to, and only for things that are not money, deletions, installs or passwords.
+   */
+  answerInWords(text: string): 'yes' | 'no' | 'on screen' | 'which' | undefined {
+    const said = yesOrNo(text);
+    if (said === undefined || !this.open.size) return undefined;
+    if (this.open.size > 1) return 'which';
+    const one = [...this.open.values()][0]!;
+    if (said && !wordsMayAnswer(one.req)) return 'on screen';
+    one.answer({ approved: said, reason: said ? 'approved by the user in words' : 'denied by the user in words' });
+    return said ? 'yes' : 'no';
   }
 
   rules(): PermissionRule[] {
@@ -125,28 +162,34 @@ export class PermissionBroker {
    */
   async request(action: Action, actor = 'jini', declared?: RiskLevel, scan?: string): Promise<Decision> {
     const risk = declared ? withFloor(action, declared, scan) : this.classify(action);
-    const once = risk === 'critical' || NEVER_REMEMBER.has(action.type);
+    const once = risk === 'critical' || NEVER_REMEMBER.has(action.type) || lasting(action.type);
     const req: PermissionRequest = { id: randomUUID(), action, risk, actor, canRemember: !once };
     const rule = ruleFor(this.rules(), action.type, action.params);
     if (rule?.effect === 'deny') return this.finish(req, false, 'denied', `blocked by your rule for ${rule.tool}`);
     // A standing "allow" never skips the question for critical actions or installs.
     if (rule?.effect === 'allow' && !once) return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
     if (risk === 'automatic' && rule?.effect !== 'ask') return this.finish(req, true, 'auto', 'automatic');
+    // Open before anybody hears of it, and closed before anybody hears the answer.
+    const words = new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => this.open.set(req.id, { req, answer }));
     this.onEvent?.({ type: 'permission.requested', request: req });
+    if (!this.approver) this.open.delete(req.id);
     if (!this.approver) return this.finish(req, false, 'denied', 'no approver available');
     let timer: NodeJS.Timeout | undefined;
     try {
       const timeout = new Promise<'timeout'>((res) => {
-        timer = setTimeout(() => res('timeout'), this.timeoutMs);
+        // Work in the background asks when nobody may be at the PC, so its questions stay open for longer.
+        timer = setTimeout(() => res('timeout'), /^job:/.test(actor) ? Math.max(this.timeoutMs, JOB_WAITS_MS) : this.timeoutMs);
         timer.unref?.();
       });
-      const r = await Promise.race([this.approver(req), timeout]);
+      const r = await Promise.race([this.approver(req), words, timeout]);
+      this.open.delete(req.id);
       if (r === 'timeout') return this.finish(req, false, 'denied', 'approval timed out');
       const approved = typeof r === 'boolean' ? r : r.approved;
       if (typeof r === 'object' && r.always && approved && !once) this.addRule({ tool: action.type, effect: 'allow' });
       const reason = typeof r === 'boolean' ? (r ? 'approved by user' : 'denied by user') : (r.reason ?? (r.approved ? 'approved by user' : 'denied by user'));
       return this.finish(req, approved, approved ? 'approved' : 'denied', reason);
     } catch (e) {
+      this.open.delete(req.id);
       return this.finish(req, false, 'denied', `approver error: ${(e as Error).message}`);
     } finally {
       if (timer) clearTimeout(timer);

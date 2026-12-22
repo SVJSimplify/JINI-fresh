@@ -152,6 +152,8 @@ jobs:
           $p = 'apps/desktop/src-tauri/tauri.conf.json'
           $c = Get-Content $p -Raw | ConvertFrom-Json
           $c.version = "0.1.$env:GITHUB_RUN_NUMBER"
+          # Each branch has its own update channel, so an app never turns into another branch's build.
+          if ($env:GITHUB_REF -eq 'refs/heads/feat/jini-autonomous') { $c.plugins.updater.endpoints = @('https://github.com/SVJSimplify/JINI-fresh/releases/download/jini-autonomous-latest/latest.json') }
           $signed = [bool]$env:SIGN_KEY
           if (-not $signed) { $c.bundle.createUpdaterArtifacts = $false }
           [IO.File]::WriteAllText((Resolve-Path $p).Path, ($c | ConvertTo-Json -Depth 20), (New-Object System.Text.UTF8Encoding $false))
@@ -170,7 +172,7 @@ jobs:
           if-no-files-found: error
       - name: Stage updater release metadata (latest.json)
         id: upd
-        if: steps.prep.outputs.signed == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2') && github.event_name == 'push'
+        if: steps.prep.outputs.signed == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2' || github.ref == 'refs/heads/feat/jini-autonomous') && github.event_name == 'push'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -181,7 +183,8 @@ jobs:
           $sigFile = "$($exe.FullName).sig"
           if (-not (Test-Path $sigFile)) { throw "updater signature missing: $sigFile" }
           $sig = (Get-Content $sigFile -Raw).Trim()
-          $url = "https://github.com/SVJSimplify/JINI-fresh/releases/download/v$ver/$($exe.Name)"
+          $tag = if ($env:GITHUB_REF -eq 'refs/heads/feat/jini-autonomous') { "jini-autonomous-build-$env:GITHUB_RUN_NUMBER" } else { "v$ver" }
+          $url = "https://github.com/SVJSimplify/JINI-fresh/releases/download/$tag/$($exe.Name)"
           $doc = [ordered]@{
             version = $ver
             notes = "Jini $ver"
@@ -195,16 +198,16 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sig=$sigFile"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "json=$out"
       - name: Publish installer release
-        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2' || github.ref == 'refs/heads/feat/jini-upgrade') && github.event_name == 'push'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/jarvis-v2' || github.ref == 'refs/heads/feat/jini-upgrade' || github.ref == 'refs/heads/feat/jini-autonomous') && github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref == 'refs/heads/main' && format('build-{0}', github.run_number) || github.ref == 'refs/heads/feat/jini-upgrade' && format('jini-upgrade-build-{0}', github.run_number) || format('jarvis-v2-build-{0}', github.run_number) }}
+          tag_name: ${{ github.ref == 'refs/heads/main' && format('build-{0}', github.run_number) || github.ref == 'refs/heads/feat/jini-upgrade' && format('jini-upgrade-build-{0}', github.run_number) || github.ref == 'refs/heads/feat/jini-autonomous' && format('jini-autonomous-build-{0}', github.run_number) || format('jarvis-v2-build-{0}', github.run_number) }}
           target_commitish: ${{ github.sha }}
-          name: Jini ${{ github.ref == 'refs/heads/main' && 'build' || github.ref == 'refs/heads/feat/jini-upgrade' && 'upgrade build' || 'jarvis-v2 build' }} ${{ github.run_number }}
+          name: Jini ${{ github.ref == 'refs/heads/main' && 'build' || github.ref == 'refs/heads/feat/jini-upgrade' && 'upgrade build' || github.ref == 'refs/heads/feat/jini-autonomous' && 'autonomous build' || 'jarvis-v2 build' }} ${{ github.run_number }}
           prerelease: true
           files: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
       - name: Publish updater release v0.1.N
-        if: steps.upd.outputs.exe != ''
+        if: steps.upd.outputs.exe != '' && github.ref != 'refs/heads/feat/jini-autonomous'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}
@@ -216,6 +219,15 @@ jobs:
             ${{ steps.upd.outputs.exe }}
             ${{ steps.upd.outputs.sig }}
             ${{ steps.upd.outputs.json }}
+      - name: Point the update channel of this branch at the new build
+        if: steps.upd.outputs.exe != '' && github.ref == 'refs/heads/feat/jini-autonomous'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: jini-autonomous-latest
+          name: Jini autonomous, update channel
+          body: The app looks here for updates. To install Jini, take the newest jini-autonomous-build.
+          prerelease: true
+          files: ${{ steps.upd.outputs.json }}
 
   android:
     runs-on: ubuntu-latest
