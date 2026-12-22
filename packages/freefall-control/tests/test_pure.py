@@ -47,6 +47,12 @@ class Finding(unittest.TestCase):
         self.assertEqual(match(w, "spotify"), [])
 
 
+    def test_numbers_stay(self):
+        old, new = [Item(5, "item", "Song", hwnd=1), Item(6, "item", "Song", hwnd=1), Item(7, "button", "Go", hwnd=1)], [Item(20, "item", "Song", hwnd=1), Item(21, "item", "Song", hwnd=1), Item(7, "button", "Go", hwnd=1), Item(22, "item", "New", hwnd=1)]
+        Control._keep_numbers(old, new)
+        self.assertEqual([i.n for i in new], [5, 6, 7, 22])
+
+
 class Text(unittest.TestCase):
     def test_line(self):
         self.assertEqual(items()[2].line(), '[3] field "Search" = "lofi"')

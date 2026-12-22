@@ -29,6 +29,7 @@ if sys.platform == "win32":
     user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.WindowFromPoint.restype = wintypes.HWND
     user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]

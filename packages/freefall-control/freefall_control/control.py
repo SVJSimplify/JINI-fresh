@@ -42,8 +42,23 @@ class Control:
         items = self.reader.read(wins)
         if sum(1 for i in items if i.role != "text") < 5:
             items += self._from_picture(wins, items)
+        self._keep_numbers(self.seen.get(wins[0].pid) or [], items)
         self.seen[wins[0].pid] = items
         return items
+
+    @staticmethod
+    def _keep_numbers(old: list[Item], new: list[Item]) -> None:
+        """Some apps hand out a new identity at every look. The same thing keeps its number all the same."""
+        here = {i.n for i in new}
+        spare: dict[tuple, list[int]] = {}
+        for i in old:
+            if i.n and i.n not in here:
+                spare.setdefault((i.hwnd, i.role, i.name), []).append(i.n)
+        known = {i.n for i in old}
+        for i in new:
+            free = spare.get((i.hwnd, i.role, i.name))
+            if i.n and i.n not in known and free:
+                i.n = free.pop(0)
 
     def _from_picture(self, wins: list[Win], known: list[Item]) -> list[Item]:
         from .words import read_words
@@ -265,9 +280,10 @@ class Control:
         if do == "scroll":
             way = s.get("direction") or "down"
             pages = min(20, max(1, int(s.get("pages") or 1)))
-            if (not it or it.role != "words") and r.scroll(wins, it, way, pages):
-                time.sleep(0.4)  # most apps glide to the new place
-                return f"scrolled {way}"
+            if not it or it.role != "words":
+                said = r.scroll(wins, it, way, pages)
+                if said:
+                    return said
             if way not in ("up", "down"):
                 raise Problem(f"this app cannot scroll {way}")
             by_hand("scrolling here")

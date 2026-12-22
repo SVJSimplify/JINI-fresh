@@ -8,23 +8,24 @@ tried twice, and a click is never posted to a window of another program.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
 from .win32 import class_of
 
 ROLES = {
-    50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "field", 50005: "link", 50007: "item", 50011: "menu item", 50013: "option",
-    50015: "slider", 50016: "field", 50019: "tab", 50020: "text", 50024: "item", 50025: "item", 50028: "table", 50029: "item", 50030: "document", 50031: "button",
+    50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "field", 50005: "link", 50007: "item", 50008: "list", 50011: "menu item", 50013: "option",
+    50015: "slider", 50016: "field", 50019: "tab", 50020: "text", 50024: "item", 50025: "item", 50023: "list", 50028: "list", 50036: "list", 50029: "item", 50030: "document", 50031: "button",
     50035: "column",
 }
-PLAIN = {"button", "checkbox", "dropdown", "field", "link", "item", "menu item", "option", "slider", "tab", "document", "column"}
 TEXT_ROLES = ("field", "document", "dropdown")
 
 P = dict(rid=30000, rect=30001, type=30003, name=30005, focus=30008, enabled=30010, aid=30011, help=30013, native=30020, cls=30012, password=30019, offscreen=30022,
          can_invoke=30031, can_expand=30028, can_scroll=30034, can_select=30036, can_toggle=30041, can_value=30043, can_text=30040, value=30045, readonly=30046, range=30047,
          expanded=30070, vscroll=30058, selected=30079, toggled=30086, control=30016, focusable=30009)
 INVOKE, SELECTION, VALUE, RANGE, SCROLL, EXPAND, SELECT, TEXT, TOGGLE, LEGACY = 10000, 10001, 10002, 10003, 10004, 10005, 10010, 10014, 10015, 10018
+NOT_THERE = -2147220991  # UIA_E_ELEMENTNOTAVAILABLE
 TIMED_OUT = -2146233083  # UIA_E_TIMEOUT: the app took the request but is busy, for example showing a dialog.
 
 MAX_ITEMS, MAX_TEXTS, MAX_NAME, MAX_VALUE = 130, 70, 110, 400
@@ -121,6 +122,7 @@ class Reader:
     def read(self, wins) -> list[Item]:
         out: list[Item] = []
         listed: set[int] = set()
+        texts: set[str] = set()
         if len(self.numbers) > 20000:
             self.numbers.clear()
         for w in wins:
@@ -146,7 +148,7 @@ class Reader:
                 secret = self._find(root, self._where(password=True), self.request)
             except self.COMError:
                 secret = []
-            for it in self._items(got, w.hwnd, False) + self._items(secret, w.hwnd, True):
+            for it in self._items(got, w.hwnd, False, texts) + self._items(secret, w.hwnd, True, texts):
                 # A dialog shows up on its own and again inside the window that owns it.
                 if it.n not in listed or it.role == "text":
                     out.append(it)
@@ -155,16 +157,15 @@ class Reader:
 
     def _role(self, el) -> str:
         role = ROLES.get(int(self._get(el, "type", 0) or 0), "")
-        if role in ("", "text", "table") and self._get(el, "can_invoke") is True and tidy(self._get(el, "name", "")):
+        if role in ("", "text") and self._get(el, "can_invoke") is True and tidy(self._get(el, "name", "")):
             return "item"
         return role
 
-    def _items(self, els, hwnd: int, secret: bool) -> list[Item]:
+    def _items(self, els, hwnd: int, secret: bool, seen_text: set[str]) -> list[Item]:
         out: list[Item] = []
-        seen_text: set[str] = set()
         for el in els:
             role = "field" if secret else self._role(el)
-            if not role or role == "table":
+            if not role or (role == "list" and not tidy(self._get(el, "name", ""))):
                 continue
             r = self._get(el, "rect") or (0, 0, 0, 0)
             rect = tuple(int(v) if v == v and abs(v) < 1e6 else 0 for v in r)
@@ -273,15 +274,40 @@ class Reader:
             pass
 
     def _once(self, call) -> None:
-        """Run an action a single time. A busy app has still taken it, so it must not be repeated."""
-        try:
-            call()
-        except self.COMError as e:
-            if e.hresult != TIMED_OUT:
-                raise
+        """Run an action a single time, and never wait long for it.
+
+        Many apps answer only when the dialog they opened is closed again, so waiting would freeze
+        everything. A busy app has still taken the action, so it must not be repeated either.
+        """
+        failed: list = []
+
+        def go() -> None:
+            try:
+                call()
+            except self.COMError as e:
+                if e.hresult not in (TIMED_OUT, NOT_THERE):  # gone because the action closed or replaced it
+                    failed.append(e)
+
+        t = threading.Thread(target=go, daemon=True)
+        t.start()
+        t.join(1.5)
+        if failed:
+            raise failed[0]
+
+    def _post_click(self, it: Item) -> bool:
+        """Classic Windows buttons take a click as a message, which returns at once."""
+        from .win32 import user32
+
+        h = int(self._get(it.el, "native", 0) or 0)
+        if not h or "button" not in str(self._get(it.el, "cls", "")).lower():
+            return False
+        user32.PostMessageW(h, 0x00F5, 0, 0)
+        return True
 
     def press(self, it: Item) -> bool:
         """Press without the mouse. False when this control has no such way, so nothing was done."""
+        if it.role == "button" and self._post_click(it):
+            return True
         order = [("toggle", TOGGLE, "IUIAutomationTogglePattern", "Toggle"), ("invoke", INVOKE, "IUIAutomationInvokePattern", "Invoke"),
                  ("select", SELECT, "IUIAutomationSelectionItemPattern", "Select")]
         if it.role not in ("checkbox", "button"):
@@ -331,7 +357,8 @@ class Reader:
         time.sleep(0.08)
         return tidy(self.value(it)) == tidy(text)
 
-    def scroll(self, wins, it: Item | None, direction: str, pages: int) -> bool:
+    def scroll(self, wins, it: Item | None, direction: str, pages: int) -> str:
+        """What happened, or nothing when this app has no such way."""
         up = direction in ("up", "left")
         amount = 0 if up else 3
         target = None
@@ -361,10 +388,28 @@ class Reader:
                         if size > best:
                             best, target = size, p
             if target is None:
-                return False
+                return ""
+            tall = direction in ("up", "down")
+
+            def at() -> float:
+                return target.CurrentVerticalScrollPercent if tall else target.CurrentHorizontalScrollPercent
+
+            start = at()
             for _ in range(pages):
-                target.Scroll(*((2, amount) if direction in ("up", "down") else (amount, 2)))
-                time.sleep(0.06)
-            return True
+                was = last = at()
+                target.Scroll(*((2, amount) if tall else (amount, 2)))
+                # Browsers glide. The next page counts only once this one has arrived.
+                for k in range(16):
+                    time.sleep(0.05)
+                    now = at()
+                    if now == last and (now != was or k > 5):
+                        break
+                    last = now
+                if last == was:
+                    break
+            end = at()
+            if end == start:
+                return f"could not scroll {direction} any further"
+            return f"scrolled {direction}" + (" to the end" if end >= 99.9 or (up and end <= 0.1) else "")
         except self.COMError:
-            return False
+            return ""
