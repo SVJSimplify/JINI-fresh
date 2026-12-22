@@ -1,0 +1,335 @@
+"""Looks at apps and carries out steps in them. Holds no opinion on what is allowed: Jini asks first."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from . import inputs
+from .reader import MAX_ITEMS, MAX_TEXTS, Item, Problem, Reader, short, tidy
+from .win32 import SW_SHOWNOACTIVATE, Win, bring_to_front, front_pid, is_elevated, match, pid_of, user32, windows
+
+DOES = ("click", "double_click", "right_click", "type", "keys", "scroll", "wait")
+NEEDS_ITEM = ("click", "double_click", "right_click")
+
+
+class Control:
+    def __init__(self, hidden_pids: set[int] | None = None) -> None:
+        self.hidden = hidden_pids or set()
+        self.reader = Reader()
+        self.stop = threading.Event()
+        self.seen: dict[int, list[Item]] = {}  # last look, per program
+
+    # ------------------------------------------------------------- looking
+
+    def windows(self) -> list[dict]:
+        front = front_pid()
+        return [dict(app=w.app, title=short(w.title, 120), exe=w.exe, pid=w.pid, minimized=w.minimized, front=w.pid == front) for w in windows(self.hidden)]
+
+    def _wins(self, app: str = "", pid: int = 0) -> list[Win]:
+        all_wins = windows(self.hidden)
+        wins = [w for w in all_wins if w.pid == pid] if pid else match(all_wins, app)
+        if not wins:
+            names = list(dict.fromkeys(w.app for w in all_wins))
+            raise Problem(f"{app or 'That app'} has no open window. Open now: {', '.join(names) or 'nothing'}")
+        return wins
+
+    def _read(self, wins: list[Win]) -> list[Item]:
+        if all(w.minimized for w in wins):
+            user32.ShowWindow(wins[0].hwnd, SW_SHOWNOACTIVATE)
+            time.sleep(0.4)
+            wins[0].minimized = False
+        items = self.reader.read(wins)
+        if sum(1 for i in items if i.role != "text") < 5:
+            items += self._from_picture(wins, items)
+        self.seen[wins[0].pid] = items
+        return items
+
+    def _from_picture(self, wins: list[Win], known: list[Item]) -> list[Item]:
+        from .words import read_words
+
+        names = " ".join(i.name for i in known).lower()
+        out = []
+        for w in wins:
+            if w.minimized:
+                continue
+            try:
+                lines = read_words(w.hwnd)
+            except Exception:
+                continue
+            for text, rect in lines:
+                text = tidy(text)
+                if len(text) > 1 and text.lower() not in names:
+                    key = (w.hwnd, "words", text, rect[0] // 24, rect[1] // 24)
+                    out.append(Item(self.reader.numbers.setdefault(key, len(self.reader.numbers) + 1), "words", short(text, 110), rect=rect, hwnd=w.hwnd))
+        return out
+
+    def look(self, app: str = "", pid: int = 0, find: str = "", read: int = 0) -> dict:
+        wins = self._wins(app, pid)
+        items = self._read(wins)
+        head = dict(app=wins[0].app, exe=wins[0].exe, pid=wins[0].pid, title=wins[0].title)
+        if read:
+            it = self._pick(items, read)
+            return {**head, "count": 1, "text": f"{it.line()}\nWhole text:\n{self.reader.full_text(it)}"}
+        return {**head, "count": sum(1 for i in items if i.role != "text"), "text": self._show(wins, items, find)}
+
+    @staticmethod
+    def _show(wins: list[Win], items: list[Item], find: str = "") -> str:
+        want = [p for p in find.lower().split() if p]
+        out, n_items, n_text, left = [], 0, 0, 0
+        for w in wins:
+            mine = [i for i in items if i.hwnd == w.hwnd]
+            if want:
+                mine = [i for i in mine if all(p in f"{i.name} {i.value} {i.role}".lower() for p in want)]
+            if len(wins) > 1 and (mine or not want):
+                out.append(f'Window "{short(w.title, 100)}"{" (minimized)" if w.minimized else ""}:')
+            for i in mine:
+                if i.role == "text":
+                    n_text += 1
+                    if n_text <= MAX_TEXTS or want:
+                        out.append(i.line())
+                    continue
+                n_items += 1
+                if n_items <= MAX_ITEMS:
+                    out.append(i.line())
+                else:
+                    left += 1
+        if left:
+            out.append(f"...and {left} more. Use find to search them, or scroll")
+        if not n_items and not n_text:
+            out.append(f'Nothing here matches "{find}"' if want else "This app shows nothing that can be read")
+        return "\n".join(out)
+
+    # -------------------------------------------------------------- acting
+
+    @staticmethod
+    def _pick(items: list[Item], on) -> Item:
+        s = str(on).strip().strip("[]#")
+        if s.isdigit():
+            for i in items:
+                if i.n == int(s):
+                    return i
+        q = tidy(str(on)).strip("\"'").lower()
+        named = [i for i in items if i.role != "text"]
+        for test in (lambda i: i.name.lower() == q, lambda i: i.name.lower().startswith(q), lambda i: q in i.name.lower()):
+            hits = [i for i in named if q and test(i)]
+            if len(hits) > 1 and len({(i.role, i.name) for i in hits}) > 1:
+                exact = [i for i in hits if "disabled" not in i.flags]
+                if len({(i.role, i.name) for i in exact}) > 1:
+                    raise Problem(f'"{on}" could be any of: {"; ".join(i.line() for i in exact[:6])}. Use the number')
+                hits = exact or hits
+            if hits:
+                return hits[0]
+        raise Problem(f'there is no "{on}" in this app right now')
+
+    def _plan(self, steps: list[dict], items: list[Item]) -> list[tuple[dict, Item | None]]:
+        plan = []
+        for k, s in enumerate(steps, 1):
+            try:
+                do = s.get("do")
+                if do not in DOES:
+                    raise Problem(f"I cannot do \"{do}\". I can do: {', '.join(DOES)}")
+                on = s.get("on")
+                item = None
+                if on not in (None, ""):
+                    try:
+                        item = self._pick(items, on)
+                    except Problem:
+                        # A later step may point at something an earlier one brings up.
+                        if k == 1:
+                            raise
+                        s = {**s, "later": True}
+                elif do in NEEDS_ITEM:
+                    raise Problem(f'"{do}" needs "on": the number or name of what to {do.replace("_", " ")}')
+                if do == "keys":
+                    inputs.parse_keys(str(s.get("keys") or ""))
+                if do == "type" and not isinstance(s.get("text"), str):
+                    raise Problem('"type" needs "text"')
+                if item and item.secret:
+                    raise Problem("that is a password field. Only the user may fill it in")
+                plan.append((s, item))
+            except (Problem, ValueError) as e:
+                raise Problem(f"Step {k}: {e}. Nothing was done")
+        return plan
+
+    def check(self, app: str, steps: list[dict]) -> dict:
+        """What these steps would do, in words, so the user can be asked about the right thing."""
+        wins = self._wins(app)
+        pid = wins[0].pid
+        items = self.seen.get(pid)
+        try:
+            plan = self._plan(steps, items if items is not None else self._read(wins))
+        except Problem:
+            plan = self._plan(steps, self._read(wins))  # the last look may be out of date
+        return dict(app=wins[0].app, exe=wins[0].exe, pid=pid, title=wins[0].title,
+                    steps=[dict(do=s["do"], name=i.name if i else str(s.get("on") or ""), role=i.role if i else "", text=s.get("text", ""), keys=s.get("keys", "")) for s, i in plan])
+
+    def act(self, pid: int, steps: list[dict], mouse: bool = True) -> dict:
+        self.stop.clear()
+        wins = self._wins(pid=pid)
+        before = self.seen.get(pid) or self._read(wins)
+        plan = self._plan(steps, before)
+        old = {i.n: i.line() for i in before if i.n}
+        old_text = {i.name for i in before if i.role == "text"}
+        done: list[str] = []
+        problem = ""
+        for k, (s, item) in enumerate(plan, 1):
+            try:
+                self._check_stop()
+                if s.get("later"):
+                    time.sleep(0.25)
+                    item = self._pick(self._read(self._wins(pid=pid)), s["on"])
+                    if item.name != str(s["on"]) and item.name.lower() != str(s["on"]).lower():
+                        raise Problem(f'"{s["on"]}" only appeared as {item.line()}. Look again and use its number')
+                done.append(self._step(wins, pid, s, item, mouse))
+                if k < len(plan):
+                    time.sleep(0.15)
+            except (Problem, inputs.Blocked, ValueError) as e:
+                problem = f"Step {k} did not happen: {e}"
+                break
+            except self.reader.COMError as e:
+                problem = f"Step {k} failed: the app did not answer ({e.hresult & 0xFFFFFFFF:#x})"
+                break
+        time.sleep(0.35)
+        head = dict(done=done, problem=problem)
+        try:
+            wins = self._wins(pid=pid)
+        except Problem:
+            return {**head, "closed": True, "changed": True, "text": "The app has no window any more"}
+        after = self._read(wins)
+        new = {i.n: i.line() for i in after if i.n}
+        lines = [v for n, v in new.items() if old.get(n) != v]
+        texts = [i.line() for i in after if i.role == "text" and i.name not in old_text]
+        gone = [v for n, v in old.items() if n not in new]
+        changed = bool(lines or texts or gone)
+        if len(lines) + len(texts) > 45:
+            text = "The app now shows:\n" + self._show(wins, after)
+        elif changed:
+            text = "\n".join((["New or changed:"] + lines + texts if lines or texts else []) + ([f"Gone: {'; '.join(gone[:12])}{f' and {len(gone) - 12} more' if len(gone) > 12 else ''}"] if gone else []))
+        else:
+            text = "Nothing I can read changed in the app"
+        return {**head, "closed": False, "changed": changed, "text": text}
+
+    def _check_stop(self, watch: inputs.StopWatch | None = None) -> None:
+        if self.stop.is_set():
+            raise Problem("stopped")
+        if watch and watch.hit.is_set():
+            raise Problem("the user used the mouse or keyboard, so I let go")
+
+    def _front(self, wins: list[Win], pid: int) -> None:
+        if is_elevated(pid):
+            raise Problem("this app runs as administrator, so Windows does not let me use it")
+        if front_pid() != pid and not bring_to_front(wins[0].hwnd, pid):
+            raise Problem("Windows would not bring the app to the front")
+
+    def _step(self, wins: list[Win], pid: int, s: dict, it: Item | None, mouse: bool) -> str:
+        do, r = s["do"], self.reader
+        what = it.line() if it else ""
+        if it and it.role != "words":
+            r.check(it)
+
+        def by_hand(why: str) -> None:
+            if not mouse:
+                raise Problem(f"{why} needs the real mouse or keyboard, which is off in Settings")
+            self._front(wins, pid)
+
+        if do == "wait":
+            end = time.monotonic() + min(10, max(0.2, float(s.get("seconds") or 1)))
+            while time.monotonic() < end:
+                self._check_stop()
+                time.sleep(0.1)
+            return "waited"
+
+        if do == "click":
+            if it.role in ("field", "document") and r.focus(it):
+                return f"put the cursor in {what}"
+            if it.role != "words" and r.press(it):
+                return f"pressed {what}"
+        if do == "double_click" and it.role != "words" and not mouse and r.default_action(it):
+            return f"opened {what}"
+        if do in NEEDS_ITEM:
+            by_hand(do.replace("_", " "))
+            x, y = it.middle
+            with inputs.StopWatch() as watch:
+                self._check_stop(watch)
+                self._under(x, y, pid)
+                inputs.click(x, y, "right" if do == "right_click" else "left", 2 if do == "double_click" else 1)
+            return f"{ {'click': 'clicked', 'double_click': 'double-clicked', 'right_click': 'right-clicked'}[do] } {what}"
+
+        if do == "scroll":
+            way = s.get("direction") or "down"
+            pages = min(20, max(1, int(s.get("pages") or 1)))
+            if (not it or it.role != "words") and r.scroll(wins, it, way, pages):
+                return f"scrolled {way}"
+            if way not in ("up", "down"):
+                raise Problem(f"this app cannot scroll {way}")
+            by_hand("scrolling here")
+            items = [it] if it else sorted((i for i in self.seen.get(pid, []) if i.role in ("document", "item", "words", "text")), key=lambda i: -(i.rect[2] * i.rect[3]))
+            if not items:
+                raise Problem("I cannot tell where to scroll")
+            x, y = items[0].middle
+            self._under(x, y, pid)
+            inputs.wheel(x, y, (4 if way == "up" else -4) * pages)
+            return f"scrolled {way}"
+
+        if do == "keys":
+            keys = inputs.parse_keys(str(s["keys"]))
+            if it:
+                r.focus(it)
+            by_hand("pressing keys")
+            with inputs.StopWatch() as watch:
+                self._check_stop(watch)
+                inputs.press(keys)
+            return f"pressed {'+'.join(keys)}"
+
+        # type
+        text = s["text"]
+        replace = s.get("replace")
+        if replace is None:
+            replace = bool(it) and not it.multiline  # a one-line field is filled in, a document is added to
+        if it and "read only" in it.flags:
+            raise Problem(f"{what} is read only")
+        if it and replace and "\n" not in text and r.set_value(it, text):
+            return f'wrote "{short(text, 80)}" in {what}'
+        if it and it.multiline and not mouse:
+            whole = r.full_text(it, -1)
+            if r.set_value(it, text if replace else whole + text):
+                return f'wrote "{short(text, 80)}" in {what}'
+        by_hand("typing here")
+        if it and it.role == "words":
+            x, y = it.middle
+            self._under(x, y, pid)
+            inputs.click(x, y)
+        elif it and not r.focus(it):
+            raise Problem(f"I could not put the cursor in {what}")
+        time.sleep(0.08)
+        with inputs.StopWatch() as watch:
+
+            def check() -> None:
+                self._check_stop(watch)
+                if front_pid() != pid:
+                    raise Problem(f"another window came to the front while I was typing, so only part of the text is in {what or 'the app'}")
+
+            check()
+            if it and replace:
+                inputs.press(["ctrl", "a"])
+                if not text:
+                    inputs.tap("backspace")
+            elif it and it.multiline:
+                inputs.press(["ctrl", "end"])
+            inputs.type_text(text, check)
+        return f'typed "{short(text, 80)}"' + (f" in {what}" if it else "")
+
+    @staticmethod
+    def _under(x: int, y: int, pid: int) -> None:
+        """The spot must belong to this app, so a click never lands on a window lying over it."""
+        from ctypes import wintypes
+
+        from .win32 import GA_ROOT, exe_of, store_app_pid
+
+        root = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)) or 0, GA_ROOT)
+        owner = pid_of(int(root)) if root else 0
+        if owner != pid and exe_of(owner) == "applicationframehost":
+            owner = store_app_pid(int(root), owner)
+        if owner != pid:
+            raise Problem("another window covers that spot")

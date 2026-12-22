@@ -1,0 +1,21 @@
+name: control-test
+on: push
+jobs:
+  win:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: python -m unittest discover tests
+        working-directory: packages/freefall-control
+      - run: ./build.ps1
+        shell: pwsh
+        working-directory: packages/freefall-control
+      - run: |
+          $d = 'dist\freefall-control'; '{0:n0} MB' -f ((Get-ChildItem $d -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+          $env:PYTHONIOENCODING = 'utf-8'; python tests/windows_test.py "$pwd\$d\freefall-control.exe"
+        shell: pwsh
+        working-directory: packages/freefall-control
