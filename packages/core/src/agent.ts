@@ -45,14 +45,20 @@ export interface AgentResult {
 /** No text, tool call or tool result for this long means the model has hung. */
 const STALL_MS = 180000;
 
+/** Looking again is right once something has been done in between. */
+const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
+/** Pressing Next or scrolling down several times is normal. */
+const PATIENT = new Map([['use_app', 8]]);
+
 /** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
 export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
   const seen = new Map<string, number>();
   return async (name, args) => {
+    if (!LOOKS.has(name)) for (const k of [...seen.keys()]) if (LOOKS.has(k.slice(0, k.indexOf(':')))) seen.delete(k);
     const key = `${name}:${JSON.stringify(args)}`;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
-    if (n >= REPEAT_LIMIT) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
+    if (n >= (PATIENT.get(name) ?? REPEAT_LIMIT)) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
     return beforeCall?.(name, args);
   };
 }

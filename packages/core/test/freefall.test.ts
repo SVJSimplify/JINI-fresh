@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guardClaims } from '../src/agent.js';
-import { appTools, FreefallBridge, stepWords, weighty, type FreefallOptions, type ScreenMode } from '../src/freefall.js';
+import { guardClaims, repeatGuard } from '../src/agent.js';
+import { appTools, FreefallBridge, stepWords, tidyStep, weighty, type FreefallOptions, type ScreenMode } from '../src/freefall.js';
 import { Jini } from '../src/orchestrator.js';
 import type { PermissionRule } from '../src/permissions.js';
 import type { ToolReturn } from '../src/tools/types.js';
@@ -127,6 +127,20 @@ describe('asking before using an app', () => {
     expect(weighty(s({ do: 'type', text: 'dir' }), { exe: 'powershell', title: 'x' })).toBeTruthy();
     expect(weighty(s({ do: 'keys', keys: 'win+r' }), at)).toBeTruthy();
     expect(weighty(s({ do: 'double_click', role: 'item', name: 'setup.exe' }), { exe: 'explorer', title: 'Downloads' })).toBeTruthy();
+  });
+
+  it('understands how small models fill in steps', () => {
+    expect(tidyStep({ do: 'type', on: 0, text: 'milk', keys: 'enter' })).toEqual([{ do: 'type', text: 'milk' }, { do: 'keys', keys: 'enter' }]);
+    expect(tidyStep({ do: 'click', on: 3 })).toEqual([{ do: 'click', on: 3 }]);
+  });
+
+  it('may look again after acting, but not over and over for nothing', async () => {
+    const g = repeatGuard();
+    const look = () => g('look_at_app', { app: 'Notepad' });
+    expect([await look(), await look()]).toEqual([undefined, undefined]);
+    expect(await look()).toMatchObject({ status: 'not_possible' });
+    await g('use_app', { app: 'Notepad', steps: [] });
+    expect(await look()).toBeUndefined();
   });
 
   it('shows typed text in full, also when it has braces', () => {

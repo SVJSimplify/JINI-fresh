@@ -161,10 +161,12 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         if (BROWSER_ALIASES.test(app)) return ok(await openUrl('https://www.google.com/'));
         if (!deps.customLauncher && process.platform === 'win32') {
           const r = await deps.desktop.run({ cmd: 'launch', name: app }, 'jini');
-          if (r.ok) return ok(`Opened ${app}.`, r.result);
+          if (r.ok) return ok((r.result as { title?: string | null } | null)?.title ? `Opened ${app}.` : `Started ${app}, but no window has shown up yet.`, r.result);
           if (r.error.code === 'DENIED') return deniedBy(r.error.message);
           // It may be opening already. Trying another way would open it twice.
           if (r.error.code === 'TIMEOUT') throw new Error(`${app} is taking too long to open. It may still appear.`);
+          // Handing the name to Windows anyway would look like success, whatever happened.
+          if (r.error.code === 'NOT_FOUND') return notPossible(`There is no app called ${app} on this PC. Check the name with the user.`);
         }
         await deps.launcher(app, 'app');
         return ok(`Opened ${app}.`);

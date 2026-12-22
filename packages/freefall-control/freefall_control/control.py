@@ -122,7 +122,7 @@ class Control:
         s = str(on).strip().strip("[]#")
         if s.isdigit():
             for i in items:
-                if i.n == int(s):
+                if i.n and i.n == int(s):
                     return i
         q = tidy(str(on)).strip("\"'").lower()
         named = [i for i in items if i.role != "text"]

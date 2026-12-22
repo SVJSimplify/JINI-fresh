@@ -9,7 +9,7 @@ let tools = [];
 jini.on('event', (e) => { if (e.type === 'step.started') tools.push(`${e.step.action?.type ?? e.step.title} ${JSON.stringify(e.step.action?.params ?? {}).slice(0, 260)}`); if (e.type === 'step.finished' || e.type === 'step.completed') tools.push(`   -> ${e.step.status} ${String(e.step.result ?? e.step.error ?? '').slice(0, 200)}`); });
 for (let i = 0; i < 40 && jini.freefall.getStatus().state !== 'ready'; i++) await wait(500);
 console.log('app control', jini.freefall.getStatus(), 'model', model);
-const form = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', 'packages/freefall-control/tests/form.ps1'], { windowsHide: true }); await wait(5000);
+const form = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', 'packages/freefall-control/tests/form.ps1'], { stdio: 'ignore' }); await wait(6000);
 const look = async (app, extra = {}) => (await jini.freefall.call('look', { app, ...extra }).catch((e) => ({ text: String(e) }))).text;
 let good = 0;
 async function job(name, say, check) {
@@ -22,5 +22,7 @@ async function job(name, say, check) {
 await job('form', 'In the Jini Test Form window, set the full name to Asha Rao, switch on Shuffle, and press Add one three times. Then tell me what the count says.', async () => { const s = await look('Jini Test Form'); return s.includes('Count is 3') && s.includes('Asha Rao') && /"Shuffle" \(on/.test(s); });
 await job('notepad', 'Open Notepad and write a shopping list with milk, eggs and rice, each on its own line.', async () => { const s = (await look('Notepad')).toLowerCase(); return ['milk', 'eggs', 'rice'].every((w) => s.includes(w)); });
 await job('question', 'What songs are in the list in the Jini Test Form window, just the first three?', async () => true);
-console.log('\nasked the user:\n - ' + asked.join('\n - ')); console.log(`LIVE ${good} of 3`);
+await job('missing', 'Open the app called Zebra Planner.', async () => true);
+await job('calculator', 'Use the Calculator app to work out 37 times 24 and tell me what it shows.', async () => (await look('Calculator')).replace(/[, ]/g, '').includes('888'));
+console.log('\nasked the user:\n - ' + asked.join('\n - ')); console.log(`LIVE ${good} of 5`);
 form.kill(); spawn('taskkill', ['/f', '/im', 'notepad.exe']); jini.close(); setTimeout(() => process.exit(0), 1000);

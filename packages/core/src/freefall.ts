@@ -242,6 +242,19 @@ const YES_LASTS_MS = 600000;
 
 type Broker = Pick<PermissionBroker, 'request' | 'rules'>;
 
+type Step = { do: string; on?: number | string; text?: string; keys?: string; [k: string]: unknown };
+
+/** Small models fill in every blank: "on": 0 means nowhere special, and text with keys means both, one after the other. */
+export function tidyStep(s: Step): Step[] {
+  const { on, ...rest } = s;
+  const at = on === 0 || on === '' || on === '0' ? {} : on === undefined ? {} : { on };
+  if (s.do === 'type' && s.keys) {
+    const { keys, ...type } = rest;
+    return [{ ...type, ...at, do: 'type' }, { do: 'keys', keys }];
+  }
+  return [{ ...rest, ...at, do: s.do }];
+}
+
 async function plainly<T>(p: Promise<T>): Promise<T | AppProblem> {
   try {
     return await p;
@@ -308,7 +321,8 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
       ],
       risk: 'self',
       timeoutMs: 330000,
-      async run({ app, steps }, ctx) {
+      async run({ app, steps: asked }, ctx) {
+        const steps = asked.flatMap(tidyStep);
         if (mode() === 'look') return notPossible('The user only lets me look at apps, not use them. They can change that under Screen control in Settings.');
         const rule = ruleFor(broker.rules(), 'use_app', { app, steps });
         if (rule?.effect === 'deny') return deniedBy('blocked by your rule for use_app');
