@@ -1,0 +1,69 @@
+"""One JSON request per line in, one JSON answer per line out. Ends when its input closes, so it never outlives Jini."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import queue
+import sys
+import threading
+import traceback
+
+
+def main() -> None:
+    a = argparse.ArgumentParser()
+    a.add_argument("--hide-pid", type=int, action="append", default=[], help="programs never to read or touch, such as Jini itself")
+    args = a.parse_args()
+    out, lock = sys.stdout.buffer, threading.Lock()
+
+    def say(o: dict) -> None:
+        with lock:
+            out.write(json.dumps(o, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+            out.flush()
+
+    from .control import Control
+    from .reader import Problem
+
+    control = Control(set(args.hide_pid))
+    todo: queue.Queue = queue.Queue()
+
+    def listen() -> None:
+        for raw in sys.stdin.buffer:
+            try:
+                req = json.loads(raw)
+            except ValueError:
+                continue
+            if req.get("op") == "stop":
+                control.stop.set()  # taken at once, also in the middle of a job
+                say(dict(id=req.get("id"), ok=True, result=dict(stopped=True)))
+            else:
+                todo.put(req)
+        control.stop.set()
+        todo.put(None)
+
+    threading.Thread(target=listen, daemon=True).start()
+    say(dict(ready=True))
+    while (req := todo.get()) is not None:
+        rid = req.get("id")
+        try:
+            op, p = req.get("op"), req.get("params") or {}
+            if op == "windows":
+                r: object = control.windows()
+            elif op == "look":
+                r = control.look(**p)
+            elif op == "check":
+                r = control.check(**p)
+            elif op == "act":
+                r = control.act(**p)
+            else:
+                raise Problem(f"unknown request {op}")
+            say(dict(id=rid, ok=True, result=r))
+        except Problem as e:
+            say(dict(id=rid, ok=False, kind="problem", error=str(e)))
+        except Exception as e:
+            print(traceback.format_exc(), file=sys.stderr, flush=True)
+            say(dict(id=rid, ok=False, kind="crash", error=f"{type(e).__name__}: {e}"))
+
+
+if __name__ == "__main__":
+    main()

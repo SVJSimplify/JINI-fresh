@@ -164,18 +164,18 @@ function ScreenControl() {
   const on = f.enabled !== false;
   const set = (p: Record<string, unknown>) => act(() => client.call("freefall.set", { enabled: on, ...p }, 60000)).then(r.reload);
   return (
-    <Section title="Screen control" about="Jini looks at the screen and clicks and types in your apps. It asks before each job, and pressing Esc twice stops it" actions={<Dot tone={tone}>{word}</Dot>}>
+    <Section title="Screen control" about="Jini reads your apps as text, then clicks and types in them. It asks before it uses an app, and again before anything like Send, Delete or Pay. While it types or moves the mouse, press any key or click to take over" actions={<Dot tone={tone}>{word}</Dot>}>
       <div className="stack">
         <Switch label="Let Jini see and use your apps" value={on} changeAction={async (v) => void (await set({ enabled: v }))} />
         {on && (
-          <SegmentedControl label="How far it may go" value={f.mode ?? "drive"} onChange={(m) => void set({ mode: m })}>
-            <SegmentedControlItem value="guide" label="Only show me" />
-            <SegmentedControlItem value="background" label="In the background" />
-            <SegmentedControlItem value="drive" label="Take over" />
+          <SegmentedControl label="How far it may go" value={f.mode === "guide" ? "look" : (f.mode ?? "drive")} onChange={(m) => void set({ mode: m })}>
+            <SegmentedControlItem value="look" label="Only look" />
+            <SegmentedControlItem value="background" label="Without my mouse" />
+            <SegmentedControlItem value="drive" label="With mouse and keys" />
           </SegmentedControl>
         )}
         {on && (f.reason || f.error) && <p className="hush">{f.reason ?? f.error}</p>}
-        <p className="hush">Built on Freefall, open source under the MIT licence</p>
+        <p className="hush">Uses parts of Freefall, open source under the MIT licence. It never reads or fills in passwords</p>
       </div>
     </Section>
   );

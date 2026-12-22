@@ -306,8 +306,19 @@ function Cmd-Launch($r) {
     foreach ($a in $apps) { if ($a.name.ToLowerInvariant() -eq $q) { $hit = $a; break } }
     if (-not $hit) { foreach ($a in $apps) { if ($a.name.ToLowerInvariant().StartsWith($q)) { $hit = $a; break } } }
     if (-not $hit) { foreach ($a in $apps) { if ($a.name.ToLowerInvariant().Contains($q)) { $hit = $a; break } } }
-    if (-not $hit) { Fail 'NOT_FOUND' ('no app matches ' + $name) }
-    $target = [string]$hit.launch
+    if ($hit) {
+      $target = [string]$hit.launch
+    } else {
+      # Programs without a Start menu entry: on the PATH, or registered under App Paths.
+      $c = Get-Command -Name ([string]$name) -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($c) { $target = [string]$c.Source }
+      foreach ($root in @('HKCU:', 'HKLM:')) {
+        if ($target) { break }
+        $k = Get-Item -LiteralPath ($root + '\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\' + ([string]$name -replace '\.exe$', '') + '.exe') -ErrorAction SilentlyContinue
+        if ($k) { $target = [string]$k.GetValue('') }
+      }
+      if (-not $target) { Fail 'NOT_FOUND' ('no app matches ' + $name) }
+    }
   }
   $before = @{}
   foreach ($w in (List-Windows)) { $before[[string]$w.handle] = 1 }

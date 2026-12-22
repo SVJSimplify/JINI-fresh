@@ -14,7 +14,8 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
 | [Zod](https://github.com/colinhacks/zod) | Tool argument schemas and validation | MIT |
-| [Freefall for Windows](https://github.com/ELEVENCROWN9350/freefall) (port of [Freefall](https://github.com/walidboulanouar/freefall)), built from commit 31a00bb and shipped as `resources/freefall/Freefall.exe` | Screen and app control (observe, act, point, guide) through its MCP server; its LICENSE ships alongside it | MIT, Copyright (c) 2026 Walid Boulanouar & Freefall contributors |
+| [Freefall for Windows](https://github.com/ELEVENCROWN9350/freefall) commit 31a00bb, a port of [Freefall](https://github.com/walidboulanouar/freefall) | App control: parts of its Windows UI Automation, input and window code, modified, in `packages/freefall-control` (its `LICENSE` and a list of changes in `NOTICE.md` ship with it as `resources/freefall`). Not the full Freefall app | MIT, Copyright (c) 2026 Walid Boulanouar & Freefall contributors; Copyright (c) 2026 ELEVENCROWN9350 |
+| [comtypes](https://github.com/enthought/comtypes), [PyWinRT](https://github.com/pywinrt/pywinrt), [Python](https://www.python.org) | Bundled inside the app control program | MIT; MIT; PSF License |
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk) | MCP server connections | MIT |
 
 The full license texts ship with each package under `node_modules/<package>/LICENSE`; the Cline SDK license is also in `licenses/Apache-2.0-cline.txt`. Apache-2.0 components are used unmodified as npm packages; files in this repository that follow their designs say so in their header comments.

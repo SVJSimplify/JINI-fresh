@@ -64,7 +64,7 @@ CI (`.github/workflows/ci.yml`) runs core, desktop web, Windows Tauri build, and
 Implemented:
 - Core: intent routing, goals, employees, automations, permission broker with audit log, LLM provider (any OpenAI-compatible or Anthropic endpoint)
 - Browser control: `BrowserBridge` plus the Chromium extension in `apps/browser-extension`; owned background tabs, permission-gated clicks and typing, no password-field input
-- Desktop automation (Windows): app listing and launch, window tree, UI Automation invoke/type/keys, screenshots, all through the permission broker
+- App control (Windows): apps are read as text through UI Automation (no screenshots, so any model that can call tools works), then clicked, typed and scrolled in. Asks once per app and again before steps such as Send, Delete or Pay. Never reads or fills passwords. Built from parts of Freefall in `packages/freefall-control`; apps that describe nothing are read with Windows text recognition
 - Capability discovery and install: search the MCP registry, npm and GitHub, risk scoring, sandboxed npm install, skill install, MCP connect
 - Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
 - UI extensions: generated sandboxed tabs with versioning and rollback
@@ -75,7 +75,7 @@ Implemented:
 - CI for core, extension, desktop web, Windows installer and Android
 
 Not verified:
-- Android and desktop automation have not been exercised on real devices from CI; CI compiles and unit-tests only
+- Android has not been exercised on a real device from CI; it is compiled and unit-tested only. App control is tested in CI on Windows against Notepad, a form, a browser page and a picture-only window
 - Android release signing and store distribution
 
 ## Setup

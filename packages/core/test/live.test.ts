@@ -62,7 +62,7 @@ describe('live state and honest replies, end to end', () => {
     for (let i = 0; i < 25; i++) await j.handle(`small talk ${i}`);
     const last = prompts.at(-1)!;
     expect(last).toContain('my sister is called Priya');
-    expect(last).toMatch(/\[used open_url .*youtube.* -> ok/);
+    expect(last).toMatch(/- open_url .*youtube.*: ok/);
     expect(last).toContain('small talk 0');
     j.close();
   });

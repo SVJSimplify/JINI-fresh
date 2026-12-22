@@ -7,7 +7,7 @@ export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the
 - Fill tool arguments exactly as each tool's schema says. If a call is rejected, read the error and fix the arguments.
 - After tools run, answer in one or two short sentences suitable for being spoken aloud.
 - If a tool returns failed, denied or not_possible, tell the user plainly which one happened and why. Do not pretend it worked.
-- Only say you did something if a tool returned ok for it in this turn. Opening an app is not the same as using it: to act inside an app, use use_app.
+- Only say you did something if a tool returned ok for it in this turn. Opening an app is not the same as using it: to do something inside an app, read it with look_at_app, then use use_app, then check what changed.
 - The "Current state" section below is live. Trust it over anything said earlier in the conversation.
 - You can see the whole conversation so far. Use it: refer back to what the user said and what you did earlier.
 - When the user tells you a lasting fact or preference (their name, likes, people, plans), save it with remember. Use recall when an answer may depend on something they told you before.
@@ -45,14 +45,20 @@ export interface AgentResult {
 /** No text, tool call or tool result for this long means the model has hung. */
 const STALL_MS = 180000;
 
+/** Looking again is right once something has been done in between. */
+const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
+/** Pressing Next or scrolling down several times is normal. */
+const PATIENT = new Map([['use_app', 8]]);
+
 /** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
 export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
   const seen = new Map<string, number>();
   return async (name, args) => {
+    if (!LOOKS.has(name)) for (const k of [...seen.keys()]) if (LOOKS.has(k.slice(0, k.indexOf(':')))) seen.delete(k);
     const key = `${name}:${JSON.stringify(args)}`;
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
-    if (n >= REPEAT_LIMIT) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
+    if (n >= (PATIENT.get(name) ?? REPEAT_LIMIT)) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
     return beforeCall?.(name, args);
   };
 }
@@ -196,11 +202,16 @@ function spoken(steps: { text: string }[]): string {
 
 const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
 
+/** A tool call written out as words. It looks like a result, but nothing ran. */
+const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]+)+ \{.*\}: (?:ok|failed|denied|not_possible).*)\s*$/gm;
+
 /**
  * Last line of defence against claimed-but-not-done actions: if the reply says something
  * was done but no tool succeeded this turn, say so instead of passing the claim on.
  */
-export function guardClaims(reply: string, outcomes: ToolOutcome[]): string {
+export function guardClaims(said: string, outcomes: ToolOutcome[]): string {
+  const reply = said.replace(FAKE_CALL, '').trim();
+  if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;

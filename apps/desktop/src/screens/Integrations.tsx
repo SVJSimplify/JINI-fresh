@@ -236,7 +236,7 @@ function Mcp() {
                 <Dot tone={m.connected ? "live" : m.error ? "bad" : "off"} />
                 <RowText title={m.name} meta={m.connected ? count(m.tools ?? 0, "tool") : m.error ? `Not connected. ${m.error}` : "Not connected"} />
                 {!m.connected && <Button label={`Reconnect ${m.name}`} size="sm" variant="ghost" clickAction={async () => void (await act(() => client.call("mcp.reconnect", { id: m.id }, 90000)).then(r.reload))}>Reconnect</Button>}
-                {!m.id.startsWith("plugin_") && m.id !== "freefall" && <Sure label={`Remove ${m.name}`} title={`Remove ${m.name}?`} description="Jini loses the tools it brings." onYes={() => act(() => client.call("mcp.remove", { id: m.id }), `${m.name} is removed`).then(r.reload)} />}
+                {!m.id.startsWith("plugin_") && <Sure label={`Remove ${m.name}`} title={`Remove ${m.name}?`} description="Jini loses the tools it brings." onYes={() => act(() => client.call("mcp.remove", { id: m.id }), `${m.name} is removed`).then(r.reload)} />}
               </>
             )}
           </Rows>
