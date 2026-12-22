@@ -215,6 +215,12 @@ export class PageCheck {
     return state;
   }
 
+  /** YouTube sometimes wants a sign-in before it plays anything. Then nothing Jini does will start it. */
+  async wantsSignIn(w: OpenWindow, signal?: AbortSignal): Promise<boolean> {
+    const r = await this.ff.call<{ text: string }>('look', { pid: w.pid, find: 'sign in to confirm' }, signal).catch(() => undefined);
+    return /"Sign in to confirm/i.test(r?.text ?? '');
+  }
+
   private async button(pid: number, signal?: AbortSignal): Promise<{ n: number; pause: boolean } | undefined> {
     const r = await this.ff.call<{ text: string }>('look', { pid, find: 'keyboard shortcut k' }, signal).catch(() => undefined);
     const alt = r && /\[\d+\]/.test(r.text) ? r : await this.ff.call<{ text: string }>('look', { pid, find: '(k)' }, signal).catch(() => undefined);

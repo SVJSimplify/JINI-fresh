@@ -205,6 +205,11 @@ describe('videos', () => {
     expect(text(await none.run('play_video', { query: 'Billie Jean' }))).toContain('do not know whether it is playing');
   });
 
+  it('says so when YouTube wants a sign-in', async () => {
+    const t = tools({ windows: [win('Michael Jackson - Billie Jean (Official Video) - YouTube')], look: '"Sign in to confirm you’re not a bot"' });
+    expect(text(await t.run('play_video', { query: 'Billie Jean' }))).toContain('asks the user to sign in first');
+  }, 15000);
+
   it('presses Play once when it is paused, and is honest when that does not help', async () => {
     const c = tools({ windows: [win('Michael Jackson - Billie Jean (Official Video) - YouTube')], look: '[12] button "Play (k)"' });
     const p = new PageCheck({ getStatus: () => ({ state: 'ready' }), call: async (op: string) => (c.ops.push(op), op === 'media' ? [] : { text: '[12] button "Play (k)"' }) } as never, 5);

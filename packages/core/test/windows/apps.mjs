@@ -1,10 +1,11 @@
 // Runs on Windows against the built core and the built helper: the real Start menu, real apps, real browsers.
 //   node packages/core/test/windows/apps.mjs          (set JINI_FREEFALL_EXE)
 //   JINI_NET=1 also searches the web and plays a video.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { Jini } from '../../dist/index.js';
 
 let failed = 0;
@@ -18,7 +19,8 @@ const until = async (f, ms) => {
     if (v) return v;
   }
 };
-const jini = new Jini({ dbPath: ':memory:', dataDir: mkdtempSync(join(tmpdir(), 'jini-')), approver: async (r) => (console.log(`   asked: ${r.action.description.split('\n')[0]}`), true) });
+const home = mkdtempSync(join(tmpdir(), 'jini-'));
+const jini = new Jini({ dbPath: ':memory:', dataDir: home, approver: async (r) => (console.log(`   asked: ${r.action.description.split('\n')[0]}`), true) });
 await until(() => jini.freefall.getStatus().state === 'ready', 40000);
 ck('app control is ready', jini.freefall.getStatus().state === 'ready', jini.freefall.getStatus());
 const ctx = { signal: new AbortController().signal, actor: 'jini', origin: 'user', sessionId: jini.newSession().id };
@@ -72,6 +74,13 @@ o = await call('open_url', { url: 'https://example.com', browser: 'edge', profil
 ck('an unknown profile is not guessed', o.status === 'not_possible' && /profile/.test(o.message), o);
 o = await call('open_url', { url: 'https://example.com', browser: 'brave' });
 ck('a browser that is not here is named as such', o.status === 'not_possible' && /not installed/.test(o.message), o);
+
+// A page with a player like YouTube's: it is paused, and only its button says so.
+writeFileSync(join(home, 'player.html'), '<title>Jini Test Song</title><h1>Player</h1><button aria-label="Play keyboard shortcut k" onclick="this.ariaLabel=this.ariaLabel[1]===\'l\'?\'Pause keyboard shortcut k\':\'Play keyboard shortcut k\'">o</button>');
+spawn(edgeExe, [pathToFileURL(join(home, 'player.html')).href], { detached: true, stdio: 'ignore' }).unref();
+const song = await until(async () => (await jini.page.windows()).find((w) => /Jini Test Song/.test(w.title)), 20000);
+ck('sees that nothing plays when it may not press', song && (await jini.page.plays(song, 'Jini Test Song', false, undefined, 4000)) === 'paused', song);
+ck('presses Play once and sees that it plays', song && (await jini.page.plays(song, 'Jini Test Song', true)) === 'playing');
 
 if (process.env.JINI_NET) {
   for (const [name, only] of [['Exa', 'Exa'], ['Parallel', 'Parallel'], ['DuckDuckGo', 'DuckDuckGo']]) {

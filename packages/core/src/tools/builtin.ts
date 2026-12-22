@@ -231,6 +231,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         if (!sameTitle(o.window.title, v.title)) return ok(`Opened ${what} on YouTube in ${o.where}, but the window shows "${o.window.title}". Do not say it is playing.`, data);
         const state = await deps.page.plays(o.window, v.title, deps.mayPress?.() ?? false, ctx.signal);
         if (state === 'playing') return ok(`Playing ${what} on YouTube in ${o.where}. I checked: the window shows it and it is running.`, data);
+        if (await deps.page.wantsSignIn(o.window, ctx.signal)) return ok(`${what} is open on YouTube in ${o.where}, but it is not playing: YouTube asks the user to sign in first. Only the user can do that.`, data);
         if (state === 'paused') return ok(`${what} is open on YouTube in ${o.where}, but it is paused. The user may need to press Play once.`, data);
         return ok(`${what} is open on YouTube in ${o.where}. I could not check whether it is playing.`, data);
       }
