@@ -1,19 +1,14 @@
 /**
- * Agent features around the core loop: a to-do list, plan mode, chat compaction,
- * helper agents and saved routines.
+ * Agent features around the core loop: a to-do list, plan mode, helper agents and saved routines.
  *
  * Credits (see THIRD_PARTY_NOTICES.md):
  * - The to-do tool description is copied from sst/opencode (MIT), packages/core/src/tool/todowrite.txt.
  * - Plan mode follows sst/opencode's plan plugin and Cline's Plan/Act modes (Apache-2.0).
- * - Compaction follows the shape of Cline's basic compaction (Apache-2.0): keep the latest
- *   turns as they are, fold everything older into one running summary.
  * - Helper agents follow Cline's spawn-agent tool and OpenCode's subagent depth limit.
  * - Routines read the recipe format of block/goose (Apache-2.0): title, instructions or
  *   prompt, parameters, and an optional list of extensions.
  */
-import { generateText, type LanguageModel } from 'ai';
 import { z } from 'zod/v4';
-import type { SessionStore } from './sessions.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { defineTool, type ToolCtx, type ToolDef } from './tools/types.js';
 
@@ -63,47 +58,11 @@ export type AgentMode = 'act' | 'plan';
 export const PLAN_PROMPT = `\n\nYou are in Plan mode. Look things up and discuss the plan with the user, and write it with todo_write. Do not take actions that change anything: no opening apps, clicking, typing, installing, scheduling or sending. If the user asks you to carry it out, tell them to switch to Act mode.`;
 
 /** Tools that only look things up. In plan mode nothing else is offered. */
-export const READ_ONLY_TOOLS = new Set(['web_search', 'read_webpage', 'browser_tabs', 'browser_read', 'list_windows', 'inspect_window', 'look_at_app', 'recall', 'find_app', 'result_query', 'skill', 'todo_write', 'delegate']);
+export const READ_ONLY_TOOLS = new Set(['web_search', 'read_webpage', 'browser_tabs', 'browser_read', 'list_windows', 'inspect_window', 'look_at_app', 'recall', 'find_app', 'list_agents', 'coding_agents', 'result_query', 'skill', 'todo_write', 'delegate']);
 
 /** In plan mode only tools that cannot change anything are offered. */
 export function planFilter(_registry?: ToolRegistry): (name: string) => boolean {
   return (name) => READ_ONLY_TOOLS.has(name);
-}
-
-// ---------------------------------------------------------------- compaction
-
-export const COMPACT_PROMPT = `Summarise the conversation so far between the user and Jini, a desktop assistant, so the chat can continue without the older messages.
-Keep: what the user wants and why, facts they told you (names, preferences, dates), decisions made, what Jini actually did with tools and whether it worked, anything still open or promised.
-Drop: greetings, repetition and tool output that no longer matters.
-Write short plain bullet points, at most 300 words. If an earlier summary is given, merge it in.`;
-
-export interface CompactOptions {
-  /** Start compacting once the unsummarised chat is longer than this many characters. */
-  triggerChars?: number;
-  /** Keep this many of the latest messages word for word. */
-  keepLast?: number;
-}
-
-/** Fold older turns into the session's running summary. Returns true when it compacted. */
-export async function compactSession(store: SessionStore, sessionId: string, model: LanguageModel, opts: CompactOptions = {}, signal?: AbortSignal): Promise<boolean> {
-  const trigger = opts.triggerChars ?? 16000;
-  const keep = opts.keepLast ?? 8;
-  const msgs = store.unsummarized(sessionId);
-  const size = msgs.reduce((n, m) => n + m.content.length, 0);
-  if (size <= trigger || msgs.length <= keep) return false;
-  const older = msgs.slice(0, msgs.length - keep);
-  const prev = store.summary(sessionId)?.text;
-  const transcript = older.map((m) => `${m.role === 'user' ? 'User' : 'Jini'}: ${m.content.slice(0, 4000)}`).join('\n\n');
-  const r = await generateText({
-    model,
-    system: COMPACT_PROMPT,
-    prompt: `${prev ? `Earlier summary:\n${prev}\n\n` : ''}Conversation to fold in:\n${transcript}`,
-    abortSignal: signal
-  });
-  const text = r.text.trim();
-  if (!text) return false;
-  store.setSummary(sessionId, older.at(-1)!.id, text.slice(0, 6000));
-  return true;
 }
 
 // ---------------------------------------------------------------- helper agents
@@ -113,6 +72,10 @@ export interface HelperProfile {
   description: string;
   prompt: string;
   tools?: string[];
+  /** Set for agents the user made: their work is counted and kept. */
+  id?: string;
+  /** One line on what it is doing or did last. */
+  state?: string;
 }
 
 export const MAX_HELPER_DEPTH = 2;
@@ -130,7 +93,7 @@ export function helperTool(opts: {
   return defineTool({
     name: 'delegate',
     summary: 'Hand a self-contained sub-job to a helper agent and get its result back.',
-    doc: 'Use for a separate piece of work that needs several steps of its own, like researching one option while you handle another. Give the helper everything it needs in "task", because it does not see this chat. Optionally pick a helper by name from the helpers list.',
+    doc: 'Use for a separate piece of work that needs several steps of its own, like researching one option while you handle another. Give the helper everything it needs in "task", because it does not see this chat. Pick one of the user\'s agents or a helper by name when its job fits, and always when the user names one.',
     args: z.object({ task: z.string().min(10).max(4000), helper: z.string().optional() }),
     examples: [
       { say: 'compare two laptops', call: { task: 'Find the current price and battery life of the Dell XPS 13 on dell.com and summarise in 3 lines.' } },
@@ -140,10 +103,14 @@ export function helperTool(opts: {
     timeoutMs: 600000,
     run: async ({ task, helper }, ctx) => {
       if (opts.depth >= MAX_HELPER_DEPTH) return { status: 'not_possible', reason: 'Helpers cannot start more helpers this deep. Do this part yourself.' };
-      const profile = helper ? opts.profiles().find((p) => p.name.toLowerCase() === helper.toLowerCase()) : undefined;
+      const all = opts.profiles();
+      const want = helper?.trim().toLowerCase().replace(/^(the\s+)?(.+?)(\s+agent)?$/, '$2');
+      const near = want ? all.filter((p) => p.name.toLowerCase().includes(want)) : [];
+      const profile = want ? (all.find((p) => p.name.toLowerCase() === helper!.trim().toLowerCase()) ?? all.find((p) => p.name.toLowerCase() === want) ?? (near.length === 1 ? near[0] : undefined)) : undefined;
       if (helper && !profile) return { status: 'not_possible', reason: `No helper named "${helper}". Available: ${opts.profiles().map((p) => p.name).join(', ') || 'none'}` };
       const r = await opts.run({ task, profile, depth: opts.depth + 1, ctx });
-      return { status: 'ok', say: `Helper finished (${r.ok} tool calls worked, ${r.failed} did not)`, data: r.text };
+      const who = profile?.name ?? 'The helper';
+      return { status: 'ok', say: `${who} finished${r.ok + r.failed ? ` (${r.ok} steps worked${r.failed ? `, ${r.failed} did not` : ''})` : ''}. Result:\n${r.text.slice(0, 6000)}`, data: r.text.length > 6000 ? r.text.slice(6000) : undefined };
     }
   }) as unknown as ToolDef;
 }

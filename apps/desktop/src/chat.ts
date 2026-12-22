@@ -35,6 +35,8 @@ export interface Chat {
   /** Typed while Jini was working. Sent when the current reply ends. */
   queued?: string;
   todos: Todo[];
+  /** Messages up to this one reach the model as a summary. */
+  foldedUpTo?: string;
   loaded: boolean;
 }
 
@@ -103,8 +105,8 @@ async function refresh() {
 
 /** Read a chat back from the core, which is the record of what was really said and done. */
 async function reload(id: string, p: Partial<Chat> = {}) {
-  const [{ messages }, todos] = await Promise.all([client.session(id), client.call<Todo[]>("todos.get", { sessionId: id }).catch(() => [])]);
-  patch(id, { lines: toLines(messages), todos, loaded: true, ...p });
+  const [{ messages, foldedUpTo }, todos] = await Promise.all([client.session(id), client.call<Todo[]>("todos.get", { sessionId: id }).catch(() => [])]);
+  patch(id, { lines: toLines(messages), foldedUpTo, todos, loaded: true, ...p });
 }
 
 async function settle(id: string) {
@@ -191,7 +193,7 @@ export const unqueue = (id = state.current) => patch(id, { queued: undefined });
 export async function open(id: string) {
   set({ current: id });
   const r = await client.openSession(id);
-  patch(id, (c) => ({ lines: c.live ? c.lines : toLines(r.messages), loaded: true }));
+  patch(id, (c) => ({ lines: c.live ? c.lines : toLines(r.messages), foldedUpTo: r.foldedUpTo, loaded: true }));
   void client.call<Todo[]>("todos.get", { sessionId: id }).then((todos) => patch(id, { todos }), () => undefined);
 }
 

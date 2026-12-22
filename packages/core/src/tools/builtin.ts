@@ -20,7 +20,9 @@ export interface BuiltinDeps {
   desktop: Pick<DesktopController, 'run'>;
   browser: Pick<BrowserBridge, 'run' | 'status'>;
   webFetch: WebFetchLike;
-  workforce: Pick<Workforce, 'create' | 'findByName' | 'remove'>;
+  workforce: Pick<Workforce, 'create' | 'findByName' | 'remove' | 'list' | 'update'>;
+  /** What an agent did last, in one line. */
+  lastWork?(agentId: string): string | undefined;
   scheduler: Pick<AutomationScheduler, 'create'>;
   capabilities: Pick<CapabilityManager, 'searchDetailed' | 'install'>;
   search: Pick<WebSearch, 'search' | 'read'>;
@@ -401,16 +403,51 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
       name: 'create_agent',
       summary: 'Create a subagent with a name and a role.',
       doc: 'Use when the user asks for a helper agent for an ongoing job, e.g. "make an agent that tracks my invoices".',
-      args: z.object({ name: z.string().min(1).max(60), role: z.string().min(1).max(300) }).strict(),
+      args: z.object({ name: z.string().min(1).max(60), role: z.string().min(1).max(300), instructions: z.string().max(4000).optional().describe('How it should work, if the user said') }).strict(),
       examples: [
-        { say: 'create an agent called Scout that researches competitors', call: { name: 'Scout', role: 'Research competitors' } },
+        { say: 'create an agent called Scout that researches competitors', call: { name: 'Scout', role: 'Research competitors', instructions: 'Check their blogs and changelogs. Answer with a short list and links.' } },
         { say: 'make an invoice agent', call: { name: 'Invoice Agent', role: 'Track and chase invoices' } }
       ],
       risk: 'automatic',
-      async run({ name, role }) {
-        const emp = deps.workforce.create({ name, role, instructions: `You are ${name}, responsible for: ${role}.`, skills: [] });
+      async run({ name, role, instructions }) {
+        if (deps.workforce.list().some((e) => e.name.toLowerCase() === name.trim().toLowerCase())) return notPossible(`There is already an agent called ${name}. Use update_agent to change it, or pick another name.`);
+        const emp = deps.workforce.create({ name, role, instructions: instructions ?? '', skills: [] });
         deps.onAgentCreated?.(emp);
-        return ok(`Created agent ${emp.name}.`, { id: emp.id });
+        return ok(`Created agent ${emp.name}. Give it work with delegate, helper "${emp.name}".`, { id: emp.id });
+      }
+    }),
+    defineTool({
+      name: 'list_agents',
+      summary: "List the user's own agents: their job, what they are doing now and what they did last.",
+      doc: 'Use when the user asks about their agents, or before giving one work. To give one work, call delegate with its name.',
+      args: z.object({}).strict(),
+      examples: [
+        { say: 'what are my agents doing', call: {} },
+        { say: 'which agents do I have', call: {} }
+      ],
+      risk: 'automatic',
+      async run() {
+        const all = deps.workforce.list();
+        if (!all.length) return ok('The user has no agents yet. create_agent makes one.');
+        return ok(`${all.length} ${all.length === 1 ? 'agent' : 'agents'}.\n${all.map((e) => `- ${e.name}: ${e.role}. ${e.status === 'busy' ? 'Working now' : e.status === 'disabled' ? 'Switched off' : 'Free'}, ${e.stats.done} done, ${e.stats.failed} failed.${deps.lastWork?.(e.id) ? ` Last: ${deps.lastWork(e.id)}` : ''}`).join('\n')}`);
+      }
+    }),
+    defineTool({
+      name: 'update_agent',
+      summary: 'Change the name, the job or the instructions of one of the user\'s agents.',
+      doc: 'Give the agent\'s current name and only what should change.',
+      args: z.object({ name: z.string().min(1).max(60), new_name: z.string().min(1).max(60).optional(), role: z.string().min(1).max(300).optional(), instructions: z.string().max(4000).optional() }).strict(),
+      examples: [
+        { say: 'Scout should also look at prices', call: { name: 'Scout', role: 'Research competitors and their prices' } },
+        { say: 'rename the invoice agent to Penny', call: { name: 'Invoice Agent', new_name: 'Penny' } }
+      ],
+      risk: 'automatic',
+      async run({ name, new_name, role, instructions }) {
+        const emp = deps.workforce.findByName(name);
+        if (!emp) return notPossible(`There is no agent named ${name}.`);
+        const next = deps.workforce.update(emp.id, { ...(new_name ? { name: new_name.trim() } : {}), ...(role ? { role: role.trim() } : {}), ...(instructions !== undefined ? { instructions } : {}) });
+        deps.onAgentCreated?.(next);
+        return ok(`Changed ${emp.name}${next.name !== emp.name ? `, now called ${next.name}` : ''}: ${next.role}.`);
       }
     }),
     defineTool({

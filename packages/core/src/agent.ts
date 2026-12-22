@@ -1,5 +1,6 @@
 import { generateText, isStepCount, streamText, type Instructions, type LanguageModel, type ModelMessage } from 'ai';
 import type { ToolRegistry, ToolHooks } from './tools/registry.js';
+import { shortenOld } from './compact.js';
 import type { ToolCtx, ToolOutcome } from './tools/types.js';
 
 export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the user's computer.
@@ -31,6 +32,8 @@ export interface AgentInput {
   onDelta?: (text: string) => void;
   /** Only these tools are offered (plan mode). Undefined offers all. */
   allowTools?: (name: string) => boolean;
+  /** Tokens one turn may take before old tool results are shortened. */
+  roomForTurn?: number;
   retry?: RetryPolicy;
   stallMs?: number;
 }
@@ -167,34 +170,53 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
       input.hooks?.onFinish?.(o, id);
     }
   };
-  const messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
+  let messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
   const all = input.registry.toAiTools(input.ctx, hooks);
   const tools = input.allowTools ? Object.fromEntries(Object.entries(all).filter(([n]) => input.allowTools!(n))) : all;
-  const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: isStepCount(maxSteps), abortSignal: AbortSignal.any([input.ctx.signal, stall.signal]), maxRetries: 0 };
+  const abortSignal = AbortSignal.any([input.ctx.signal, stall.signal]);
+  const prepareStep = ({ messages: now }: { messages: ModelMessage[] }) => {
+    const less = shortenOld(now, input.roomForTurn ?? 24000);
+    return less ? { messages: less } : {};
+  };
   const stalled = () => {
     if (stall.signal.aborted && !input.ctx.signal.aborted) throw stall.signal.reason;
   };
+  let used = 0;
+  const pass = async (): Promise<{ text: string; hitStepLimit: boolean; answer: ModelMessage[] }> => {
+    const left = maxSteps - used;
+    const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: isStepCount(left), prepareStep, abortSignal, maxRetries: 0 };
+    let steps: { text: string; toolCalls: unknown[] }[];
+    let answer: ModelMessage[];
+    if (input.onDelta) {
+      let failure: unknown;
+      const r = streamText({ ...common, onError: ({ error }) => void (failure ??= error) });
+      for await (const piece of r.textStream) {
+        alive();
+        progress.touched = true;
+        input.onDelta(piece);
+      }
+      stalled();
+      if (failure) throw failure;
+      if (input.ctx.signal.aborted) throw input.ctx.signal.reason ?? new Error('cancelled');
+      steps = await r.steps;
+      answer = (await r.response).messages;
+    } else {
+      const r = await generateText(common);
+      steps = r.steps;
+      answer = r.response.messages;
+    }
+    used += steps.length;
+    return { text: spoken(steps), hitStepLimit: steps.length >= left && (steps.at(-1)?.toolCalls.length ?? 0) > 0, answer };
+  };
   alive();
   try {
-  if (input.onDelta) {
-    let failure: unknown;
-    const r = streamText({ ...common, onError: ({ error }) => void (failure ??= error) });
-    for await (const piece of r.textStream) {
-      alive();
-      progress.touched = true;
-      input.onDelta(piece);
+    let r = await pass();
+    // Some models go silent after a tool did not work. They get one more turn to try another way or to say so.
+    if (!r.text && !r.hitStepLimit && outcomes.length && used < maxSteps) {
+      messages = [...messages, ...r.answer, { role: 'user', content: NUDGE }];
+      r = await pass();
     }
-    stalled();
-    if (failure) throw failure;
-    if (input.ctx.signal.aborted) throw input.ctx.signal.reason ?? new Error('cancelled');
-    const steps = await r.steps;
-    const lastHadCalls = (steps.at(-1)?.toolCalls.length ?? 0) > 0;
-    return { text: spoken(steps), outcomes, steps: steps.length, hitStepLimit: steps.length >= maxSteps && lastHadCalls };
-  }
-  const result = await generateText(common);
-  const steps = result.steps.length;
-  const lastHadCalls = (result.steps.at(-1)?.toolCalls.length ?? 0) > 0;
-  return { text: spoken(result.steps), outcomes, steps, hitStepLimit: steps >= maxSteps && lastHadCalls };
+    return { text: r.text, outcomes, steps: used, hitStepLimit: r.hitStepLimit };
   } catch (e) {
     stalled();
     throw e;
@@ -202,6 +224,8 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     clearTimeout(timer);
   }
 }
+
+const NUDGE = '(Not from the user. You have not answered yet. If a step did not work, try another way now, or tell the user in one or two plain sentences what you found and what did not work.)';
 
 /** Everything the model said across the turn, so text written before a tool call is kept. */
 function spoken(steps: { text: string }[]): string {
@@ -226,9 +250,34 @@ export function guardClaims(said: string, outcomes: ToolOutcome[]): string {
   return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }
 
+/** What was tried, for a sentence like "I could not ...". */
+const TRIED: Record<string, string> = {
+  web_search: 'search the web',
+  read_webpage: 'read that page',
+  open_url: 'open that page',
+  open_search: 'open the search',
+  open_app: 'open the app',
+  play_video: 'play that',
+  look_at_app: 'look at the app',
+  use_app: 'use the app',
+  take_photo: 'take a photo',
+  schedule_task: 'set the reminder',
+  delegate: 'get that done by a helper',
+  remember: 'save that',
+  recall: 'search my memory'
+};
+
 /** Plain-language reply when the model gave no final text (step limit, or it stopped after tools). */
 export function fallbackReply(outcomes: ToolOutcome[], hitStepLimit: boolean): string {
-  const lines = outcomes.map((o) => (o.status === 'ok' ? o.message : `${o.tool} ${o.status.replace('_', ' ')}: ${o.message.split('\n')[0]}`));
+  const lines = outcomes.map((o) => {
+    const why = o.message.split('\n')[0]!.replace(/^(not possible|denied|failed|rejected args|unknown tool): */i, '').trim();
+    if (o.status === 'ok') return why;
+    const what = TRIED[o.tool] ?? `use ${o.tool.replace(/^mcp_/, '').replace(/_/g, ' ')}`;
+    if (o.status === 'denied') return `I did not ${what}, because it was not allowed${why ? `: ${why}` : '.'}`;
+    if (o.status === 'rejected_args' || o.status === 'unknown_tool') return `I could not ${what}. I got the request wrong on my side.`;
+    return `I could not ${what}. ${why}`.trim();
+  });
   if (hitStepLimit) lines.push('I stopped after too many steps without finishing.');
-  return lines.join('\n') || 'Done.';
+  // Three failed tries of one thing are one sentence.
+  return [...new Set(lines)].join('\n') || 'Done.';
 }

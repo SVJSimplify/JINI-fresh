@@ -33,7 +33,7 @@ export function ruleFor(rules: PermissionRule[], tool: string, params: unknown):
  * Actions that bring new code onto the machine, steps in an app that may not be undone, and the camera.
  * Each one is a separate decision, so a standing "always allow" is never kept or honoured for them.
  */
-export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start', 'app.careful', 'camera.photo']);
+export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start', 'app.careful', 'camera.photo', 'coder.start', 'coder.permission']);
 
 export interface Decision {
   approved: boolean;

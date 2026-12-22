@@ -163,10 +163,10 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'sessions.get': (p) => {
       const session = jini.sessions.get(need(p.id, 'id'));
       if (!session) throw new Error('that chat no longer exists');
-      return { session, messages: jini.sessions.messages(session.id) };
+      return { session, messages: jini.sessions.messages(session.id), foldedUpTo: jini.sessions.summary(session.id)?.upto };
     },
     // Same, and makes it the current chat.
-    'sessions.open': (p) => ({ session: jini.openSession(need(p.id, 'id')), messages: jini.sessions.messages(String(p.id)) }),
+    'sessions.open': (p) => ({ session: jini.openSession(need(p.id, 'id')), messages: jini.sessions.messages(String(p.id)), foldedUpTo: jini.sessions.summary(String(p.id))?.upto }),
     'sessions.new': () => jini.newSession(),
     'sessions.rename': (p) => jini.sessions.rename(need(p.id, 'id'), need(p.title, 'title')),
     'sessions.delete': (p) => jini.deleteSession(need(p.id, 'id')),
@@ -186,6 +186,23 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       jini.emitEvent({ type: 'employee.created', employee: e });
       return e;
     },
+    'employees.update': (p) =>
+      jini.updateAgent(need(p.id, 'id'), {
+        name: typeof p.name === 'string' ? p.name.trim() : undefined,
+        role: typeof p.role === 'string' ? p.role.trim() : undefined,
+        instructions: typeof p.instructions === 'string' ? p.instructions : undefined,
+        status: p.status === 'idle' || p.status === 'disabled' ? p.status : undefined
+      }),
+    'employees.remove': (p) => jini.removeAgent(need(p.id, 'id')),
+    'coders.list': () => jini.coders.list(),
+    'coders.check': (p) => {
+      const id = jini.coders.find(need(p.id, 'id'));
+      if (!id) throw new Error('no such coding agent');
+      return jini.coders.check(id, 'user');
+    },
+    'coders.stop': (p) => jini.coders.stop(need(p.runId, 'runId')),
+    'runs.of': (p) => jini.runs.of(need(p.who, 'who'), 20),
+    'runs.running': () => jini.runs.running(),
     'automations.list': () => jini.scheduler.list().map((a) => ({ ...a, when: describeSchedule(a.schedule), nextRun: a.enabled ? nextRun(a, Date.now()) : undefined })),
     'automations.pause': (p) => jini.scheduler.pause(String(p.id)),
     'automations.resume': (p) => jini.scheduler.resume(String(p.id)),
@@ -225,6 +242,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'plugins.setEnabled': (p) => {
       jini.plugins.setEnabled(String(p.name ?? ''), p.enabled !== false);
       jini.reloadPlugins();
+      return jini.plugins.list();
+    },
+    'plugins.setValues': async (p) => {
+      const v = p.values && typeof p.values === 'object' ? Object.fromEntries(Object.entries(p.values as Record<string, unknown>).map(([k, x]) => [k, String(x ?? '')])) : {};
+      await jini.setPluginValues(need(p.name, 'name'), v);
       return jini.plugins.list();
     },
     'permissions.rules': () => jini.broker.rules(),

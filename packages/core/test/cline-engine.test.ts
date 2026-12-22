@@ -9,6 +9,7 @@ function fakeOpenAI() {
   let turn = 0;
   const bodies: string[] = [];
   const server = createServer((req, res) => {
+    if (req.method !== 'POST') return void res.writeHead(404).end();
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {

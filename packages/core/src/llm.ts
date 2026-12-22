@@ -167,6 +167,9 @@ export class ConfigurableProvider implements LLMProvider {
   }
 }
 
+/** Context sizes some services list with their models. Learned when the list is read, so long chats fit the model in use. */
+export const contextSizes = new Map<string, number>();
+
 export async function listModels(input: { kind: ProviderKind; baseUrl: string; apiKey: string }, fetchImpl: FetchLike = defaultFetch): Promise<string[]> {
   if (!input.baseUrl || !/^https?:\/\//i.test(input.baseUrl)) throw new Error('invalid baseUrl');
   if (!input.apiKey) throw new Error('apiKey required');
@@ -182,7 +185,10 @@ export async function listModels(input: { kind: ProviderKind; baseUrl: string; a
   if (!Array.isArray(data.data)) throw new Error('model list has no data');
   const ids: string[] = [];
   for (const m of data.data as unknown[]) {
-    if (isRecord(m) && typeof m.id === 'string' && m.id) ids.push(m.id);
+    if (!isRecord(m) || typeof m.id !== 'string' || !m.id) continue;
+    ids.push(m.id);
+    const size = m.context_length ?? m.context_window ?? m.max_context_length;
+    if (typeof size === 'number' && size > 0) contextSizes.set(m.id, size);
   }
   return [...new Set(ids)].sort();
 }

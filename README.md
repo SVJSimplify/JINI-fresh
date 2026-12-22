@@ -129,6 +129,10 @@ One memory ties everything together (`packages/core/src/fabric.ts`): facts, peop
 
 Apps on Windows come from an index built from the Start menu (`apps.ts`), so nothing has to be set up. It is read at start, when the Start menu changes, every 30 minutes, and once more when an app is not found. Tips on how to use an app are kept with it. `open_url` and `play_video` (`web.ts`) can use a named browser and profile, look at what the window shows afterwards, and say a video plays only when it does. `take_photo` uses the Windows camera and asks every single time.
 
+The user's own agents are real workers: each has a job and instructions, is listed to the model, does its work through the same tools and rules, and its past work is kept (`runs.ts`) and tied into memory. Claude Code, Codex, OpenCode and Hermes are found on the PC and driven through the Agent Client Protocol (`acp.ts`, `coders.ts`). They keep their own sign-in, are always put in a mode that asks, and every question they have is a normal approval that cannot be made permanent. Starting one in a folder asks first. For Claude Code and Codex a small open source adapter is fetched from npm once, after asking.
+
+Long chats are folded before they outgrow the model (`compact.ts`): sized by the model's own context, tried with the backup models, with growing pauses after failures, and with the user's own sentences when no model answers. The full messages stay visible and searchable.
+
 Web search (`search.ts`) goes to Exa, then Parallel, then DuckDuckGo, and says which one answered. The first two work without a key up to a daily limit; an Exa key can be added in Settings.
 
 Large tool outputs (over about 4 KB) are stored in SQLite with full-text search, and the model receives the first part with a reference; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.

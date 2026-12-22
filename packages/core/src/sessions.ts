@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { digest, tokens } from './compact.js';
 import { searchTerms, searchWords } from './memory.js';
 import type { ToolStatus } from './tools/types.js';
 
@@ -138,15 +139,6 @@ export class SessionStore {
     });
   }
 
-  /**
-   * Past turns for the model, text only. Tool traffic from old turns is left out on purpose:
-   * it is already summarised in the assistant's reply and would waste tokens.
-   */
-  /**
-   * Conversation for the model, oldest first. Keeps what tools did (as one short line each),
-   * so the model remembers its own actions, and fits a character budget instead of a fixed,
-   * small message count, so long chats keep their earlier turns.
-   */
   /** The rolling summary of older turns, written by compaction, and the last message it covers. */
   summary(sessionId: string): { upto: string; text: string } | undefined {
     return this.db.prepare('SELECT upto, text FROM summaries WHERE session_id = ?').get(sessionId) as { upto: string; text: string } | undefined;
@@ -180,24 +172,23 @@ export class SessionStore {
     return out.filter((m) => m.content.trim() !== '');
   }
 
-  history(sessionId: string, maxChars = 24000, maxMessages = 200): { role: 'user' | 'assistant'; content: string }[] {
+  /**
+   * The conversation for the model, oldest first, within a budget of tokens. What does not fit is told
+   * in short, never dropped without a word.
+   */
+  history(sessionId: string, budget = 6000): { role: 'user' | 'assistant'; content: string }[] {
     const sum = this.summary(sessionId);
-    const lead: { role: 'user' | 'assistant'; content: string }[] = sum ? [{ role: 'user', content: `Summary of our earlier conversation:\n${sum.text}` }, { role: 'assistant', content: 'Got it. I will keep that in mind.' }] : [];
-    return [...lead, ...this.recent(sessionId, maxChars - (sum?.text.length ?? 0), maxMessages)];
-  }
-
-  private recent(sessionId: string, maxChars: number, maxMessages: number): { role: 'user' | 'assistant'; content: string }[] {
-    const all = this.unsummarized(sessionId)
-      .map(({ role, content }) => ({ role, content }))
-      .filter((m) => m.content.trim() !== '')
-      .slice(-maxMessages);
+    const all = this.unsummarized(sessionId);
     // A single huge paste is shortened, not allowed to push the whole chat out of memory.
-    const cap = Math.floor(maxChars / 2);
-    const fit = all.map((m) => (m.content.length <= cap ? m : { ...m, content: `${m.content.slice(0, Math.floor(cap * 0.7))}\n[... ${m.content.length - cap} characters left out ...]\n${m.content.slice(-Math.floor(cap * 0.25))}` }));
-    let used = 0;
+    const cap = Math.floor(budget * 0.5 * 3.8);
+    const fit = all.map((m) => ({ role: m.role, content: tokens(m.content) <= budget * 0.5 ? m.content : `${m.content.slice(0, Math.floor(cap * 0.6))}\n[... ${m.content.length - Math.floor(cap * 0.8)} characters left out ...]\n${m.content.slice(-Math.floor(cap * 0.2))}` }));
+    let used = tokens(sum?.text ?? '');
     let start = fit.length;
-    while (start > 0 && used + fit[start - 1]!.content.length <= maxChars) used += fit[--start]!.content.length;
-    return fit.slice(start);
+    while (start > 0 && used + tokens(fit[start - 1]!.content) <= budget) used += tokens(fit[--start]!.content);
+    while (start > 0 && start < fit.length && fit[start]!.role === 'assistant') start++;
+    const early = start > 0 ? digest(sum?.text, all.slice(0, start), 4000) : sum?.text;
+    const lead: { role: 'user' | 'assistant'; content: string }[] = early ? [{ role: 'user', content: `Summary of our earlier conversation:\n${early}` }, { role: 'assistant', content: 'Got it. I will keep that in mind.' }] : [];
+    return [...lead, ...fit.slice(start)];
   }
 }
 

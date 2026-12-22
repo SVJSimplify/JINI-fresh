@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
@@ -23,8 +23,6 @@ interface SlashCommand {
 
 // Things Jini's own tools can do today.
 const STARTERS = ["Open YouTube and search for lo-fi beats", "What's on the page in my browser?", "Remind me every Friday at 5 to send the report"];
-
-const OUTCOME: Record<string, string> = { running: "", ok: "", failed: "didn't work", rejected_args: "tried it the wrong way", denied: "not allowed", not_possible: "", unknown_tool: "no such tool", cancelled: "stopped" };
 
 export function Home() {
   const online = useOnline();
@@ -157,7 +155,10 @@ function Thread({ chat }: { chat: Chat }) {
       >
         <div className="log-in">
           {chat.lines.map((l) => (
-            <Message key={l.id} l={l} />
+            <Fragment key={l.id}>
+              <Message l={l} />
+              {l.id === chat.foldedUpTo && <p className="folded">Jini keeps a summary of everything above, so there is room to go on. Nothing is deleted</p>}
+            </Fragment>
           ))}
           {chat.live && <Writing live={chat.live} />}
         </div>
@@ -235,7 +236,6 @@ function Step({ r }: { r: ToolRun }) {
   const [open, setOpen] = useState(false);
   const soft = r.status === "not_possible" || r.status === "denied" || r.status === "cancelled";
   const bad = r.status !== "ok" && r.status !== "running";
-  const why = OUTCOME[r.status] ?? r.status;
   const can = !!r.message && r.message.length > 0;
   return (
     <motion.li className={`step step-${r.status === "ok" ? "ok" : r.status === "running" ? "run" : soft ? "soft" : "bad"}`} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.24, ease }}>
@@ -245,7 +245,6 @@ function Step({ r }: { r: ToolRun }) {
         </span>
         <span className="step-name">{stepWords(r)}</span>
         {r.target && <span className="step-target">{r.target}</span>}
-        {bad && why && <span className="step-why">{why}</span>}
       </button>
       {(open || bad) && r.message && <p>{plain(new Error(r.message.replace(/^(not possible|denied|failed|rejected args|unknown tool): /i, "")))}</p>}
     </motion.li>

@@ -23,7 +23,7 @@ import {
 } from './llm.js';
 import { McpManager, type McpServerConfig } from './mcp.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } from './agent.js';
-import { languageModelFor } from './llm.js';
+import { contextSizes, languageModelFor, listModels } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
 import { builtinTools, guardedFetch } from './tools/builtin.js';
 import { mcpToolDefs } from './tools/mcp-tools.js';
@@ -42,8 +42,11 @@ import { PermissionBroker, type Approver } from './permissions.js';
 import { AutomationScheduler, describeSchedule } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
 import { PluginManager } from './plugins.js';
-import { compactSession, helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
+import { Compactor, contextSize, historyBudget, tooLong } from './compact.js';
+import { helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
 import { z } from 'zod/v4';
+import { RunLog, type Run } from './runs.js';
+import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
 import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 
@@ -69,6 +72,8 @@ export interface JiniOptions {
   launcher?: Launcher;
   /** For tests: where the app control helper is. */
   freefall?: FreefallOptions;
+  /** For tests: stand-ins for the coding agents. */
+  coders?: Partial<ConstructorParameters<typeof Coders>[0]>;
   concurrency?: number;
   /** How long a chat must be quiet before Jini learns from it. */
   learnAfterMs?: number;
@@ -130,6 +135,14 @@ export const defaultLauncher: Launcher = (target, kind) =>
     });
   });
 
+/** A long list in a fixed amount of room: descriptions shrink first, then only names are left. Every name stays, so each can still be asked for. */
+export function shortList(items: { name: string; about: string }[], room: number): string {
+  const names = items.reduce((n, x) => n + x.name.length + 5, 0);
+  const each = Math.min(200, Math.floor((room - names) / Math.max(1, items.length)));
+  if (each < 24) return `- ${items.map((x) => x.name).join(', ')}`.slice(0, room * 2);
+  return items.map((x) => `- ${x.name}: ${x.about.length > each ? `${x.about.slice(0, each).replace(/\s+\S*$/, '')}…` : x.about}`).join('\n');
+}
+
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 class EmptyReply extends Error {}
@@ -157,6 +170,11 @@ export class Jini extends EventEmitter {
   readonly tools: ToolRegistry;
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
+  private readonly compactor: Compactor;
+  /** Work done by agents and helpers, kept across restarts. */
+  readonly runs: RunLog;
+  /** Claude Code, Codex, OpenCode and Hermes, where they are installed. */
+  readonly coders: Coders;
   /** Everything Jini knows, tied together. */
   readonly fabric: Fabric;
   readonly apps: AppIndex;
@@ -200,6 +218,8 @@ export class Jini extends EventEmitter {
       mcp: this.mcp,
       getState: () => this.store.getSetting('plugins.state'),
       setState: (st) => this.store.setSetting('plugins.state', st),
+      values: (plugin) => (this.store.getSetting<Record<string, Record<string, string>>>('plugins.values') ?? {})[plugin] ?? {},
+      env: this.env,
       approve: async (summary) => (await this.broker.request({ type: 'plugin.install', description: summary, params: {} }, 'user', 'controlled')).approved
     });
     this.baseSkillDirs = [...(opts.skillDirs ?? []), this.capabilities.skillsDir];
@@ -234,6 +254,9 @@ export class Jini extends EventEmitter {
 
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
+    this.compactor = new Compactor(this.sessions);
+    this.runs = new RunLog(this.store.db);
+    this.runs.onChange = (run) => this.emitEvent({ type: 'run.updated', run });
     if (this.ownsStore) this.tidyAfterRestart();
     this.freefall = new FreefallBridge({
       ...opts.freefall,
@@ -251,6 +274,16 @@ export class Jini extends EventEmitter {
     this.apps.onChange = (added) => this.emitEvent({ type: 'apps.changed', added: added.length });
     this.browsers = new Browsers(this.env);
     this.page = new PageCheck(this.freefall);
+    this.coders = new Coders({
+      dataDir: this.dataDir,
+      runs: this.runs,
+      broker: this.broker,
+      env: this.env,
+      npmCli: npmCliNextTo(),
+      getSigned: () => this.store.getSetting<Partial<Record<CoderId, boolean>>>('coders.signed') ?? {},
+      setSigned: (v) => this.store.setSetting('coders.signed', v),
+      ...opts.coders
+    });
     this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
     this.memoryTimer.unref?.();
@@ -266,6 +299,7 @@ export class Jini extends EventEmitter {
         browser: this.browser,
         webFetch: this.webFetch,
         workforce: this.workforce,
+        lastWork: (id) => this.lastWork(id),
         scheduler: this.scheduler,
         capabilities: this.capabilities,
         search: this.search,
@@ -274,9 +308,14 @@ export class Jini extends EventEmitter {
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
         onAgentCreated: (e) => this.emitEvent({ type: 'employee.created', employee: e as Employee }),
-        onAgentRemoved: (id) => this.emitEvent({ type: 'employee.removed', id })
+        onAgentRemoved: (id) => {
+          this.runs.removeOf(id);
+          this.fabric.drop(`agent:${id}`);
+          this.emitEvent({ type: 'employee.removed', id });
+        }
       });
     this.tools.registerAll(builtins);
+    this.tools.registerAll(coderTools(this.coders));
     this.oldWindowTools = builtins.filter((t) => OLD_WINDOW_TOOLS.has(t.name));
     this.browserTools = builtins.filter((t) => t.name.startsWith('browser_'));
     if (this.onWindows()) {
@@ -320,7 +359,7 @@ export class Jini extends EventEmitter {
   /** Agents, reminders, skills and the rest live in their own places. Memory only mirrors what is there. */
   syncFabric(): void {
     const f = this.fabric;
-    f.sync('agent', this.workforce.list().map((e) => ({ id: e.id, name: e.name, words: e.role })));
+    f.sync('agent', this.workforce.list().map((e) => ({ id: e.id, name: e.name, words: e.role, data: { last: this.lastWork(e.id) ?? '' } })));
     f.sync('reminder', this.scheduler.list().map((a) => ({ id: a.id, name: a.name, words: a.action.type === 'notify' ? a.action.message : a.action.text, data: { when: describeSchedule(a.schedule), on: a.enabled } })));
     f.sync('skill', this.skills.list().map((k) => ({ id: k.name, name: k.name, words: k.description.slice(0, 200) })));
     f.sync('plugin', this.plugins.list().map((p) => ({ id: p.name, name: p.name, words: (p.description ?? '').slice(0, 200) })));
@@ -406,6 +445,7 @@ export class Jini extends EventEmitter {
     this.store.deleteSetting(`learn.upto.${id}`);
     clearTimeout(this.learning.get(id));
     this.learning.delete(id);
+    this.compactor.forget(id);
     this.fabric.drop(`chat:${id}`);
     return this.sessions.delete(id);
   }
@@ -480,6 +520,7 @@ export class Jini extends EventEmitter {
     for (const t of this.learning.values()) clearTimeout(t);
     this.learning.clear();
     this.apps.stop();
+    this.coders.stopAll();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     this.scheduler.stop();
@@ -734,7 +775,9 @@ export class Jini extends EventEmitter {
 
   private async runTurn(text: string, model: LanguageModel, opts: HandleOptions, session: SessionInfo | undefined): Promise<HandleResult> {
     const fromAutomation = opts.origin === 'automation';
-    const history = session ? this.sessions.history(session.id) : [];
+    const budget = await this.historyBudget(model);
+    if (session) await this.makeRoom(session.id, model, budget, { always: true, signal: opts.signal });
+    const history = session ? this.sessions.history(session.id, budget) : [];
     // "/command args" from an installed plugin becomes that command's prompt.
     const said = text;
     const expanded = this.plugins.expand(text);
@@ -814,6 +857,7 @@ export class Jini extends EventEmitter {
         // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
         text: `${text}${this.fabric.forMessage(text, page.ids, session?.id)}`,
         maxSteps: MAX_STEPS,
+        roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
         system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onDelta: this.streamReplies
@@ -858,7 +902,14 @@ export class Jini extends EventEmitter {
       const provider = this.provider instanceof ConfigurableProvider ? this.provider.config : undefined;
       const useCline = this.store.getSetting<string>('agent.engine') === 'cline' && provider && !this.modelOverride;
       // Loaded only when switched on; Cline's provider kit is large.
-      const r = useCline ? await (await import('./cline-engine.js')).runClineAgent(input, provider) : await runAgent(input);
+      const go = async (x: AgentInput) => (useCline ? (await import('./cline-engine.js')).runClineAgent(x, provider) : runAgent(x));
+      const r = await go(input).catch(async (e: unknown) => {
+        // Nothing has happened yet and it was simply too much to read: fold harder and ask once more.
+        if (!tooLong(e) || outcomes.length || turn.reply || signal.aborted) throw e;
+        const less = Math.round((await this.historyBudget(model)) / 3);
+        if (session) await this.makeRoom(session.id, model, less, { always: true, signal, at: 0.5 });
+        return go({ ...input, history: session ? this.sessions.history(session.id, less).slice(0, -1) : [] });
+      });
       goal.decisions.push(`engine: ${useCline ? 'cline' : 'jini'}${r.model ? ` (${r.model})` : ''}`);
       outcomes = r.outcomes;
       const silent = !r.text && !r.outcomes.length && !r.hitStepLimit;
@@ -886,8 +937,37 @@ export class Jini extends EventEmitter {
     this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply });
     if (session && !signal.aborted) this.learnLater(session.id, model);
     // Fold older turns into a summary once the chat gets long, after the reply is out.
-    if (session && !signal.aborted) void compactSession(this.sessions, session.id, model).catch(() => undefined);
+    if (session && !signal.aborted) void this.historyBudget(model).then((budget) => this.makeRoom(session.id, model, budget, { at: 0.7 })).catch(() => undefined);
     return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
+  }
+
+  /** What the model can read, from its provider's own list where it says so. */
+  async contextOf(model: LanguageModel): Promise<number> {
+    const id = typeof model === 'string' ? model : model.modelId;
+    const c = this.provider instanceof ConfigurableProvider && !this.modelOverride ? this.provider.config : undefined;
+    if (c && c.model === id && !contextSizes.has(id)) {
+      const kept = this.store.getSetting<Record<string, number>>('model.context') ?? {};
+      if (kept[id]) contextSizes.set(id, kept[id]!);
+      else {
+        // Asked once. Zero means the provider does not say.
+        contextSizes.set(id, 0);
+        void listModels({ kind: c.kind, baseUrl: c.baseUrl, apiKey: c.apiKey })
+          .then(() => contextSizes.get(id) && this.store.setSetting('model.context', { ...kept, [id]: contextSizes.get(id) }))
+          .catch(() => undefined);
+      }
+    }
+    return contextSize(id, contextSizes.get(id));
+  }
+
+  private async historyBudget(model: LanguageModel): Promise<number> {
+    return historyBudget(await this.contextOf(model));
+  }
+
+  /** Fold older messages into a summary before the chat outgrows the model, and tell the window when it happened. */
+  private async makeRoom(id: string, model: LanguageModel, budget: number, o: { at?: number; always?: boolean; signal?: AbortSignal } = {}): Promise<boolean> {
+    const did = await this.compactor.room(id, { ...o, budget, models: [model, ...(await this.fallbackModels())] });
+    if (did) this.emitEvent({ type: 'session.updated', sessionId: id });
+    return did;
   }
 
   private async preToolHook(name: string, args: unknown, sessionId?: string): Promise<ToolOutcome | undefined> {
@@ -951,13 +1031,35 @@ export class Jini extends EventEmitter {
   }
 
   helperProfiles(): HelperProfile[] {
-    return this.plugins.agents().map((a) => ({ name: a.name, description: a.description, prompt: a.prompt, tools: a.tools }));
+    const own = this.workforce
+      .list()
+      .filter((e) => e.status !== 'disabled')
+      .map((e): HelperProfile => {
+        const past = this.runs.of(e.id, 3).filter((r) => r.status === 'done');
+        return {
+          id: e.id,
+          name: e.name,
+          description: e.role,
+          state: e.status === 'busy' ? 'working now' : 'free',
+          prompt: `Your name is ${e.name}. Your job: ${e.role}.${e.instructions ? `\n${e.instructions}` : ''}${past.length ? `\n\nWhat you did before, newest first:\n${past.map((r) => `- ${r.task.slice(0, 200)}: ${r.result.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}` : ''}`
+        };
+      });
+    return [...own, ...this.plugins.agents().map((a) => ({ name: a.name, description: a.description, prompt: a.prompt, tools: a.tools }))];
+  }
+
+  private lastWork(agentId: string): string | undefined {
+    const r = this.runs.of(agentId, 1)[0];
+    return r && `${r.task.replace(/\s+/g, ' ').slice(0, 100)} (${r.status}${r.result ? `: ${r.result.replace(/\s+/g, ' ').slice(0, 160)}` : ''})`;
   }
 
   private helperContext(): string {
-    const h = this.helperProfiles();
-    if (!h.length) return '';
-    return `\n\nHelpers you can hand work to with delegate:\n${h.map((x) => `- ${x.name}: ${x.description.slice(0, 160)}`).join('\n')}`;
+    const all = this.helperProfiles();
+    const own = all.filter((x) => x.id);
+    const rest = all.filter((x) => !x.id);
+    const mine = own.length ? `\n\nThe user's own agents. Give one work with delegate when it fits its job:\n${own.slice(0, 20).map((x) => `- ${x.name}: ${x.description.slice(0, 160)} (${x.state})`).join('\n')}` : '';
+    const code = this.coders.list().filter((c) => c.installed);
+    const coding = code.length ? `\n\nCoding agents on this PC, for code_task: ${code.map((c) => `${c.name}${c.signedIn === false ? ' (not signed in)' : ''}`).join(', ')}. Hand real coding work to them.` : '';
+    return `${mine}${coding}${rest.length ? `\n\nHelpers from plugins, also for delegate:\n${shortList(rest.map((x) => ({ name: x.name, about: x.description })), 1800)}` : ''}`;
   }
 
   private delegateTool(model: LanguageModel, depth: number): ToolDef {
@@ -966,20 +1068,81 @@ export class Jini extends EventEmitter {
       depth,
       run: async ({ task, profile, depth: d, ctx }) => {
         const allowed = profile?.tools?.length ? new Set(profile.tools) : undefined;
-        const sub = await runAgent({
+        const log = this.runs.start(profile?.id ?? 'helper', profile?.name ?? 'Helper', task, ctx.sessionId);
+        const work = async (signal: AbortSignal) => {
+          const sub = await runAgent({
           model,
           registry: this.tools,
           history: [],
           text: task,
           system: `${AGENT_SYSTEM}\n\nYou are a helper working on one sub-job for Jini. Do the job, then reply with the result only.${profile ? `\n\n${profile.prompt}` : ''}${this.runtimeContext()}`,
+          maxSteps: 20,
           allowTools: (n) => n !== 'delegate' && (!allowed || allowed.has(n)) && (this.agentMode() !== 'plan' || planFilter(this.tools)(n)),
-          ctx: { signal: ctx.signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
+          ctx: { signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
           // Helpers answer to the same plugin hooks as Jini itself.
-          hooks: { beforeCall: (n, a) => this.preToolHook(n, a, ctx.sessionId), onFinish: (o) => this.postToolHook(o, ctx.sessionId) }
-        });
-        return { text: sub.text || fallbackReply(sub.outcomes, sub.hitStepLimit), ok: sub.outcomes.filter((o) => o.status === 'ok').length, failed: sub.outcomes.filter((o) => o.status !== 'ok').length };
+          hooks: {
+            beforeCall: (n, a) => this.preToolHook(n, a, ctx.sessionId),
+            onStart: (n, a, id) => this.runs.step(log.id, id ?? n, { what: n, tool: n, args: a, status: 'running' }),
+            onFinish: (o, id) => {
+              for (const v of videoIdsIn(o.message)) this.videos.add(v);
+              this.runs.step(log.id, id ?? o.tool, { what: o.tool, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300) });
+              this.postToolHook(o, ctx.sessionId);
+            }
+          }
+          });
+          const tried = sub.outcomes.length;
+          const worked = sub.outcomes.filter((o) => o.status === 'ok').length;
+          const text = sub.text || fallbackReply(sub.outcomes, sub.hitStepLimit);
+          if (!sub.text && tried && !worked) throw new Error(text);
+          return { text, ok: worked, failed: tried - worked };
+        };
+        try {
+          // The user's own agents go through the work queue, so what they show as busy, done and failed is true.
+          let done: { text: string; ok: number; failed: number };
+          if (profile?.id) {
+            const h = this.workforce.assign(profile.id, { title: task.slice(0, 80), run: (c) => work(c.signal) });
+            const stop = () => h.cancel();
+            ctx.signal.addEventListener('abort', stop, { once: true });
+            try {
+              done = await h.promise;
+            } finally {
+              ctx.signal.removeEventListener('abort', stop);
+            }
+          } else done = await work(ctx.signal);
+          this.runs.end(log.id, 'done', done.text);
+          this.workDone(log);
+          return done;
+        } catch (e) {
+          this.runs.end(log.id, ctx.signal.aborted || e instanceof CancelledError ? 'stopped' : 'failed', (e as Error).message);
+          throw e;
+        }
       }
     });
+  }
+
+  /** An agent's work joins the rest of memory: which chat it was for, and what came out. */
+  private workDone(r: Run): void {
+    if (!this.workforce.get(r.who)) return;
+    this.syncFabric();
+    if (r.sessionId) this.fabric.tie(`chat:${r.sessionId}`, 'gave work to', `agent:${r.who}`);
+  }
+
+  updateAgent(id: string, patch: { name?: string; role?: string; instructions?: string; status?: 'idle' | 'disabled' }): Employee {
+    const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<Employee>;
+    if (clean.name !== undefined && !clean.name.trim()) throw new Error('an agent needs a name');
+    const e = this.workforce.update(id, clean);
+    this.emitEvent({ type: 'employee.created', employee: e });
+    return e;
+  }
+
+  removeAgent(id: string): boolean {
+    const ok = this.workforce.remove(id);
+    if (ok) {
+      this.runs.removeOf(id);
+      this.fabric.drop(`agent:${id}`);
+      this.emitEvent({ type: 'employee.removed', id });
+    }
+    return ok;
   }
 
   routines(): Routine[] {
@@ -1176,7 +1339,7 @@ export class Jini extends EventEmitter {
   private async skillContext(_text: string): Promise<string> {
     const list = this.skills.list();
     if (!list.length) return '';
-    return `\n\nSkills you can load with the skill tool when a task matches:\n${list.map((k) => `- ${k.name}: ${k.description.slice(0, 200)}`).join('\n')}`;
+    return `\n\nSkills you can load with the skill tool when a task matches:\n${shortList(list.map((k) => ({ name: k.name, about: k.description })), 3000)}`;
   }
 
   private skillTool(): ToolDef {
@@ -1205,6 +1368,19 @@ export class Jini extends EventEmitter {
     this.skills = new SkillRegistry([...this.baseSkillDirs, ...this.plugins.load()]);
     this.skills.load();
     this.emitEvent({ type: 'plugins.changed' });
+  }
+
+  /** Keys a plugin asked for. Its server is started again with them. */
+  async setPluginValues(plugin: string, values: Record<string, string>): Promise<void> {
+    const all = this.store.getSetting<Record<string, Record<string, string>>>('plugins.values') ?? {};
+    const mine = { ...(all[plugin] ?? {}) };
+    for (const [k, v] of Object.entries(values)) {
+      if (v.trim()) mine[k] = v.trim();
+      else delete mine[k];
+    }
+    this.store.setSetting('plugins.values', { ...all, [plugin]: mine });
+    for (const m of this.plugins.list().find((p) => p.name === plugin)?.mcp ?? []) await this.mcp.remove(m.id);
+    this.reloadPlugins();
   }
 
   addMcpServer(cfg: McpServerConfig): void {
@@ -1279,7 +1455,7 @@ export class Jini extends EventEmitter {
         return `Installed ${pick.name} (${pick.risk.level} risk).`;
       }
       case 'employee.create': {
-        const emp: Employee = this.workforce.create({ name: String(p.name), role: String(p.role), instructions: `You are ${String(p.name)}, responsible for: ${String(p.role)}.`, skills: (p.skills as string[]) ?? [] });
+        const emp: Employee = this.workforce.create({ name: String(p.name), role: String(p.role), instructions: '', skills: (p.skills as string[]) ?? [] });
         this.emitEvent({ type: 'employee.created', employee: emp });
         return `Created employee ${emp.name} (${emp.role}).`;
       }

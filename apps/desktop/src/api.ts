@@ -36,6 +36,14 @@ export type RpcMethod =
   | "goals.list"
   | "employees.list"
   | "employees.create"
+  | "employees.update"
+  | "employees.remove"
+  | "runs.of"
+  | "runs.running"
+  | "coders.list"
+  | "coders.check"
+  | "coders.stop"
+  | "plugins.setValues"
   | "automations.list"
   | "audit.list"
   | "mindmap"
@@ -488,7 +496,7 @@ export class JiniClient {
     return this.call<{ current: string; sessions: SessionInfo[] }>("sessions.list");
   }
   openSession(id: string) {
-    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.open", { id });
+    return this.call<{ session: SessionInfo; messages: ChatMessage[]; foldedUpTo?: string }>("sessions.open", { id });
   }
   renameSession(id: string, title: string) {
     return this.call<boolean>("sessions.rename", { id, title });
@@ -500,7 +508,7 @@ export class JiniClient {
     return this.call<ActiveTurn[]>("turns.active");
   }
   session(id: string) {
-    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.get", { id });
+    return this.call<{ session: SessionInfo; messages: ChatMessage[]; foldedUpTo?: string }>("sessions.get", { id });
   }
   newSession() {
     return this.call<SessionInfo>("sessions.new");

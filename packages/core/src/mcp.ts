@@ -18,6 +18,8 @@ export interface McpHealth {
   latencyMs?: number;
   tools?: number;
   error?: string;
+  /** The service wants the user to sign in first. */
+  needsSignIn?: boolean;
 }
 
 export class McpAuthorizationError extends Error {
@@ -150,9 +152,16 @@ export class McpManager {
       return { id, connected: true, latencyMs: Date.now() - start, tools: r.tools.length };
     } catch (e) {
       await this.disconnect(id);
-      return { id, connected: false, error: (e as Error).message };
+      const m = (e as Error).message;
+      if (wantsSignIn(e)) return { id, connected: false, needsSignIn: true, error: 'needs sign-in, not supported yet' };
+      return { id, connected: false, error: m };
     }
   }
+}
+
+export function wantsSignIn(e: unknown): boolean {
+  const x = e as { code?: unknown; message?: string; name?: string };
+  return x?.code === 401 || x?.code === 403 || x?.name === 'UnauthorizedError' || /\b401\b|unauthori[sz]ed|authentication required|invalid[_ ]token|missing.{0,20}(token|authorization)/i.test(String(x?.message ?? ''));
 }
 
 function getDefaultEnv(): Record<string, string> {
