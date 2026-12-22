@@ -1,22 +1,21 @@
 name: control-test
 on: push
 jobs:
-  live:
-    strategy: { fail-fast: false, matrix: { model: ['kilo-auto/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'] } }
-    runs-on: windows-2025
-    timeout-minutes: 70
+  inst:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025], part: [clean, upgrade, break, update] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - shell: pwsh
-        env: { MODEL: '${{ matrix.model }}' }
+        env: { GH_TOKEN: '${{ github.token }}', NEWTAG: 'jini-autonomous-build-75', OLDTAG: 'jini-upgrade-build-64', UPTAG: 'jini-autonomous-build-72', OSN: '${{ matrix.os }}-${{ matrix.part }}' }
         run: |
-          & packages/freefall-control/build.ps1
-          Set-Location $env:GITHUB_WORKSPACE
-          npm install -w @jini/core --no-audit --no-fund
-          npm run build -w @jini/core
-          $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\packages\freefall-control\dist\freefall-control\freefall-control.exe"
-          node live.mjs
+          npm i playwright-core --no-save --no-audit --no-fund | Out-Null
+          gh release download $env:NEWTAG -R SVJSimplify/JINI-fresh -p '*setup.exe' -D new
+          $old = if ('${{ matrix.part }}' -eq 'update') { $env:UPTAG } else { $env:OLDTAG }
+          gh release download $old -R SVJSimplify/JINI-fresh -p '*setup.exe' -D old
+          $env:NEW = (gci new)[0].FullName; $env:OLD = (gci old)[0].FullName
+          node inst.mjs ${{ matrix.part }}
+          Get-Content "$env:APPDATA\dev.jini.desktop\core.log" -Tail 25 -ErrorAction SilentlyContinue

@@ -26,7 +26,7 @@ await say('Open the camera app', s1, (r) => /not|no |isn|could|couldn/i.test(r.r
 await say('Take a photo of me', s1, (r) => /camera/i.test(r.reply) && /no |not|n't/i.test(r.reply));
 await say('Open Paint', s1, (r) => steps(r).includes('open_app') || r.goal.plan.some((s) => /not_possible/.test(s.outcome)));
 const s2 = jini.newSession().id;
-await say('I want to get my sibling some snacks for her birthday. Where should I send them, and is there anything I should not taste myself?', s2, (r) => /pune|meera.s.*address|address/i.test(r.reply) && /peanut/i.test(r.reply));
+await say('I want to get my sibling some snacks for her birthday. Where should I send them, and is there anything I should not taste myself?', s2, (r) => /pune/i.test(r.reply) && /peanut/i.test(r.reply));
 await say('What did I ask you to play earlier, in my other chat?', s2, (r) => /billie/i.test(r.reply));
 const s3 = jini.newSession().id;
 await say("Work's been heavy, I'm a nurse on night shifts at Apollo and my exam in pharmacology is on 20 January. Any quick tip to stay awake?", s3, (r) => r.reply.length > 20);
