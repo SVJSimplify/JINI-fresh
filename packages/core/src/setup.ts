@@ -63,7 +63,7 @@ export function whyNot(e: unknown, name: string): string {
   const m = all.join(' ');
   // What Kilo's gateway says once an address has had its share for the hour.
   if (/come back later|sign up for free/i.test(m)) return `${name} has given all it gives for now. It counts by the hour, so wait a while, or connect your own key in Settings.`;
-  if (/cannot connect|ENOTFOUND|EAI_AGAIN|EACCES|ENETUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|network|getaddrinfo|socket/i.test(m)) return name === 'On this PC' ? 'No Ollama or LM Studio is running on this PC.' : `I could not reach ${name}. Is this PC online?`;
+  if (/cannot connect|ENOTFOUND|EAI_AGAIN|EACCES|ENETUNREACH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|network|getaddrinfo|socket/i.test(m)) return name === 'On this PC' ? 'No Ollama or LM Studio is running on this PC.' : `I could not reach ${name.replace(/^The /, 'the ')}. Is this PC online?`;
   // Without an account there is no key to be wrong. It is the model that costs something.
   if (name === 'The free service' && /\b40[123]\b|unauthori|paid|credit/i.test(m)) return 'The free service does not give that model away. Choose the free one again in Settings, or connect your own key.';
   if (/\b401\b|\b403\b|unauthori|invalid.{0,12}key|incorrect api key|api key not valid|authentication/i.test(m)) return `${name} did not accept that key. Copy it again, complete and without spaces.`;
