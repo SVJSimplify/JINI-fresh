@@ -1,9 +1,10 @@
+import { lookup } from 'node:dns/promises';
 import { z } from 'zod/v4';
 import type { AutomationAction, Schedule } from '../contracts.js';
 import { BrowserError, type BrowserBridge } from '../browser.js';
 import type { CapabilityManager } from '../capabilities.js';
 import type { DesktopCommand, DesktopController, DesktopResult } from '../desktop.js';
-import type { AutomationScheduler } from '../scheduler.js';
+import { describeSchedule, type AutomationScheduler } from '../scheduler.js';
 import type { Workforce } from '../workforce.js';
 import { defineTool, deniedBy, notPossible, ok, type ToolDef, type ToolReturn } from './types.js';
 
@@ -25,12 +26,44 @@ export interface BuiltinDeps {
 }
 
 const BROWSER_ALIASES = /^(the\s+)?(web\s+)?(browser|internet|chrome|edge|firefox|default browser)$/i;
-const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?|0\.0\.0\.0)/i;
+const PRIVATE_HOST = /^(localhost$|.+\.(localhost|local|internal|lan)$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[(::1?|::ffff:.*|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$)/i;
+
+/** True for addresses on this machine or the local network. Judged on the parsed host, so "a@127.0.0.1" and "0x7f000001" are caught. */
+export function isPrivateUrl(url: string): boolean {
+  try {
+    return PRIVATE_HOST.test(new URL(normalizeUrl(url)).hostname);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Fetch for reading web pages. A public name can point at a private address, and a public page
+ * can redirect to one, so every hop is checked. An address that is private as written was
+ * already approved by the user and is let through.
+ */
+export const guardedFetch: WebFetchLike = async (url, init) => {
+  const asked = isPrivateUrl(url);
+  let at = url;
+  for (let hop = 0; hop < 6; hop++) {
+    if (!asked) {
+      const host = new URL(at).hostname;
+      const found = isPrivateUrl(at) ? [{ address: host }] : await lookup(host.replace(/^\[|\]$/g, ''), { all: true }).catch(() => []);
+      if (found.some((a) => isPrivateUrl(`http://${a.address.includes(':') ? `[${a.address}]` : a.address}/`))) throw new Error(`${host} points to a private network address, so it was not opened`);
+    }
+    const res = await fetch(at, { ...init, redirect: 'manual' });
+    const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+    if (!next) return res;
+    at = new URL(next, at).toString();
+  }
+  throw new Error('too many redirects');
+};
 
 /** "youtube" -> https://www.youtube.com, "x.com/home" -> https://x.com/home. Rejects non-http schemes. */
 export function normalizeUrl(input: string): string {
   const t = input.trim();
-  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^https?:\/\//i.test(t)) throw new Error(`only http(s) links can be opened, got "${t.split(':')[0]}:"`);
+  // "localhost:3000" is a host with a port, not a link scheme.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(t) && !/^https?:\/\//i.test(t)) throw new Error(`only http(s) links can be opened, got "${t.split(':')[0]}:"`);
   if (/^https?:\/\//i.test(t)) return new URL(t).toString();
   if (/^[a-z0-9-]+$/i.test(t)) return `https://www.${t.toLowerCase()}.com/`;
   return new URL(`https://${t}`).toString();
@@ -73,7 +106,7 @@ const tabId = z.number().int().nonnegative().describe('Tab id from browser_tabs'
 export function builtinTools(deps: BuiltinDeps): ToolDef[] {
   const openUrl = async (url: string): Promise<string> => {
     if (deps.browser.status().connected) {
-      await deps.browser.run({ action: 'navigate', url });
+      await deps.browser.run({ action: 'navigate', url, show: true });
       return `Opened ${url} in the connected browser.`;
     }
     await deps.launcher(url, 'url');
@@ -118,7 +151,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
       name: 'open_app',
       summary: 'Launch a desktop application by name.',
       doc: 'Use for installed programs such as Spotify, Notepad, VS Code, Calculator. Not for websites (use open_url). "Browser" on its own means open_url with no url.',
-      args: z.object({ app: z.string().min(1).max(80).regex(/^[\w .+()\-]+$/, 'letters, digits, spaces and . + ( ) - only') }).strict(),
+      args: z.object({ app: z.string().min(1).max(80).refine((s) => /^[\p{L}\p{N}\p{M} .,+()'’&_-]+$/u.test(s), 'use the name of the app only') }).strict(),
       examples: [
         { say: 'open spotify', call: { app: 'Spotify' } },
         { say: 'launch notepad', call: { app: 'Notepad' } }
@@ -130,6 +163,8 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
           const r = await deps.desktop.run({ cmd: 'launch', name: app }, 'jini');
           if (r.ok) return ok(`Opened ${app}.`, r.result);
           if (r.error.code === 'DENIED') return deniedBy(r.error.message);
+          // It may be opening already. Trying another way would open it twice.
+          if (r.error.code === 'TIMEOUT') throw new Error(`${app} is taking too long to open. It may still appear.`);
         }
         await deps.launcher(app, 'app');
         return ok(`Opened ${app}.`);
@@ -163,7 +198,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         { say: 'summarize this article https://example.com/post', call: { url: 'https://example.com/post' } },
         { say: 'what does nodejs.org say', call: { url: 'nodejs.org' } }
       ],
-      risk: ({ url }) => (PRIVATE_HOST.test(url.replace(/^https?:\/\//i, '')) ? 'controlled' : 'automatic'),
+      risk: ({ url }) => (isPrivateUrl(url) ? 'controlled' : 'automatic'),
       timeoutMs: 25000,
       async run({ url }, ctx) {
         const target = normalizeUrl(url);
@@ -227,28 +262,31 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
     ...desktopTools(deps),
     defineTool({
       name: 'schedule_task',
-      summary: 'Create a recurring automation or reminder.',
-      doc: 'schedule.kind "daily" runs at hour:minute local time; "every" runs every N minutes. Set notify_only for plain reminders ("remind me to drink water"). Automations cannot create other automations.',
+      summary: 'Create a reminder or automation, once or repeating.',
+      doc: 'schedule.kind "daily" runs at hour:minute local time; "weekly" runs at hour:minute on the given days (0 = Sunday, 6 = Saturday); "every" runs every N minutes; "once" runs one time, in_minutes from now. Set notify_only for plain reminders ("remind me to drink water"). Automations cannot create other automations.',
       args: z.object({
         task: z.string().min(1).max(500).describe('What to do or what to remind about'),
         schedule: z.discriminatedUnion('kind', [
           z.object({ kind: z.literal('daily'), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) }),
-          z.object({ kind: z.literal('every'), minutes: z.number().int().min(1).max(10080) })
+          z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) }),
+          z.object({ kind: z.literal('every'), minutes: z.number().int().min(1).max(10080) }),
+          z.object({ kind: z.literal('once'), in_minutes: z.number().int().min(1).max(525600) })
         ]),
         notify_only: z.boolean().default(false)
       }).strict(),
       examples: [
         { say: 'remind me to stretch every hour', call: { task: 'Stretch', schedule: { kind: 'every', minutes: 60 }, notify_only: true } },
+        { say: 'remind me every Friday at 5 to send the report', call: { task: 'Send the report', schedule: { kind: 'weekly', days: [5], hour: 17, minute: 0 }, notify_only: true } },
         { say: 'every morning at 8 summarize tech news', call: { task: 'Summarize today\'s tech news', schedule: { kind: 'daily', hour: 8, minute: 0 } } }
       ],
       risk: 'controlled',
       async run({ task, schedule, notify_only }, ctx) {
         if (ctx.origin === 'automation') return notPossible('Automations cannot create other automations.');
-        const sched: Schedule = schedule.kind === 'daily' ? { kind: 'daily', hour: schedule.hour, minute: schedule.minute } : { kind: 'interval', ms: schedule.minutes * 60000 };
+        const sched: Schedule =
+          schedule.kind === 'every' ? { kind: 'interval', ms: schedule.minutes * 60000 } : schedule.kind === 'once' ? { kind: 'once', at: Date.now() + schedule.in_minutes * 60000 } : schedule;
         const action: AutomationAction = notify_only ? { type: 'notify', message: task } : { type: 'handle', text: task };
         const a = deps.scheduler.create({ name: task.slice(0, 60), schedule: sched, action });
-        const when = schedule.kind === 'daily' ? `daily at ${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}` : `every ${schedule.minutes} min`;
-        return ok(`Scheduled "${a.name}" ${when}.`, { id: a.id });
+        return ok(`Scheduled "${a.name}" ${describeSchedule(sched)}.`, { id: a.id });
       }
     }),
     defineTool({
@@ -384,7 +422,7 @@ function desktopTools(deps: BuiltinDeps): ToolDef[] {
         { say: 'bring chrome to front', call: { handle: 5550 } }
       ],
       risk: 'self',
-      run: async ({ handle: h }) => fromDesktop(await run({ cmd: 'focus', handle: h }), () => 'Focused the window.')
+      run: async ({ handle: h }) => fromDesktop(await run({ cmd: 'focus', handle: h }).then((r): DesktopResult => (r.ok && (r.result as { focused?: boolean } | null)?.focused === false ? { ok: false, error: { code: 'NOT_FOUND', message: 'Windows would not bring that window to the front.' } } : r)), () => 'Focused the window.')
     })
   ] as ToolDef[];
 }

@@ -39,9 +39,12 @@ const session = {
   }
 };
 
-async function loadOwned() {
-  if (!ownedCache) ownedCache = new Set(await session.get('owned', []));
-  return ownedCache;
+// The promise is shared, so two callers that arrive while it loads get the same set.
+let ownedLoading;
+function loadOwned() {
+  if (ownedCache) return Promise.resolve(ownedCache);
+  ownedLoading ??= session.get('owned', []).then((v) => (ownedCache ??= new Set(v)));
+  return ownedLoading;
 }
 
 async function saveOwned() {
@@ -212,6 +215,7 @@ function pageLocate(q) {
     }
     const editable = el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'submit', 'checkbox', 'radio', 'file', 'image', 'reset'].includes(type));
     if (!editable) return { error: 'element is not editable' };
+    if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-readonly') === 'true') return { error: 'that field is read-only' };
     el.focus();
     if (typeof el.select === 'function') el.select();
   }
@@ -237,11 +241,12 @@ async function actTabs() {
   return { tabs: await listOwned() };
 }
 
-async function actNavigate({ url, tabId }) {
+async function actNavigate({ url, tabId, show }) {
+  // "Open YouTube" is for the person to see. Pages Jini reads for itself stay in the background.
   const target = safeUrl(url);
   let id = tabId;
   if (id === undefined || id === null) {
-    const t = await chrome.tabs.create({ url: target, active: false });
+    const t = await chrome.tabs.create({ url: target, active: show === true });
     id = t.id;
     await markOwned(id);
     try {
@@ -251,7 +256,7 @@ async function actNavigate({ url, tabId }) {
     }
   } else {
     await requireOwned(id);
-    await chrome.tabs.update(id, { url: target, active: false });
+    await chrome.tabs.update(id, show === true ? { url: target, active: true } : { url: target });
   }
   await waitLoaded(id);
   const d = await describeTab(id);

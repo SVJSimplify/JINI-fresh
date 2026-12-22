@@ -30,6 +30,7 @@ export interface AgentInput {
   /** Only these tools are offered (plan mode). Undefined offers all. */
   allowTools?: (name: string) => boolean;
   retry?: RetryPolicy;
+  stallMs?: number;
 }
 
 export interface AgentResult {
@@ -39,6 +40,21 @@ export interface AgentResult {
   hitStepLimit: boolean;
   model?: string;
   attempts?: number;
+}
+
+/** No text, tool call or tool result for this long means the model has hung. */
+const STALL_MS = 180000;
+
+/** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
+export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
+  const seen = new Map<string, number>();
+  return async (name, args) => {
+    const key = `${name}:${JSON.stringify(args)}`;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n >= REPEAT_LIMIT) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
+    return beforeCall?.(name, args);
+  };
 }
 
 /** Same tool with the same arguments this many times in one turn is treated as a loop (pattern from sst/opencode). */
@@ -61,6 +77,8 @@ const DEFAULT_RETRY: RetryPolicy = { attempts: 3, baseMs: 800, maxMs: 8000 };
 export function isRetryable(err: unknown): boolean {
   const e = err as { statusCode?: number; status?: number; isRetryable?: boolean; message?: string; cause?: unknown; name?: string };
   if (e?.name === 'AbortError') return false;
+  // The AI SDK wraps the real error once its own retries are used up.
+  if ((e as { lastError?: unknown })?.lastError) return isRetryable((e as { lastError: unknown }).lastError);
   if (typeof e?.isRetryable === 'boolean') return e.isRetryable;
   const code = e?.statusCode ?? e?.status;
   if (code !== undefined) return code === 408 || code === 409 || code === 429 || code >= 500;
@@ -107,18 +125,30 @@ function modelName(m: LanguageModel): string {
 
 async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number, progress: { touched: boolean }): Promise<Omit<AgentResult, 'model' | 'attempts'>> {
   const outcomes: ToolOutcome[] = [];
-  const seen = new Map<string, number>();
+  const guard = repeatGuard(input.hooks?.beforeCall);
+  // Watchdog: a provider that accepts the request and then goes quiet would hang the chat forever.
+  const stall = new AbortController();
+  let running = 0;
+  let timer: NodeJS.Timeout | undefined;
+  const alive = () => {
+    clearTimeout(timer);
+    if (running > 0) return;
+    timer = setTimeout(() => stall.abort(new Error('the language model stopped responding')), input.stallMs ?? STALL_MS);
+    timer.unref?.();
+  };
   const hooks: ToolHooks = {
     async beforeCall(name, args) {
       progress.touched = true;
-      const key = `${name}:${JSON.stringify(args)}`;
-      const n = (seen.get(key) ?? 0) + 1;
-      seen.set(key, n);
-      if (n >= REPEAT_LIMIT) return { tool: name, status: 'not_possible', message: 'This exact call was already tried twice in this turn. Stop repeating it and tell the user what happened.' };
-      return input.hooks?.beforeCall?.(name, args);
+      return guard(name, args);
     },
-    onStart: input.hooks?.onStart,
+    onStart(name, args, id) {
+      running++;
+      clearTimeout(timer);
+      input.hooks?.onStart?.(name, args, id);
+    },
     onFinish(o, id) {
+      running--;
+      alive();
       outcomes.push(o);
       input.hooks?.onFinish?.(o, id);
     }
@@ -126,23 +156,42 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   const messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
   const all = input.registry.toAiTools(input.ctx, hooks);
   const tools = input.allowTools ? Object.fromEntries(Object.entries(all).filter(([n]) => input.allowTools!(n))) : all;
-  const common = { model, system: input.system ?? AGENT_SYSTEM, messages, tools, stopWhen: isStepCount(maxSteps), abortSignal: input.ctx.signal };
+  const common = { model, system: input.system ?? AGENT_SYSTEM, messages, tools, stopWhen: isStepCount(maxSteps), abortSignal: AbortSignal.any([input.ctx.signal, stall.signal]), maxRetries: 0 };
+  const stalled = () => {
+    if (stall.signal.aborted && !input.ctx.signal.aborted) throw stall.signal.reason;
+  };
+  alive();
+  try {
   if (input.onDelta) {
     let failure: unknown;
     const r = streamText({ ...common, onError: ({ error }) => void (failure ??= error) });
     for await (const piece of r.textStream) {
+      alive();
       progress.touched = true;
       input.onDelta(piece);
     }
+    stalled();
     if (failure) throw failure;
+    if (input.ctx.signal.aborted) throw input.ctx.signal.reason ?? new Error('cancelled');
     const steps = await r.steps;
     const lastHadCalls = (steps.at(-1)?.toolCalls.length ?? 0) > 0;
-    return { text: (await r.text).trim(), outcomes, steps: steps.length, hitStepLimit: steps.length >= maxSteps && lastHadCalls };
+    return { text: spoken(steps), outcomes, steps: steps.length, hitStepLimit: steps.length >= maxSteps && lastHadCalls };
   }
   const result = await generateText(common);
   const steps = result.steps.length;
   const lastHadCalls = (result.steps.at(-1)?.toolCalls.length ?? 0) > 0;
-  return { text: result.text.trim(), outcomes, steps, hitStepLimit: steps >= maxSteps && lastHadCalls };
+  return { text: spoken(result.steps), outcomes, steps, hitStepLimit: steps >= maxSteps && lastHadCalls };
+  } catch (e) {
+    stalled();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Everything the model said across the turn, so text written before a tool call is kept. */
+function spoken(steps: { text: string }[]): string {
+  return steps.map((s) => s.text.trim()).filter(Boolean).join('\n\n');
 }
 
 const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;

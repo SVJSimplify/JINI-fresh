@@ -1,131 +1,99 @@
 import { useEffect, useRef, useState } from "react";
-import { attachBridge, injectCsp, remoteExtensions, useRemoteExtensions, type ExtensionManifest, type RemoteExtension } from "../ext";
-import { Empty, Panel } from "../components/ui";
+import { Button } from "@astryxdesign/core/Button";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { attachBridge, injectCsp, remoteExtensions, useRemoteExtensions, type RemoteExtension } from "../ext";
+import { Blank, Offline, Page, Rows, RowText, Section, Sure, Waiting, when } from "../components/Page";
+import { plain, useAct, useOnline } from "../hooks";
+import { go } from "../nav";
 
-export function SandboxFrame({ title, html }: { title: string; html: string }) {
+function Frame({ title, html }: { title: string; html: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   useEffect(() => attachBridge(() => ref.current?.contentWindow), []);
   return <iframe ref={ref} className="ext-frame" title={title} srcDoc={injectCsp(html)} sandbox="allow-scripts" referrerPolicy="no-referrer" />;
 }
 
-export function RemoteExtensionFrame({ ext }: { ext: Pick<RemoteExtension, "id" | "title" | "version"> }) {
+/** A tab Jini wrote, shown full size. */
+export function ExtensionPage({ ext }: { ext: RemoteExtension }) {
   const [html, setHtml] = useState<string | null>(null);
   const [err, setErr] = useState("");
-
   useEffect(() => {
     let live = true;
     setHtml(null);
     setErr("");
-    remoteExtensions
-      .source(ext.id)
-      .then((r) => {
-        if (live) setHtml(r.html);
-      })
-      .catch((e: Error) => {
-        if (live) setErr(e.message);
-      });
+    remoteExtensions.source(ext.id).then(
+      (r) => live && setHtml(r.html),
+      (e) => live && setErr(plain(e))
+    );
     return () => {
       live = false;
     };
   }, [ext.id, ext.version]);
-
-  if (err) return <div className="err mono">{err}</div>;
-  if (html === null) return <Empty text="// LOADING EXTENSION" />;
-  return <SandboxFrame title={ext.title} html={html} />;
-}
-
-export function ExtensionFrame({ m }: { m: ExtensionManifest }) {
-  const ref = useRef<HTMLIFrameElement>(null);
-  useEffect(() => attachBridge(() => ref.current?.contentWindow), []);
-  return <iframe ref={ref} className="ext-frame" title={m.title} src={m.entry} sandbox="allow-scripts" referrerPolicy="no-referrer" />;
+  return (
+    <Page title={ext.title} about={ext.description} wide actions={<Button label="All my tabs" size="sm" variant="ghost" onClick={() => go("extensions")} />}>
+      {err ? <Blank tone="bad" title="This tab didn't load" hint={err} /> : html === null ? <Waiting /> : <Frame title={ext.title} html={html} />}
+    </Page>
+  );
 }
 
 export function Extensions() {
-  const { list, err, busy } = useRemoteExtensions();
+  const online = useOnline();
+  const act = useAct();
+  const { list, busy } = useRemoteExtensions();
   const [prompt, setPrompt] = useState("");
-  const [preview, setPreview] = useState<string | null>(null);
-
-  useEffect(() => {
-    void remoteExtensions.refresh();
-  }, []);
-
-  const create = async () => {
-    const p = prompt.trim();
-    if (!p || busy) return;
-    const m = await remoteExtensions.generate(p);
-    if (m) {
+  const change = async (fn: () => Promise<unknown>, say: string) =>
+    act(async () => {
+      await fn();
+      const { err } = remoteExtensions.snapshot();
+      if (err) throw new Error(err);
+    }, say);
+  const make = async () => {
+    if (!prompt.trim() || busy) return;
+    let made: RemoteExtension | undefined;
+    if (await change(async () => (made = await remoteExtensions.generate(prompt.trim())), "Your tab is ready")) {
       setPrompt("");
-      setPreview(m.id);
+      if (made) go(`ext:${made.id}`);
     }
   };
-
-  const previewing = list.find((m) => m.id === preview);
-
   return (
-    <div className="stack">
-      <Panel title="New extension">
-        <div className="row">
-          <input
-            className="mono"
-            value={prompt}
-            placeholder="Describe a new tab…"
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void create();
-            }}
-            disabled={busy}
-          />
-          <button className="btn primary" onClick={() => void create()} disabled={busy || !prompt.trim()}>
-            {busy ? "Generating…" : "Generate"}
-          </button>
-        </div>
-        <div className="dim small" style={{ marginTop: 8 }}>
-          Sandboxed page. No network. Read-only data bridge: goals, employees, automations, audit, mindmap.
-        </div>
-        {err && <div className="err mono">{err}</div>}
-      </Panel>
-      <Panel title="Installed extensions">
-        {list.length === 0 ? (
-          <Empty text="No extensions installed yet" />
+    <Page title="My tabs" about="Describe a screen and Jini builds it. It joins the menu on the left">
+      <Section title="New tab" about="It can read your tasks, agents, automations and activity. It cannot change anything or go online">
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void make();
+          }}
+        >
+          <TextInput label="What should it show?" isLabelHidden value={prompt} onChange={setPrompt} placeholder="A big board of today's reminders" isDisabled={!online || busy} width="100%" containerClassName="grow" />
+          <Button label="Build it" variant="primary" type="submit" isLoading={busy} isDisabled={!online || !prompt.trim()} />
+        </form>
+      </Section>
+      <Section title="Your tabs" flush>
+        {!online ? (
+          <Offline />
+        ) : !list.length ? (
+          <Blank title="No tabs yet" />
         ) : (
-          <table className="tbl">
-            <thead>
-              <tr><th></th><th>Title</th><th>Version</th><th>Description</th><th></th></tr>
-            </thead>
-            <tbody>
-              {list.map((m) => (
-                <tr key={m.id}>
-                  <td>{m.icon}</td>
-                  <td>{m.title}<div className="mono small dim">{m.id}</div></td>
-                  <td className="mono">v{m.version}</td>
-                  <td className="small">{m.description}</td>
-                  <td>
-                    <div className="row">
-                      <button className={preview === m.id ? "btn on" : "btn"} onClick={() => setPreview(preview === m.id ? null : m.id)}>Preview</button>
-                      <button className="btn" disabled={busy || m.version < 2} onClick={() => void remoteExtensions.rollback(m.id)}>Rollback</button>
-                      <button
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => {
-                          if (preview === m.id) setPreview(null);
-                          void remoteExtensions.remove(m.id);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Rows items={list} id={(m) => m.id}>
+            {(m) => (
+              <>
+                <RowText title={m.title} meta={`Version ${m.version}, ${when(m.createdAt)}`}>
+                  {m.description}
+                </RowText>
+                <Button label={`Open ${m.title}`} size="sm" onClick={() => go(`ext:${m.id}`)}>
+                  Open
+                </Button>
+                {m.version > 1 && (
+                  <Button label={`Undo the last change to ${m.title}`} size="sm" variant="ghost" isDisabled={busy} onClick={() => void change(() => remoteExtensions.rollback(m.id), "Back to the version before")}>
+                    Undo change
+                  </Button>
+                )}
+                <Sure label={`Remove ${m.title}`} title={`Remove ${m.title}?`} description="The tab and its older versions will be gone for good." onYes={() => change(() => remoteExtensions.remove(m.id), "Tab removed")} />
+              </>
+            )}
+          </Rows>
         )}
-      </Panel>
-      {previewing && (
-        <Panel title={`PREVIEW // ${previewing.title.toUpperCase()} v${previewing.version}`}>
-          <RemoteExtensionFrame ext={previewing} />
-        </Panel>
-      )}
-    </div>
+      </Section>
+    </Page>
   );
 }

@@ -55,6 +55,7 @@ const DENY: { re: RegExp; why: string }[] = [
   { re: /@import\b/i, why: 'css @import' },
   { re: /url\(\s*['"]?\s*(https?:|\/\/)/i, why: 'external url()' },
   { re: /\b(?:src|href|action|formaction|srcset|poster)\s*=\s*['"]?\s*(https?:|\/\/)/i, why: 'external reference' },
+  { re: /\b(?:location\s*(?:=(?!=)|\.(?:href|assign|replace|reload|search|hash|pathname|host|hostname|protocol)\b)|(?:window|self|top|parent|document|globalThis)\s*(?:\.\s*location|\[))/, why: 'page navigation' },
   { re: /\bwindow\.open\b|\bdocument\.(cookie|domain)\b|\b(localStorage|sessionStorage|indexedDB)\b/, why: 'forbidden browser api' }
 ];
 

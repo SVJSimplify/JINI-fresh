@@ -1,10 +1,16 @@
 {
   "name": "jini",
   "private": true,
-  "workspaces": ["packages/*", "apps/desktop"],
+  "workspaces": [
+    "packages/*",
+    "apps/desktop"
+  ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1"
   }
 }

@@ -1,14 +1,29 @@
-import React from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import "@xyflow/react/dist/style.css";
+import { Theme } from "@astryxdesign/core/theme";
+import { LayerProvider } from "@astryxdesign/core/Layer";
+import "@fontsource-variable/instrument-sans";
 import "@fontsource/jetbrains-mono/400.css";
-import "@fontsource-variable/inter";
-import "./styles.css";
-import "./magic.css";
+import "@astryxdesign/core/reset.css";
+import "@astryxdesign/core/astryx.css";
+import "@xyflow/react/dist/style.css";
+import "./app.css";
+import { App } from "./App";
+import { usePlace } from "./nav";
+import { jiniTheme } from "./theme";
+
+/** Messages stay clear of what is in use: the box you type in on Chat, the page's buttons elsewhere. */
+function Layers({ children }: { children: ReactNode }) {
+  const chat = usePlace() === "home";
+  return <LayerProvider toast={{ position: chat ? "topEnd" : "bottomEnd", maxVisible: 3 }}>{children}</LayerProvider>;
+}
 
 createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
+  <StrictMode>
+    <Theme theme={jiniTheme} mode="dark">
+      <Layers>
+        <App />
+      </Layers>
+    </Theme>
+  </StrictMode>
 );

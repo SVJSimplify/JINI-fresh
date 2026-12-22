@@ -108,6 +108,7 @@ public static class JiniNative {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] i, int size);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 
@@ -168,6 +169,9 @@ function Get-Hwnd($r) {
   if ($null -eq $h) { Fail 'BAD_REQUEST' 'handle required' }
   $p = [IntPtr][int64]$h
   if (-not [JiniNative]::IsWindow($p)) { Fail 'NOT_FOUND' 'window not found' }
+  # Windows reuses handles. The one the user said yes to must still belong to the same program.
+  $want = Prop $r 'pid'
+  if ($null -ne $want -and [int](Win-Info $p).pid -ne [int]$want) { Fail 'CHANGED' 'that window was closed and another one took its place; nothing was done' }
   return $p
 }
 
@@ -197,12 +201,31 @@ function Bring-Front([IntPtr]$h) {
   if ([JiniNative]::IsIconic($h)) { [void][JiniNative]::ShowWindow($h, 9) }
   [void][JiniNative]::SetForegroundWindow($h)
   Start-Sleep -Milliseconds 120
+  if (Is-Front $h) { return }
+  # Windows only lets the program with the latest input take the front. A tap on Alt counts as input.
+  [JiniNative]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+  [JiniNative]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+  [void][JiniNative]::SetForegroundWindow($h)
+  Start-Sleep -Milliseconds 150
+}
+
+# True when the window, or a dialog of the same program, has the keyboard.
+function Is-Front([IntPtr]$h) {
+  $f = [JiniNative]::GetForegroundWindow()
+  if ($f -eq $h) { return $true }
+  if ($f -eq [IntPtr]::Zero) { return $false }
+  return ((Win-Info $f).pid -eq (Win-Info $h).pid)
+}
+
+function Need-Front([IntPtr]$h) {
+  Bring-Front $h
+  if (-not (Is-Front $h)) { Fail 'FAILED' 'Windows would not bring that window to the front, so nothing was sent' }
 }
 
 function Click-Center($e, [IntPtr]$h) {
   $r = $e.Current.BoundingRectangle
   if ($r.IsEmpty) { Fail 'FAILED' 'element has no bounds' }
-  Bring-Front $h
+  Need-Front $h
   $x = [int]($r.X + $r.Width / 2)
   $y = [int]($r.Y + $r.Height / 2)
   [void][JiniNative]::SetCursorPos($x, $y)
@@ -292,14 +315,16 @@ function Cmd-Launch($r) {
   $procId = 0
   if ($proc) { $procId = [int]$proc.Id }
   $found = $null
+  $sure = $false
+  $stem = [IO.Path]::GetFileNameWithoutExtension($target).ToLowerInvariant()
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while ($sw.ElapsedMilliseconds -lt 6000 -and -not $found) {
     Start-Sleep -Milliseconds 250
     $ws = List-Windows
-    foreach ($w in $ws) { if ($procId -gt 0 -and $w.pid -eq $procId) { $found = $w; break } }
-    if (-not $found) { foreach ($w in $ws) { if (-not $before.ContainsKey([string]$w.handle)) { $found = $w; break } } }
+    foreach ($w in $ws) { if ($procId -gt 0 -and $w.pid -eq $procId) { $found = $w; $sure = $true; break } }
+    if (-not $found) { foreach ($w in $ws) { if (-not $before.ContainsKey([string]$w.handle)) { $found = $w; $sure = ($stem -and $w.process.ToLowerInvariant() -eq $stem); break } } }
   }
-  $res = @{ pid = $procId; handle = $null; title = $null; process = $null }
+  $res = @{ pid = $procId; handle = $null; title = $null; process = $null; matched = $sure }
   if ($found) { $res.handle = $found.handle; $res.title = $found.title; $res.process = $found.process; if ($procId -eq 0) { $res.pid = $found.pid } }
   return $res
 }
@@ -348,7 +373,7 @@ function Cmd-SetText($r) {
   if ($e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) {
     if (-not $p.Current.IsReadOnly) { $p.SetValue($text); return @{ method = 'value' } }
   }
-  Bring-Front $h
+  Need-Front $h
   try { $e.SetFocus() } catch { Click-Center $e $h }
   Start-Sleep -Milliseconds 100
   [System.Windows.Forms.SendKeys]::SendWait('^a')
@@ -360,7 +385,7 @@ function Cmd-Keys($r) {
   $h = Get-Hwnd $r
   $k = Prop $r 'keys'
   if (-not $k) { Fail 'BAD_REQUEST' 'keys required' }
-  Bring-Front $h
+  Need-Front $h
   [System.Windows.Forms.SendKeys]::SendWait([string]$k)
   return @{ sent = $true }
 }
@@ -368,7 +393,7 @@ function Cmd-Keys($r) {
 function Cmd-Focus($r) {
   $h = Get-Hwnd $r
   Bring-Front $h
-  return @{ focused = ([JiniNative]::GetForegroundWindow() -eq $h) }
+  return @{ focused = (Is-Front $h) }
 }
 
 function Cmd-Close($r) {
@@ -440,6 +465,8 @@ try {
 }
 `;
 
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}... (${s.length} characters)` : s);
+
 const fail = (code: DesktopError['code'], message: string): DesktopResult => ({ ok: false, error: { code, message } });
 
 const isHandle = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
@@ -484,6 +511,11 @@ function normalize(c: DesktopCommand): DesktopCommand {
 
 const AUTOMATIC = new Set(['apps', 'windows', 'tree', 'screenshot', 'launch']);
 const ALWAYS_ASK = new Set(['close']);
+/** Shortcuts such as %{F4} or ^w can close, delete or send things. Plain text cannot. */
+const SPECIAL_KEYS = /[%^{}~]|\+[^\s]/;
+/** These act once. If the helper is stopped part-way they may already have happened. */
+const ACTS_ONCE = new Set(['launch', 'invoke', 'setText', 'keys', 'close']);
+const LAUNCH_TIMEOUT_MS = 30000;
 
 export class DesktopController {
   private readonly spawnFn: SpawnFn;
@@ -547,9 +579,10 @@ export class DesktopController {
     const win = list.find((w) => w.handle === handle);
     if (!win) return fail('NOT_FOUND', `window ${handle} not found`);
 
-    const own = !ALWAYS_ASK.has(cmd.cmd) && this.isLaunchedByJini(win);
+    const target = { ...cmd, pid: win.pid };
+    const own = !ALWAYS_ASK.has(cmd.cmd) && !(cmd.cmd === 'keys' && SPECIAL_KEYS.test(cmd.keys)) && this.isLaunchedByJini(win);
     if (own) {
-      const r = await this.exec(cmd);
+      const r = await this.exec(target);
       this.broker.audit(actor, type, 'automatic', r.ok ? 'executed' : 'failed', `${this.describeTarget(cmd, win)} (launched by jini)`);
       return r.ok ? { ok: true, result: this.unwrap(cmd, r.result) } : r;
     }
@@ -558,12 +591,12 @@ export class DesktopController {
       {
         type,
         description: `Desktop ${cmd.cmd} ${this.describeTarget(cmd, win)}`,
-        params: { handle, title: win.title, process: win.process, pid: win.pid, cmd: cmd.cmd }
+        params: { handle, title: win.title, process: win.process, pid: win.pid, cmd: cmd.cmd, ...(cmd.cmd === 'keys' ? { keys: cmd.keys } : {}), ...(cmd.cmd === 'setText' ? { text: cmd.text } : {}) }
       },
       actor
     );
     if (!decision.approved) return fail('DENIED', decision.reason);
-    const r = await this.exec(cmd);
+    const r = await this.exec(target);
     this.broker.audit(actor, type, decision.risk, r.ok ? 'executed' : 'failed', r.ok ? this.describeTarget(cmd, win) : r.error.message);
     if (r.ok && cmd.cmd === 'close') {
       this.launchedHandles.delete(handle);
@@ -579,17 +612,19 @@ export class DesktopController {
   }
 
   private trackLaunch(result: unknown): void {
-    const r = result as { pid?: unknown; handle?: unknown } | null;
+    const r = result as { pid?: unknown; handle?: unknown; matched?: unknown } | null;
     if (!r) return;
     if (typeof r.pid === 'number' && r.pid > 0) this.launchedPids.add(r.pid);
-    if (typeof r.handle === 'number' && r.handle > 0) this.launchedHandles.add(r.handle);
+    // A window that merely appeared around the same time is not one Jini opened.
+    if (r.matched !== false && typeof r.handle === 'number' && r.handle > 0) this.launchedHandles.add(r.handle);
   }
 
   private describeTarget(cmd: DesktopCommand, win?: DesktopWindow): string {
     const parts: string[] = [];
     if (cmd.cmd === 'launch') parts.push(cmd.name ?? cmd.path ?? '');
     if (cmd.cmd === 'invoke' || cmd.cmd === 'setText') parts.push(`element "${cmd.name ?? cmd.automationId ?? ''}"`);
-    if (cmd.cmd === 'keys') parts.push(`(${cmd.keys.length} keys)`);
+    if (cmd.cmd === 'keys') parts.push(`press ${clip(cmd.keys, 120)}`);
+    if (cmd.cmd === 'setText') parts.push(`to "${clip(cmd.text, 200)}"`);
     if (win) parts.push(`in window "${win.title}" (${win.process})`);
     return parts.join(' ');
   }
@@ -618,6 +653,7 @@ export class DesktopController {
     } catch (e) {
       return fail('SPAWN_FAILED', `cannot write helper script: ${(e as Error).message}`);
     }
+    const limit = payload.cmd === 'launch' ? Math.max(this.timeoutMs, LAUNCH_TIMEOUT_MS) : this.timeoutMs;
     return new Promise<DesktopResult>((resolve) => {
       let done = false;
       let timer: NodeJS.Timeout | undefined;
@@ -647,8 +683,8 @@ export class DesktopController {
         } catch {
           void 0;
         }
-        finish(fail('TIMEOUT', `desktop command "${String(payload.cmd)}" timed out after ${this.timeoutMs}ms`));
-      }, this.timeoutMs);
+        finish(fail('TIMEOUT', `desktop command "${String(payload.cmd)}" timed out after ${limit}ms${ACTS_ONCE.has(String(payload.cmd)) ? '. It may already have happened, so check before trying again' : ''}`));
+      }, limit);
       timer.unref?.();
       child.on('error', (e) => finish(fail('SPAWN_FAILED', e.message)));
       child.stdout?.on('data', (d: Buffer | string) => {

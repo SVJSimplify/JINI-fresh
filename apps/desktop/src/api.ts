@@ -2,6 +2,18 @@ export type ConnStatus = "disconnected" | "connecting" | "connected" | "unauthor
 
 export type RpcMethod =
   | "handle"
+  | "auth"
+  | "turn.cancel"
+  | "turns.active"
+  | "sessions.open"
+  | "plugins.failures"
+  | "automations.pause"
+  | "automations.resume"
+  | "automations.cancel"
+  | "automations.run"
+  | "link.open"
+  | "profile.get"
+  | "profile.set"
   | "commands.list"
   | "plugins.list"
   | "plugins.install"
@@ -82,6 +94,25 @@ export interface ChatMessage {
 }
 
 
+export interface StepEvent {
+  id: string;
+  title: string;
+  status: string;
+  outcome?: string;
+  error?: string;
+  result?: string;
+  action?: { params?: Record<string, unknown> };
+}
+
+export interface ActiveTurn {
+  sessionId: string;
+  goalId: string;
+  text: string;
+  reply: string;
+  steps: StepEvent[];
+  startedAt: number;
+}
+
 export type RiskLevel = "automatic" | "controlled" | "critical";
 
 export interface PushEvent {
@@ -100,6 +131,7 @@ export interface PermissionRequest {
   action: PermissionAction;
   risk: RiskLevel;
   actor: string;
+  canRemember?: boolean;
 }
 
 export interface PermissionRespondParams {
@@ -287,6 +319,9 @@ export interface ProviderModelsParams {
 }
 
 const URL_DEFAULT = "ws://127.0.0.1:7777";
+const AUTH = "auth";
+/** A turn can wait on approvals and long tools. The core has its own limits; Stop ends it early. */
+const TURN_MS = 45 * 60000;
 
 type Pending = { res: (v: unknown) => void; rej: (e: Error) => void; t: number };
 
@@ -317,6 +352,7 @@ export class JiniClient {
   }
 
   private set(s: ConnStatus) {
+    if (this.status === s) return;
     this.status = s;
     this.listeners.forEach((f) => f(s));
   }
@@ -362,9 +398,17 @@ export class JiniClient {
       return;
     }
     this.ws = w;
+    // An open socket only means something is listening. Connected means the token was accepted.
     w.onopen = () => {
-      this.retry = 0;
-      this.set("connected");
+      this.pending.set(AUTH, {
+        res: () => {
+          this.retry = 0;
+          this.set("connected");
+        },
+        rej: () => {},
+        t: window.setTimeout(() => w.close(), 8000)
+      });
+      w.send(JSON.stringify({ id: AUTH, method: "auth", params: { token: this.token } }));
     };
     w.onmessage = (m) => {
       let d: unknown;
@@ -382,7 +426,6 @@ export class JiniClient {
         if (o.error !== undefined) {
           const e = o.error;
           const msg = typeof e === "string" ? e : (e as { message?: string }).message ?? "error";
-          if (/unauthor|token|forbidden/i.test(msg)) this.set("unauthorized");
           p.rej(new Error(msg));
         } else p.res(o.result);
       } else if (o.event && typeof o.event === "object") {
@@ -393,10 +436,13 @@ export class JiniClient {
         this.events.forEach((f) => f({ type: t, data: o.data }));
       }
     };
-    w.onclose = () => {
+    w.onclose = (e) => {
+      if (this.ws !== w) return;
       this.ws = null;
       this.failAll("disconnected");
-      if (this.status !== "unauthorized") this.set("disconnected");
+      // A wrong token stays wrong. Trying it again only makes the screen flicker.
+      if (e.code === 4401) return this.set("unauthorized");
+      this.set("disconnected");
       this.schedule();
     };
     w.onerror = () => {};
@@ -412,13 +458,13 @@ export class JiniClient {
     return new Promise<T>((res, rej) => {
       const w = this.ws;
       if (!w || w.readyState !== WebSocket.OPEN) {
-        rej(new Error("not connected"));
+        rej(new Error("Jini's core is offline"));
         return;
       }
       const id = crypto.randomUUID();
       const t = window.setTimeout(() => {
         this.pending.delete(id);
-        rej(new Error("timeout"));
+        rej(new Error("That took too long, so I stopped waiting"));
       }, timeout);
       this.pending.set(id, { res: res as (v: unknown) => void, rej, t });
       const req: RpcRequest = { id, method, params, token: this.token };
@@ -427,10 +473,22 @@ export class JiniClient {
   }
 
   handle(text: string, sessionId?: string) {
-    return this.call<HandleResult>("handle", sessionId ? { text, sessionId } : { text }, 180000);
+    return this.call<HandleResult>("handle", sessionId ? { text, sessionId } : { text }, TURN_MS);
   }
   sessions() {
     return this.call<{ current: string; sessions: SessionInfo[] }>("sessions.list");
+  }
+  openSession(id: string) {
+    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.open", { id });
+  }
+  renameSession(id: string, title: string) {
+    return this.call<boolean>("sessions.rename", { id, title });
+  }
+  cancelTurn(sessionId: string) {
+    return this.call<boolean>("turn.cancel", { sessionId });
+  }
+  activeTurns() {
+    return this.call<ActiveTurn[]>("turns.active");
   }
   session(id: string) {
     return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.get", { id });
@@ -456,8 +514,11 @@ export class JiniClient {
   audit() {
     return this.call<AuditEntry[]>("audit.list");
   }
-  mindmap(goalId: string) {
-    return this.call<MindMap>("mindmap", { goalId });
+  async mindmap(goalId: string): Promise<MindMap | null> {
+    type Edge = { from?: string; to?: string; source?: string; target?: string; label?: string };
+    const m = await this.call<{ nodes: MindNode[]; edges: Edge[] } | null>("mindmap", { goalId });
+    if (!m) return null;
+    return { nodes: m.nodes, edges: m.edges.map((e) => ({ source: e.source ?? e.from ?? "", target: e.target ?? e.to ?? "", label: e.label })) };
   }
   providerGet() {
     return this.call<ProviderInfo>("provider.get");
@@ -521,5 +582,5 @@ export const statusLabel: Record<ConnStatus, string> = {
   disconnected: "Offline",
   connecting: "Connecting",
   connected: "Connected",
-  unauthorized: "Needs sign-in"
+  unauthorized: "Wrong token"
 };

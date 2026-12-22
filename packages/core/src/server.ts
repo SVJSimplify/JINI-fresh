@@ -8,6 +8,7 @@ import { Tunnel } from './tunnel.js';
 import type { DesktopCommand } from './desktop.js';
 import { getKindConfig, listModels, maskKey, type ProviderKind } from './llm.js';
 import { parseRecipe } from './agentkit.js';
+import { describeSchedule, nextRun } from './scheduler.js';
 import { toMindMap } from './visual.js';
 
 export interface ServerOptions {
@@ -32,10 +33,32 @@ function tokenOk(given: string | null | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+function need(v: unknown, name: string): string {
+  if (typeof v !== 'string' || !v.trim()) throw new Error(`${name} is required`);
+  return v;
+}
+
 interface Rpc {
   id?: string | number;
   method?: string;
   params?: Record<string, unknown>;
+}
+
+/**
+ * What a paired phone may call. Everything else (adding MCP servers, plugins, permission
+ * rules, screen control, pairing) changes what can run on the PC and stays on the PC.
+ */
+export const PHONE_METHODS = new Set([
+  'handle', 'turn.cancel', 'turns.active', 'tools.list', 'sessions.list', 'sessions.get', 'sessions.new',
+  'goals.list', 'goals.get', 'goals.mindmap', 'mindmap', 'employees.list', 'todos.get',
+  'automations.list', 'automations.pause', 'automations.resume', 'automations.cancel',
+  'audit.list', 'provider.get', 'provider.set', 'permission.respond', 'browser.status', 'system.stats'
+]);
+
+/** Pages that may open the control socket: Jini's own window, a local dev server, or a browser extension. */
+export function originOk(origin: string | undefined): boolean {
+  if (!origin) return true;
+  return /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost|https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?|(chrome|moz|edge)-extension:\/\/[\w-]+)$/i.test(origin);
 }
 
 const BRIDGE_METHODS = new Set(['browser.hello', 'browser.ping', 'browser.tabs']);
@@ -54,14 +77,15 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   // SECURITY: loopback-only bind; every connection must present the random pairing token before any method runs.
   const host = opts.host ?? '127.0.0.1';
   const token = opts.token ?? randomBytes(24).toString('hex');
-  const wss = new WebSocketServer({ host, port: opts.port ?? 7777 });
+  // SECURITY: any web page can reach a loopback port, so pages from other sites are refused before they can send anything.
+  const wss = new WebSocketServer({ host, port: opts.port ?? 7777, maxPayload: 16 * 1024 * 1024, verifyClient: (i: { origin?: string }) => originOk(i.origin) });
   await new Promise<void>((res, rej) => {
     wss.once('listening', res);
     wss.once('error', rej);
   });
   const clients = new Set<WebSocket>();
   const bridgeSockets = new WeakSet<WebSocket>();
-  const pending = new Map<string, (r: { approved: boolean; always?: boolean }) => void>();
+  const pending = new Map<string, { req: PermissionRequest; answer: (r: { approved: boolean; reason?: string; always?: boolean }) => void }>();
   let pairing: Pairing | undefined;
   let tunnel: Tunnel | undefined;
   let prevCpu = cpuTimes();
@@ -71,12 +95,14 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const broadcast = (m: unknown) => clients.forEach((c) => send(c, m));
 
   jini.setApprover((req: PermissionRequest) => {
-    if (!clients.size && !pairing?.hasPeers()) return Promise.resolve(false);
-    return new Promise<{ approved: boolean; always?: boolean }>((resolve) => {
-      pending.set(req.id, resolve);
+    if (!clients.size && !pairing?.hasPeers()) return Promise.resolve({ approved: false, reason: 'Jini was not open to ask you' });
+    return new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => {
+      pending.set(req.id, { req, answer });
     });
   });
   const off = jini.onEvent((e) => {
+    // Answered, timed out or withdrawn: it can no longer be answered.
+    if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
     pairing?.broadcast({ event: e });
   });
@@ -104,18 +130,26 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     return { configured: Boolean(s?.apiKey), baseUrl: s?.baseUrl ?? '', model: s?.model ?? '', apiKeyMasked: maskKey(s?.apiKey ?? '') };
   };
 
-  const methods: Record<string, (p: Record<string, unknown>) => Promise<unknown> | unknown> = {
-    handle: (p) => jini.handle(String(p.text ?? ''), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
+  const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone') => Promise<unknown> | unknown> = {
+    handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
+    'turn.cancel': (p) => jini.cancelTurn(typeof p.sessionId === 'string' ? p.sessionId : undefined),
+    'turns.active': () => jini.activeTurns(),
     'tools.list': () => jini.tools.catalog(),
     'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.store.getSetting<boolean>('freefall.enabled') !== false, mode: jini.screenMode() }),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'guide' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'memory.list': () => jini.memory.list(),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
-    'sessions.get': (p) => ({ session: jini.openSession(String(p.id ?? '')), messages: jini.sessions.messages(String(p.id ?? '')) }),
+    'sessions.get': (p) => {
+      const session = jini.sessions.get(need(p.id, 'id'));
+      if (!session) throw new Error('that chat no longer exists');
+      return { session, messages: jini.sessions.messages(session.id) };
+    },
+    // Same, and makes it the current chat.
+    'sessions.open': (p) => ({ session: jini.openSession(need(p.id, 'id')), messages: jini.sessions.messages(String(p.id)) }),
     'sessions.new': () => jini.newSession(),
-    'sessions.rename': (p) => jini.sessions.rename(String(p.id ?? ''), String(p.title ?? '')),
-    'sessions.delete': (p) => jini.sessions.delete(String(p.id ?? '')),
+    'sessions.rename': (p) => jini.sessions.rename(need(p.id, 'id'), need(p.title, 'title')),
+    'sessions.delete': (p) => jini.deleteSession(need(p.id, 'id')),
     'goals.list': () => jini.listGoals(),
     'goals.get': (p) => jini.getGoal(String(p.id)) ?? null,
     'goals.mindmap': (p) => {
@@ -132,7 +166,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       jini.emitEvent({ type: 'employee.created', employee: e });
       return e;
     },
-    'automations.list': () => jini.scheduler.list(),
+    'automations.list': () => jini.scheduler.list().map((a) => ({ ...a, when: describeSchedule(a.schedule), nextRun: a.enabled ? nextRun(a, Date.now()) : undefined })),
     'automations.pause': (p) => jini.scheduler.pause(String(p.id)),
     'automations.resume': (p) => jini.scheduler.resume(String(p.id)),
     'automations.cancel': (p) => jini.scheduler.cancel(String(p.id)),
@@ -140,7 +174,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'audit.list': (p) => jini.store.listAudit(typeof p.limit === 'number' ? p.limit : 100),
     'skills.list': () => jini.skills.list().map(({ name, description }) => ({ name, description })),
     'mcp.list': async () => Promise.all(jini.mcp.list().map(async (m) => ({ ...m, ...(await jini.mcp.health(m.id).catch((e: Error) => ({ connected: false, error: e.message }))) }))),
-    'mcp.add': (p) => {
+    'mcp.add': async (p) => {
       const id = String(p.id ?? p.name ?? '').trim().replace(/[^\w-]/g, '_');
       if (!id) throw new Error('name is required');
       const cfg = p.url
@@ -157,6 +191,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'commands.list': () => jini.plugins.commands().map((c) => ({ name: c.name, description: c.description, source: c.plugin, argumentHint: c.argumentHint })),
     'plugins.list': () => jini.plugins.list(),
+    'plugins.failures': () => jini.plugins.failures(),
     'plugins.install': async (p) => {
       const info = await jini.plugins.install(String(p.source ?? ''));
       jini.reloadPlugins();
@@ -201,11 +236,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'todos.get': (p) => jini.todos(String(p.sessionId ?? jini.currentSession().id)),
     'provider.get': () => jini.getProviderConfig(),
-    'provider.set': (p) => {
+    'provider.set': (p, from) => {
       const kind: ProviderKind = p.kind === 'anthropic' ? 'anthropic' : 'openai-compatible';
       const saved = getKindConfig(jini.store, kind);
       const apiKey = typeof p.apiKey === 'string' && p.apiKey ? p.apiKey : (saved?.apiKey ?? '');
-      return jini.setProviderConfig({ kind, baseUrl: String(p.baseUrl ?? ''), apiKey, model: String(p.model ?? '') });
+      return jini.setProviderConfig({ kind, baseUrl: String(p.baseUrl ?? ''), apiKey, model: String(p.model ?? '') }, from === 'phone' ? 'phone' : 'user', from !== 'phone');
     },
     'provider.kinds': () => {
       const active = jini.getProviderConfig();
@@ -223,7 +258,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       const r = pending.get(key);
       if (!r) return false;
       pending.delete(key);
-      r({ approved: p.approved === true, always: p.always === true });
+      r.answer({ approved: p.approved === true, always: p.always === true });
       return true;
     },
     'browser.status': () => ({ ...jini.browser.status(), bridgeToken: jini.bridgeToken, bridgePort: bridgePort(), extensionDir: process.env.JINI_EXTENSION_DIR ?? null }),
@@ -239,7 +274,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'capabilities.install': (p) => jini.capabilities.install(String(p.id ?? '')),
     'capabilities.list': () => jini.capabilities.list(),
     'capabilities.remove': (p) => jini.capabilities.remove(String(p.id ?? '')),
-    'pairing.start': () => needPairing().start(),
+    'pairing.start': () => needPairing().start(true),
     'pairing.tunnel': () => (tunnel ? tunnel.status() : { state: 'off', changed: false }),
     'pairing.devices': () => needPairing().devices(),
     'pairing.revoke': async (p) => {
@@ -251,7 +286,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'extensions.rollback': (p) => jini.extensions.rollback(String(p.id ?? '')),
     'extensions.remove': (p) => ({ ok: jini.extensions.remove(String(p.id ?? '')) }),
     'extensions.source': (p) => jini.extensions.source(String(p.id ?? ''), typeof p.version === 'number' ? p.version : undefined),
-    'system.stats': () => stats()
+    'system.stats': () => stats(),
+    'profile.get': () => ({ callMe: jini.callMe() }),
+    'profile.set': (p) => ({ callMe: jini.setCallMe(String(p.callMe ?? '')) }),
+    // Links in replies open in the person's own browser, not inside Jini's window.
+    'link.open': (p) => jini.openLink(need(p.url, 'url'))
   };
   const needPairing = (): Pairing => {
     if (!pairing) throw new Error('pairing unavailable');
@@ -266,9 +305,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     store: jini.store,
     broker: jini.broker,
     handler: async (method, params) => {
-      const fn = methods[method];
-      if (!fn) throw new Error(`unknown method ${method}`);
-      const r = await fn(params);
+      const fn = PHONE_METHODS.has(method) ? methods[method] : undefined;
+      if (!fn) throw new Error(methods[method] ? `${method} is only available on the PC` : `unknown method ${method}`);
+      // A phone can answer this one question. Standing rules are set on the PC.
+      if (method === 'permission.respond') params = { ...params, always: false };
+      const r = await fn(params, 'phone');
       if (method === 'browser.status' && r && typeof r === 'object') {
         const { bridgeToken: _t, ...rest } = r as Record<string, unknown>;
         return rest;
@@ -289,7 +330,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       if (!authed && !bridgeSockets.has(ws)) ws.close(4401, 'unauthorized');
     }, 5000);
     authTimer.unref?.();
-    if (authed) clients.add(ws);
+    const join = () => {
+      clients.add(ws);
+      // A window that reloads mid-question gets the question again instead of leaving the turn waiting.
+      for (const { req: request } of pending.values()) send(ws, { event: { type: 'permission.requested', request } });
+    };
+    if (authed) join();
+    ws.on('error', () => ws.terminate());
     ws.on('message', async (raw) => {
       let msg: Rpc;
       try {
@@ -297,6 +344,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       } catch {
         return send(ws, { error: { code: -32700, message: 'parse error' } });
       }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return send(ws, { error: { code: -32600, message: 'invalid request' } });
+      if (msg.params !== undefined && (msg.params === null || typeof msg.params !== 'object')) msg.params = {};
       // SECURITY: the browser extension authenticates with its own bridge token inside browser.hello, never with the control token.
       if (msg.method === 'browser.hello' || (typeof msg.method === 'string' && BRIDGE_METHODS.has(msg.method) && bridgeSockets.has(ws)) || (msg.method === undefined && bridgeSockets.has(ws))) {
         if (msg.method === 'browser.hello') bridgeSockets.add(ws);
@@ -305,14 +354,14 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       if (!authed) {
         if (msg.method === 'auth' && tokenOk(String(msg.params?.token ?? ''), token)) {
           authed = true;
-          clients.add(ws);
-          return send(ws, { id: msg.id, result: { ok: true } });
+          send(ws, { id: msg.id, result: { ok: true } });
+          return join();
         }
         send(ws, { id: msg.id, error: { code: 401, message: 'unauthorized' } });
         return ws.close(4401, 'unauthorized');
       }
       if (msg.method === 'auth') return send(ws, { id: msg.id, result: { ok: true } });
-      const fn = msg.method ? methods[msg.method] : undefined;
+      const fn = typeof msg.method === 'string' && Object.hasOwn(methods, msg.method) ? methods[msg.method] : undefined;
       if (!fn) return send(ws, { id: msg.id, error: { code: -32601, message: `unknown method ${String(msg.method)}` } });
       try {
         send(ws, { id: msg.id, result: (await fn(msg.params ?? {})) ?? null });
@@ -338,7 +387,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       pairing?.close();
       await tunnel?.close();
       jini.setApprover(undefined);
-      pending.forEach((r) => r({ approved: false }));
+      pending.forEach((r) => r.answer({ approved: false, reason: 'Jini is closing' }));
+      pending.clear();
       for (const c of wss.clients) c.terminate();
       await new Promise<void>((res) => wss.close(() => res()));
     }

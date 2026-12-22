@@ -1,91 +1,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useToast } from "@astryxdesign/core/Toast";
 import { client, type ConnStatus, type PermissionRequest, type PushEvent } from "./api";
-import { registry } from "./ext";
 
 export function useCoreEvent(fn: (e: PushEvent) => void) {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => client.onEvent((e) => ref.current(e)), []);
-}
-
-export function usePermissionQueue(): { queue: PermissionRequest[]; drop: (id: string) => void } {
-  const status = useStatus();
-  const [q, setQ] = useState<PermissionRequest[]>([]);
-  useCoreEvent((e) => {
-    if ((e.type === "permission.requested" || e.type === "permission.request") && e.request && typeof e.request === "object") {
-      const r = e.request as PermissionRequest;
-      if (typeof r.id !== "string" || !r.action) return;
-      setQ((x) => (x.some((y) => y.id === r.id) ? x : [...x, r]));
-    } else if (e.type === "permission.decided" && e.request && typeof e.request === "object") {
-      const id = (e.request as PermissionRequest).id;
-      setQ((x) => x.filter((y) => y.id !== id));
-    }
-  });
-  useEffect(() => {
-    if (status === "disconnected") setQ([]);
-  }, [status]);
-  const drop = useCallback((id: string) => setQ((x) => x.filter((y) => y.id !== id)), []);
-  return { queue: q, drop };
-}
-
-export interface Ambient {
-  cpu: number | null;
-  ram: number | null;
-  active: number | null;
-  total: number | null;
-}
-
-const BUSY = /active|busy|running|working|executing/i;
-
-export function useAmbient(): Ambient {
-  const status = useStatus();
-  const [a, setA] = useState<Ambient>({ cpu: null, ram: null, active: null, total: null });
-  const [n, setN] = useState(0);
-  useCoreEvent((e) => {
-    if (e.type === "employee.created" || e.type === "goal.updated" || e.type === "step.started" || e.type === "step.finished") setN((x) => x + 1);
-  });
-  useEffect(() => {
-    if (status !== "connected") {
-      setA({ cpu: null, ram: null, active: null, total: null });
-      return;
-    }
-    let live = true;
-    let statsOk = true;
-    const pct = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null);
-    const poll = async () => {
-      try {
-        const emps = await client.employees();
-        if (live)
-          setA((p) => ({ ...p, active: emps.filter((x) => typeof x.status === "string" && BUSY.test(x.status)).length, total: emps.length }));
-      } catch {
-        if (live) setA((p) => ({ ...p, active: null, total: null }));
-      }
-      if (!statsOk) return;
-      try {
-        const s = await client.systemStats();
-        if (live) setA((p) => ({ ...p, cpu: pct(s.cpu), ram: pct(s.ram ?? s.mem) }));
-      } catch {
-        statsOk = false;
-        if (live) setA((p) => ({ ...p, cpu: null, ram: null }));
-      }
-    };
-    void poll();
-    const t = window.setInterval(() => void poll(), 8000);
-    return () => {
-      live = false;
-      window.clearInterval(t);
-    };
-  }, [status, n]);
-  return a;
-}
-
-export function useClock(): Date {
-  const [d, setD] = useState(() => new Date());
-  useEffect(() => {
-    const t = window.setInterval(() => setD(new Date()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
-  return d;
 }
 
 export function useStatus(): ConnStatus {
@@ -95,8 +15,23 @@ export function useStatus(): ConnStatus {
   );
 }
 
-export function useExtensions() {
-  return useSyncExternalStore(registry.subscribe, registry.list);
+export const useOnline = () => useStatus() === "connected";
+
+/** Questions Jini is waiting on. The core sends open ones again after a reload or reconnect. */
+export function usePermissionQueue(): { queue: PermissionRequest[]; drop: (id: string) => void } {
+  const status = useStatus();
+  const [q, setQ] = useState<PermissionRequest[]>([]);
+  useCoreEvent((e) => {
+    const r = e.request as PermissionRequest | undefined;
+    if (!r || typeof r.id !== "string") return;
+    if (e.type === "permission.requested" && r.action) setQ((x) => (x.some((y) => y.id === r.id) ? x : [...x, r]));
+    else if (e.type === "permission.decided") setQ((x) => x.filter((y) => y.id !== r.id));
+  });
+  useEffect(() => {
+    if (status === "disconnected") setQ([]);
+  }, [status]);
+  const drop = useCallback((id: string) => setQ((x) => x.filter((y) => y.id !== id)), []);
+  return { queue: q, drop };
 }
 
 export interface Loaded<T> {
@@ -106,15 +41,16 @@ export interface Loaded<T> {
   reload: () => void;
 }
 
+/** Load from the core. Data on screen stays while it refreshes, so lists do not blink. */
 export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = []): Loaded<T> {
-  const status = useStatus();
+  const online = useOnline();
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [n, setN] = useState(0);
   const reload = useCallback(() => setN((x) => x + 1), []);
   useEffect(() => {
-    if (status !== "connected") {
+    if (!online) {
       setData(null);
       setErr(null);
       setLoading(false);
@@ -123,26 +59,48 @@ export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = []): Loaded<T>
     let live = true;
     setLoading(true);
     fn()
-      .then((d) => {
-        if (live) {
-          setData(d);
-          setErr(null);
-        }
-      })
-      .catch((e: Error) => {
-        if (live) {
-          setData(null);
-          setErr(e.message);
-        }
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
+      .then(
+        (d) => live && (setData(d), setErr(null)),
+        (e: Error) => live && setErr(plain(e))
+      )
+      .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [status, n, ...deps]);
+  }, [online, n, ...deps]);
   return { data, err, loading, reload };
+}
+
+/** Core errors are written for logs. This is what the person reads. */
+export function plain(e: unknown): string {
+  const m = (e as Error)?.message ?? String(e);
+  if (/denied by user/i.test(m)) return "You said no, so nothing was changed";
+  if (/blocked by your rule/i.test(m)) return "Your permission rules don't allow this";
+  if (/approval timed out/i.test(m)) return "Nobody answered the question in time, so nothing was changed";
+  if (/cloudflared not found|JINI_CLOUDFLARED/i.test(m)) return "The secure tunnel for phones is not part of this build. Install the full Windows app to pair a phone";
+  if (/^disconnected$|connection closed/i.test(m)) return "The connection to Jini's core dropped";
+  if (/invalid baseUrl/i.test(m)) return "That base URL is not valid. It should look like https://api.example.com/v1";
+  const t = m.replace(/^[A-Z_]+: /, "").replace(/^permission denied: /i, "Not allowed: ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Run something the person asked for, and say how it went. */
+export function useAct() {
+  const toast = useToast();
+  return useCallback(
+    async (fn: () => Promise<unknown>, done?: string | (() => void)): Promise<boolean> => {
+      try {
+        await fn();
+        if (typeof done === "string") toast({ body: done, uniqueID: done });
+        else done?.();
+        return true;
+      } catch (e) {
+        toast({ body: plain(e), type: "error", isAutoHide: true, autoHideDuration: 8000, uniqueID: plain(e) });
+        return false;
+      }
+    },
+    [toast]
+  );
 }
 
 export function isTauri(): boolean {
@@ -160,7 +118,7 @@ export async function loadCoreToken(): Promise<string | null> {
   }
 }
 
-export const TOKEN_KEY = "jini.token";
+const TOKEN_KEY = "jini.token";
 
 export function storedToken(): string {
   try {
@@ -174,4 +132,15 @@ export function saveToken(t: string) {
   try {
     localStorage.setItem(TOKEN_KEY, t);
   } catch {}
+}
+
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    (f) => {
+      const q = window.matchMedia("(prefers-reduced-motion: reduce)");
+      q.addEventListener("change", f);
+      return () => q.removeEventListener("change", f);
+    },
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }

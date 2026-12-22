@@ -13,7 +13,8 @@ export class Store {
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new Sqlite(path);
+    // Wait for another process's write instead of failing at once with "database is locked".
+    this.db = new Sqlite(path, { timeout: 5000 } as ConstructorParameters<typeof Sqlite>[1]);
     if (path !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
@@ -40,7 +41,14 @@ export class Store {
 
   private list<T>(t: Table): T[] {
     const rows = this.db.prepare(`SELECT data FROM ${t} ORDER BY updated DESC, rowid DESC`).all() as unknown as { data: string }[];
-    return rows.map((r) => JSON.parse(r.data) as T);
+    // One unreadable row must not hide the rest or stop start-up.
+    return rows.flatMap((r) => {
+      try {
+        return [JSON.parse(r.data) as T];
+      } catch {
+        return [];
+      }
+    });
   }
 
   private del(t: Table | 'memory' | 'settings', key: string): boolean {

@@ -1,134 +1,125 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Background, Controls, ReactFlow, type Edge, type Node } from "@xyflow/react";
-import { client, type MindMap } from "../api";
-import { useRpc, useStatus } from "../hooks";
-import { Empty, Offline, Panel } from "../components/ui";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
+import { client, type MindMap, type MindNode } from "../api";
+import { Blank, Dot, Offline, Page, Waiting, type Tone } from "../components/Page";
+import { useCoreEvent, useOnline, useRpc } from "../hooks";
+import { toolWords } from "../words";
+
+const TONE: Record<string, Tone> = { done: "ok", running: "live", failed: "bad", denied: "warn", pending: "off", skipped: "off", cancelled: "off" };
+const statusOf = (n: MindNode) => (n as MindNode & { status?: string }).status ?? "";
+
+const labelOf = (n: MindNode) => (n.kind === "step" ? toolWords(n.label, statusOf(n) !== "done") : n.label);
+
+interface Branch {
+  node: MindNode;
+  kids: Branch[];
+}
+
+/** The map as a tree. Each node hangs under the first one that points at it, so loops cannot trap it. */
+function tree(m: MindMap): Branch[] {
+  const by = new Map(m.nodes.map((n) => [n.id, { node: n, kids: [] as Branch[] }]));
+  const placed = new Set<string>();
+  for (const e of m.edges) {
+    const a = by.get(e.source);
+    const b = by.get(e.target);
+    if (!a || !b || placed.has(e.target) || e.source === e.target) continue;
+    a.kids.push(b);
+    placed.add(e.target);
+  }
+  return m.nodes.filter((n) => !placed.has(n.id)).map((n) => by.get(n.id)!);
+}
+
+const COL = 270;
+const ROW = 64;
 
 function layout(m: MindMap): { nodes: Node[]; edges: Edge[] } {
-  const ids = new Set(m.nodes.map((n) => n.id));
-  const adj = new Map<string, string[]>();
-  const hasParent = new Set<string>();
-  m.edges.forEach((e) => {
-    if (!ids.has(e.source) || !ids.has(e.target)) return;
-    adj.set(e.source, [...(adj.get(e.source) ?? []), e.target]);
-    hasParent.add(e.target);
-  });
-  const roots = m.nodes.filter((n) => !hasParent.has(n.id)).map((n) => n.id);
-  const depth = new Map<string, number>();
-  const q: string[] = [];
-  (roots.length ? roots : m.nodes.slice(0, 1).map((n) => n.id)).forEach((r) => {
-    depth.set(r, 0);
-    q.push(r);
-  });
-  while (q.length) {
-    const c = q.shift()!;
-    (adj.get(c) ?? []).forEach((t) => {
-      if (!depth.has(t)) {
-        depth.set(t, depth.get(c)! + 1);
-        q.push(t);
-      }
-    });
-  }
-  m.nodes.forEach((n) => {
-    if (!depth.has(n.id)) depth.set(n.id, 0);
-  });
-  const cols = new Map<number, number>();
-  const nodes: Node[] = m.nodes.map((n) => {
-    const d = depth.get(n.id)!;
-    const i = cols.get(d) ?? 0;
-    cols.set(d, i + 1);
-    return {
-      id: n.id,
-      position: { x: d * 240, y: i * 90 },
-      data: { label: n.label },
-      className: `mm-node holo-node${n.kind ? ` k-${n.kind.replace(/[^a-z0-9]/gi, "")}` : ""}`,
-      draggable: true
-    };
-  });
-  const edges: Edge[] = m.edges
-    .filter((e) => ids.has(e.source) && ids.has(e.target))
-    .map((e, i) => ({ id: `e${i}`, source: e.source, target: e.target, label: e.label, animated: true, className: "mm-edge" }));
-  return { nodes, edges };
+  const nodes: Node[] = [];
+  let y = 0;
+  const walk = (b: Branch, depth: number): number => {
+    const at = b.kids.map((k) => walk(k, depth + 1));
+    const mid = at.length ? (at[0]! + at.at(-1)!) / 2 : y++ * ROW;
+    nodes.push({ id: b.node.id, position: { x: depth * COL, y: mid }, data: { label: labelOf(b.node) }, className: `mm mm-${b.node.kind ?? "step"} mm-is-${statusOf(b.node)}`, sourcePosition: "right" as never, targetPosition: "left" as never });
+    return mid;
+  };
+  tree(m).forEach((b) => walk(b, 0));
+  const ids = new Set(nodes.map((n) => n.id));
+  const live = new Set(m.nodes.filter((n) => statusOf(n) === "running").map((n) => n.id));
+  return { nodes, edges: m.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map((e, i) => ({ id: `e${i}`, source: e.source, target: e.target, animated: live.has(e.target) })) };
 }
 
-function toMermaid(m: MindMap): string {
-  const esc = (s: string) => s.replace(/["\n]/g, " ");
-  const l = ["graph LR"];
-  m.nodes.forEach((n) => l.push(`  ${JSON.stringify(n.id).replace(/\W/g, "_")}["${esc(n.label)}"]`));
-  m.edges.forEach((e) => l.push(`  ${e.source.replace(/\W/g, "_")} --> ${e.target.replace(/\W/g, "_")}`));
-  return l.join("\n");
-}
-
-function MermaidView({ src }: { src: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [err, setErr] = useState("");
-  useEffect(() => {
-    let live = true;
-    void import("mermaid").then(async ({ default: mm }) => {
-      mm.initialize({
-        startOnLoad: false,
-        theme: "base",
-        securityLevel: "strict",
-        themeVariables: { primaryColor: "#0a1e2d", primaryBorderColor: "#39d5ff", primaryTextColor: "#cfefff", lineColor: "#39d5ff", background: "#04070d", fontFamily: "JetBrains Mono, monospace" }
-      });
-      try {
-        const { svg } = await mm.render(`mm${Date.now()}`, src);
-        if (live && ref.current) ref.current.innerHTML = svg;
-      } catch (e) {
-        if (live) setErr((e as Error).message);
-      }
-    });
-    return () => {
-      live = false;
-    };
-  }, [src]);
-  return err ? <Empty tone="red" text="Diagram failed" hint={err} /> : <div ref={ref} className="mermaid-box" />;
+function Outline({ items }: { items: Branch[] }) {
+  return (
+    <ul className="outline">
+      {items.map((b) => (
+        <li key={b.node.id}>
+          <span>
+            {statusOf(b.node) && <Dot tone={TONE[statusOf(b.node)] ?? "off"} />}
+            {labelOf(b.node)}
+          </span>
+          {b.kids.length > 0 && <Outline items={b.kids} />}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function Visual() {
-  const s = useStatus();
+  const online = useOnline();
   const goals = useRpc(() => client.goals());
   const [gid, setGid] = useState("");
-  const [mode, setMode] = useState<"flow" | "mermaid">("flow");
-  const map = useRpc(() => (gid ? client.mindmap(gid) : Promise.resolve(null)), [gid]);
-  const lay = useMemo(() => (map.data ? layout(map.data) : null), [map.data]);
-
+  const [view, setView] = useState("map");
+  const pick = goals.data?.some((g) => g.id === gid) ? gid : (goals.data?.[0]?.id ?? "");
+  const map = useRpc(() => (pick ? client.mindmap(pick) : Promise.resolve(null)), [pick]);
+  const flow = useMemo(() => (map.data ? layout(map.data) : null), [map.data]);
+  useCoreEvent((e) => {
+    if (e.type !== "goal.updated") return;
+    goals.reload();
+    if ((e.goal as { id?: string })?.id === pick) map.reload();
+  });
   useEffect(() => {
-    if (!gid && goals.data && goals.data.length) setGid(goals.data[0].id);
-  }, [goals.data, gid]);
+    if (pick && pick !== gid) setGid(pick);
+  }, [pick]);
+  const titled = (goals.data ?? []).map((g) => ({ value: g.id, label: (g.title ?? String(g.objective ?? "Untitled")).slice(0, 70) }));
 
   return (
-    <Panel
+    <Page
       title="Plan map"
-      right={
-        <span className="row">
-          <select value={gid} onChange={(e) => setGid(e.target.value)} disabled={!goals.data?.length} aria-label="Goal">
-            {(goals.data ?? []).map((g) => (
-              <option key={g.id} value={g.id}>{(g.title ?? (g as { objective?: string }).objective ?? "Untitled").slice(0, 60)}</option>
-            ))}
-          </select>
-          <button className="btn" onClick={() => setMode(mode === "flow" ? "mermaid" : "flow")}>{mode === "flow" ? "Text view" : "Graph view"}</button>
-        </span>
+      about="How Jini broke a task down, and how each part went"
+      wide
+      actions={
+        titled.length > 0 && (
+          <>
+            <Selector label="Task" isLabelHidden options={titled} value={pick} onChange={setGid} size="sm" hasSearch={titled.length > 8} width={280} />
+            <SegmentedControl label="View" size="sm" value={view} onChange={setView}>
+              <SegmentedControlItem value="map" label="Map" />
+              <SegmentedControlItem value="list" label="List" />
+            </SegmentedControl>
+          </>
+        )
       }
     >
-      {s !== "connected" ? (
+      {!online ? (
         <Offline />
-      ) : !gid ? (
-        <Empty text="No tasks to map yet" hint="Give Jini a goal on Home and its plan appears here." />
-      ) : map.err ? (
-        <Empty tone="red" text="Request failed" hint={map.err} />
-      ) : !map.data || map.data.nodes.length === 0 ? (
-        <Empty text={map.loading ? "Loading…" : "Empty mind map"} />
-      ) : mode === "mermaid" ? (
-        <MermaidView src={toMermaid(map.data)} />
+      ) : goals.err || map.err ? (
+        <Blank tone="bad" title="That didn't load" hint={goals.err ?? map.err ?? ""} />
+      ) : !goals.data || (pick && !map.data) ? (
+        <Waiting />
+      ) : !pick || !flow || !map.data ? (
+        <Blank title="No tasks to map yet" hint="Ask Jini for something with a few steps" />
+      ) : view === "list" ? (
+        <div className="section section-body">
+          <Outline items={tree(map.data)} />
+        </div>
       ) : (
         <div className="flow">
-          <ReactFlow nodes={lay!.nodes} edges={lay!.edges} fitView colorMode="dark" proOptions={{ hideAttribution: true }}>
-            <Background color="#0f2f3f" gap={28} />
+          <ReactFlow key={pick} defaultNodes={flow.nodes} defaultEdges={flow.edges} nodes={flow.nodes} edges={flow.edges} fitView fitViewOptions={{ maxZoom: 1.1, padding: 0.15 }} minZoom={0.2} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false}>
+            <Background color="#262b29" gap={24} size={1} />
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
       )}
-    </Panel>
+    </Page>
   );
 }

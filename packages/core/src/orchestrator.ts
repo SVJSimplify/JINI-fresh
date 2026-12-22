@@ -25,7 +25,7 @@ import { McpManager, type McpServerConfig } from './mcp.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } from './agent.js';
 import { languageModelFor } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
-import { builtinTools } from './tools/builtin.js';
+import { builtinTools, guardedFetch } from './tools/builtin.js';
 import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
@@ -34,7 +34,7 @@ import { FreefallBridge, useAppTool, type ScreenMode } from './freefall.js';
 import { defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
-import { AutomationScheduler } from './scheduler.js';
+import { AutomationScheduler, describeSchedule } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
 import { PluginManager } from './plugins.js';
 import { compactSession, helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
@@ -106,7 +106,7 @@ export const defaultLauncher: Launcher = (target, kind) =>
       else if (process.platform === 'darwin') [cmd, args] = ['open', ['-a', target]];
       else [cmd, args] = [target.toLowerCase().replace(/\s+/g, '-'), []];
     }
-    const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: process.platform === 'win32' && kind === 'app' });
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: process.platform === 'win32' && kind === 'app' });
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();
@@ -145,6 +145,8 @@ export function parseSearchResults(html: string): { title: string; url: string; 
 
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
+class EmptyReply extends Error {}
+
 export class Jini extends EventEmitter {
   readonly store: Store;
   readonly broker: PermissionBroker;
@@ -152,7 +154,10 @@ export class Jini extends EventEmitter {
   skills: SkillRegistry;
   private baseSkillDirs: string[] = [];
   private readonly streamReplies: boolean;
-  private activeSession?: string;
+  /** One entry per chat that is working right now. Also what a reloaded window reads to catch up. */
+  private readonly turns = new Map<string, { ac: AbortController; goalId: string; text: string; reply: string; steps: PlanStep[]; startedAt: number }>();
+  /** Messages sent to one chat run one after another; other chats are not held up. */
+  private readonly queues = new Map<string, Promise<unknown>>();
   readonly plugins: PluginManager;
   readonly mcp: McpManager;
   readonly workforce: Workforce;
@@ -217,7 +222,7 @@ export class Jini extends EventEmitter {
     });
     this.customLauncher = opts.launcher !== undefined;
     this.workforce = new Workforce(this.store, new TaskQueue({ concurrency: opts.concurrency }));
-    this.webFetch = opts.webFetch ?? ((url, init) => fetch(url, init));
+    this.webFetch = opts.webFetch ?? guardedFetch;
     this.launcher = opts.launcher ?? defaultLauncher;
     this.scheduler = new AutomationScheduler(this.store, (a) => this.fireAutomation(a));
     this.scheduler.onFired = (automation, run) => this.emitEvent({ type: 'automation.fired', automation, run });
@@ -226,6 +231,7 @@ export class Jini extends EventEmitter {
 
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
+    if (this.ownsStore) this.tidyAfterRestart();
     this.freefall = new FreefallBridge(this.mcp, {
       mode: () => this.screenMode(),
       onStatus: (status) => {
@@ -242,7 +248,7 @@ export class Jini extends EventEmitter {
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
     this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), this.skillTool()]);
-    this.tools.register(todoTool(() => this.activeSession, (sid, todos) => this.saveTodos(sid, todos)));
+    this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
     this.tools.register(this.routineTool());
     this.tools.registerAll(
       builtinTools({
@@ -260,6 +266,33 @@ export class Jini extends EventEmitter {
         onAgentRemoved: (id) => this.emitEvent({ type: 'employee.removed', id })
       })
     );
+  }
+
+  /** Work cut off by a crash or shutdown is closed, so nothing looks like it is still running. */
+  private tidyAfterRestart(): void {
+    for (const g of this.store.listGoals()) {
+      if (g.status !== 'active' && g.status !== 'planning') continue;
+      for (const s of g.plan) if (s.status === 'running' || s.status === 'pending') s.status = 'cancelled';
+      this.store.saveGoal({ ...g, status: 'cancelled', activeWorkers: [] });
+    }
+    this.sessions.closeInterrupted('I was closed before I could answer this. Send it again if you still need it.');
+  }
+
+  /** Stop the reply being written in a chat, or every reply when no chat is given. */
+  cancelTurn(sessionId?: string): boolean {
+    const hit = sessionId ? [this.turns.get(sessionId)].filter((t) => t !== undefined) : [...this.turns.values()];
+    for (const t of hit) t.ac.abort(new Error('cancelled'));
+    return hit.length > 0;
+  }
+
+  activeTurns(): { sessionId: string; goalId: string; text: string; reply: string; steps: PlanStep[]; startedAt: number }[] {
+    return [...this.turns.entries()].map(([sessionId, { ac: _ac, ...t }]) => ({ sessionId, ...t }));
+  }
+
+  deleteSession(id: string): boolean {
+    this.cancelTurn(id);
+    this.store.deleteSetting(`todos.${id}`);
+    return this.sessions.delete(id);
   }
 
   get extensions(): ExtensionManager {
@@ -301,8 +334,9 @@ export class Jini extends EventEmitter {
     return maskConfig(loadProviderConfig(this.store, this.env));
   }
 
-  async setProviderConfig(cfg: Partial<ProviderConfig>, actor = 'user'): Promise<MaskedProviderConfig> {
-    const d = await this.broker.request({ type: 'settings.provider.set', description: 'Change the language model provider configuration', params: { kind: cfg.kind, baseUrl: cfg.baseUrl, model: cfg.model } }, actor);
+  /** `confirmed` is set when the person pressed Save on this PC, which is already a yes. */
+  async setProviderConfig(cfg: Partial<ProviderConfig>, actor = 'user', confirmed = false): Promise<MaskedProviderConfig> {
+    const d = confirmed ? { approved: true, reason: 'saved in Settings' } : await this.broker.request({ type: 'settings.provider.set', description: 'Change the language model provider configuration', params: { kind: cfg.kind, baseUrl: cfg.baseUrl, model: cfg.model } }, actor);
     if (!d.approved) throw new Error(`permission denied: ${d.reason}`);
     const saved = saveProviderConfig(this.store, cfg);
     this.provider = new ConfigurableProvider(saved);
@@ -334,12 +368,15 @@ export class Jini extends EventEmitter {
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     this.scheduler.stop();
+    this.cancelTurn();
     this.workforce.queue.cancelAll();
     void this.mcp.disconnectAll();
     if (this.ownsStore) this.store.close();
   }
 
   private save(goal: Goal): void {
+    // Talking is not a task. A goal is kept only once there is something Jini did or must ask about.
+    if (goal.plan.every((s) => s.action.type === 'chat.reply') && !goal.openQuestions.length) return;
     goal.updatedAt = Date.now();
     const total = goal.plan.length;
     const done = goal.plan.filter((s) => s.status === 'done' || s.status === 'skipped' || s.status === 'denied' || s.status === 'failed' || s.status === 'cancelled').length;
@@ -353,6 +390,24 @@ export class Jini extends EventEmitter {
     if (!clean) throw new Error('empty request');
     const model = await this.agentModel();
     if (model) return this.handleWithAgent(clean, model, opts);
+    // No model yet: simple rules answer, and the chat is kept all the same.
+    const session = opts.origin === 'automation' ? undefined : opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession();
+    if (session) {
+      this.sessions.append(session.id, 'user', [{ type: 'text', text: clean }]);
+      if (session.messageCount === 0) this.sessions.rename(session.id, clean.slice(0, 60));
+    }
+    const r = await this.handleByRules(clean, opts);
+    if (session && this.sessions.get(session.id)) {
+      const tools = r.goal.plan
+        .filter((s) => s.action.type !== 'chat.reply')
+        .map((s): MessagePart => ({ type: 'tool', callId: s.id, tool: s.title, args: s.action.params, status: s.status === 'done' ? 'ok' : s.status === 'denied' ? 'denied' : 'failed', message: s.error ?? s.result }));
+      this.sessions.append(session.id, 'assistant', [...tools, { type: 'text', text: r.reply }], r.goalId);
+      this.emitEvent({ type: 'session.updated', sessionId: session.id });
+    }
+    return { ...r, sessionId: session?.id };
+  }
+
+  private async handleByRules(clean: string, opts: HandleOptions): Promise<HandleResult> {
     const now = Date.now();
     let goal = opts.goalId ? this.store.getGoal(opts.goalId) : undefined;
     const followUp = !!goal && goal.openQuestions.length > 0;
@@ -517,8 +572,26 @@ export class Jini extends EventEmitter {
   }
 
   private async handleWithAgent(text: string, model: LanguageModel, opts: HandleOptions): Promise<HandleResult> {
+    const session = opts.origin === 'automation' ? undefined : opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession();
+    if (!session) return this.runTurn(text, model, opts, undefined);
+    const prev = this.queues.get(session.id) ?? Promise.resolve();
+    const mine = prev.catch(() => undefined).then(() => this.runTurn(text, model, opts, this.sessions.get(session.id) ?? session));
+    this.queues.set(session.id, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.queues.get(session.id) === mine) this.queues.delete(session.id);
+    }
+  }
+
+  private sessionOrThrow(id: string): SessionInfo {
+    const s = this.sessions.get(id);
+    if (!s) throw new Error('that chat no longer exists');
+    return s;
+  }
+
+  private async runTurn(text: string, model: LanguageModel, opts: HandleOptions, session: SessionInfo | undefined): Promise<HandleResult> {
     const fromAutomation = opts.origin === 'automation';
-    const session = fromAutomation ? undefined : opts.sessionId ? this.openSession(opts.sessionId) : this.currentSession();
     const history = session ? this.sessions.history(session.id) : [];
     // "/command args" from an installed plugin becomes that command's prompt.
     const said = text;
@@ -535,23 +608,57 @@ export class Jini extends EventEmitter {
 
     const parts: MessagePart[] = [];
     const steps = new Map<string, PlanStep>();
-    const signal = opts.signal ?? new AbortController().signal;
+    const ac = new AbortController();
+    const signal = opts.signal ? AbortSignal.any([ac.signal, opts.signal]) : ac.signal;
+    const turn = { ac, goalId: goal.id, text: said, reply: '', steps: goal.plan, startedAt: Date.now() };
+    const sessionId = session?.id;
+    if (sessionId) {
+      this.turns.set(sessionId, turn);
+      this.emitEvent({ type: 'turn.started', goalId: goal.id, sessionId, text: said });
+    }
+    try {
+      return await this.runTurnBody({ text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation });
+    } finally {
+      if (sessionId) {
+        if (this.turns.get(sessionId) === turn) this.turns.delete(sessionId);
+        this.emitEvent({ type: 'turn.finished', goalId: goal.id, sessionId });
+      }
+    }
+  }
+
+  private async runTurnBody(t: {
+    text: string;
+    said: string;
+    model: LanguageModel;
+    session: SessionInfo | undefined;
+    history: { role: 'user' | 'assistant'; content: string }[];
+    goal: Goal;
+    parts: MessagePart[];
+    steps: Map<string, PlanStep>;
+    signal: AbortSignal;
+    turn: { reply: string };
+    fromAutomation: boolean;
+  }): Promise<HandleResult> {
+    const { text, model, session, history, goal, parts, steps, signal, turn, fromAutomation } = t;
+    /** The chat may have been deleted while Jini was working. */
+    const keep = (p: MessagePart[]) => {
+      if (session && this.sessions.get(session.id)) this.sessions.append(session.id, 'assistant', p, goal.id);
+    };
     await this.refreshMcpTools().catch(() => undefined);
 
     let reply: string;
     let outcomes: ToolOutcome[] = [];
-    this.activeSession = session?.id;
     const mode = this.agentMode();
     const prompt = await this.plugins.runHooks('UserPromptSubmit', { prompt: text, session_id: session?.id });
     if (prompt.blocked) {
       reply = `A plugin stopped this message: ${prompt.reason}`;
       goal.status = 'blocked';
       this.save(goal);
-      if (session) this.sessions.append(session.id, 'assistant', [{ type: 'text', text: reply }], goal.id);
+      keep([{ type: 'text', text: reply }]);
       return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
     }
     this.tools.unregisterWhere((n) => n === 'delegate');
-    this.tools.register(this.delegateTool(model, 0, signal));
+    this.tools.register(this.delegateTool(model, 0));
     try {
       const input: AgentInput = {
         model,
@@ -559,26 +666,28 @@ export class Jini extends EventEmitter {
         registry: this.tools,
         history,
         text,
-        system: `${AGENT_SYSTEM}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${this.todoContext(session?.id)}${this.memory.contextFor(text)}${await this.skillContext(text)}${this.helperContext()}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${this.todoContext(session?.id)}${this.memory.contextFor(text)}${await this.skillContext(text)}${this.helperContext()}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
-        onDelta: this.streamReplies ? (t) => this.emitEvent({ type: 'message.delta', goalId: goal.id, text: t } as never) : undefined,
-        ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user' },
+        onDelta: this.streamReplies
+          ? (piece) => {
+              turn.reply += piece;
+              this.emitEvent({ type: 'message.delta', goalId: goal.id, sessionId: session?.id, text: piece });
+            }
+          : undefined,
+        ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user', sessionId: session?.id },
         hooks: {
-          beforeCall: async (name, args) => {
-            if (!this.plugins.hasHooks('PreToolUse')) return undefined;
-            const h = await this.plugins.runHooks('PreToolUse', { tool_name: name, tool_input: args, session_id: session?.id }, name);
-            return h.blocked ? { tool: name, status: 'denied', message: `Blocked by a plugin hook: ${h.reason}` } : undefined;
-          },
+          beforeCall: (name, args) => this.preToolHook(name, args, session?.id),
           onStart: (name, args, id) => {
             const step = this.mk(goal, goal.plan, name, name, `Tool ${name}`, (args ?? {}) as Record<string, unknown>);
             step.status = 'running';
             steps.set(id ?? step.id, step);
             parts.push({ type: 'tool', callId: id ?? step.id, tool: name, args, status: 'running' });
             goal.activeWorkers = [...goal.activeWorkers, name];
-            this.emitEvent({ type: 'step.started', goalId: goal.id, step: { ...step } });
+            this.emitEvent({ type: 'step.started', goalId: goal.id, sessionId: session?.id, step: { ...step } });
             this.save(goal);
           },
           onFinish: (o, id) => {
+            outcomes.push(o);
             const key = id ?? [...steps.keys()].at(-1) ?? '';
             const step = steps.get(key);
             const part = parts.find((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && p.callId === key);
@@ -591,9 +700,9 @@ export class Jini extends EventEmitter {
               goal.completed.push(step.title);
             } else step.error = `${o.status.replace('_', ' ')}: ${o.message.split('\n')[0]}`;
             goal.activeWorkers = goal.activeWorkers.filter((w) => w !== step.title);
-            this.emitEvent({ type: 'step.finished', goalId: goal.id, step: { ...step } });
+            this.emitEvent({ type: 'step.finished', goalId: goal.id, sessionId: session?.id, step: { ...step } });
             this.save(goal);
-            if (this.plugins.hasHooks('PostToolUse')) void this.plugins.runHooks('PostToolUse', { tool_name: o.tool, tool_response: { status: o.status, message: o.message }, session_id: session?.id }, o.tool);
+            this.postToolHook(o, session?.id);
           }
         }
       };
@@ -603,28 +712,60 @@ export class Jini extends EventEmitter {
       const r = useCline ? await (await import('./cline-engine.js')).runClineAgent(input, provider) : await runAgent(input);
       goal.decisions.push(`engine: ${useCline ? 'cline' : 'jini'}${r.model ? ` (${r.model})` : ''}`);
       outcomes = r.outcomes;
+      const silent = !r.text && !r.outcomes.length && !r.hitStepLimit;
+      if (silent) throw new EmptyReply();
       reply = r.text ? guardClaims(r.text, r.outcomes) : fallbackReply(r.outcomes, r.hitStepLimit);
+      if (r.text && r.hitStepLimit) reply += '\n\nI stopped after too many steps without finishing. Say "continue" to keep going.';
       const bad = outcomes.filter((o) => o.status !== 'ok');
       goal.status = signal.aborted ? 'cancelled' : outcomes.length && bad.length === outcomes.length ? 'failed' : 'completed';
     } catch (err) {
       const msg = (err as Error).message || String(err);
       goal.status = signal.aborted ? 'cancelled' : 'failed';
       goal.decisions.push(`language model error: ${msg}`);
-      reply = signal.aborted ? 'Cancelled.' : `I couldn't reach the language model (${msg.slice(0, 200)}). Check the base URL, API key and model in Settings.`;
+      // Whatever already ran stays in the answer, so a retry is not made blind.
+      const did = outcomes.length ? `${fallbackReply(outcomes, false)}\n\n` : '';
+      const partial = turn.reply.trim() ? `${turn.reply.trim()}\n\n` : '';
+      reply = signal.aborted ? `${partial}${outcomes.length ? did : ''}Stopped.` : err instanceof EmptyReply ? 'The language model sent back an empty reply. Try again, or pick another model in Settings.' : `${partial}${did}I couldn't ${did ? 'finish, because I lost' : 'reach'} the language model (${msg.slice(0, 200)}). ${did ? 'What is listed above did happen.' : 'Check the base URL, API key and model in Settings.'}`;
       this.broker.audit('jini', 'llm.request', 'automatic', 'failed', msg.slice(0, 300));
     }
     goal.activeWorkers = [];
     goal.decisions.push(`tools: ${outcomes.map((o) => `${o.tool}=${o.status}`).join(', ') || 'none'}`);
     this.save(goal);
     parts.push({ type: 'text', text: reply });
-    if (session) {
-      this.sessions.append(session.id, 'assistant', parts, goal.id);
-      this.emitEvent({ type: 'session.updated', sessionId: session.id });
-    }
-    this.emitEvent({ type: 'message', goalId: goal.id, text: reply });
+    keep(parts);
+    if (session) this.emitEvent({ type: 'session.updated', sessionId: session.id });
+    this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply });
     // Fold older turns into a summary once the chat gets long, after the reply is out.
     if (session && !signal.aborted) void compactSession(this.sessions, session.id, model).catch(() => undefined);
     return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
+  }
+
+  private async preToolHook(name: string, args: unknown, sessionId?: string): Promise<ToolOutcome | undefined> {
+    if (!this.plugins.hasHooks('PreToolUse')) return undefined;
+    const h = await this.plugins.runHooks('PreToolUse', { tool_name: name, tool_input: args, session_id: sessionId }, name);
+    return h.blocked ? { tool: name, status: 'denied', message: `Blocked by a plugin hook: ${h.reason}` } : undefined;
+  }
+
+  private postToolHook(o: ToolOutcome, sessionId?: string): void {
+    if (!this.plugins.hasHooks('PostToolUse')) return;
+    void this.plugins.runHooks('PostToolUse', { tool_name: o.tool, tool_response: { status: o.status, message: o.message }, session_id: sessionId }, o.tool).catch(() => undefined);
+  }
+
+  /** What Jini calls the user. Empty means it does not use a name. */
+  callMe(): string {
+    return this.store.getSetting<string>('profile.callMe') ?? '';
+  }
+
+  setCallMe(name: string): string {
+    const clean = name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 40);
+    this.store.setSetting('profile.callMe', clean);
+    return clean;
+  }
+
+  async openLink(url: string): Promise<{ ok: true }> {
+    if (!/^https?:\/\//i.test(url)) throw new Error('only http(s) links can be opened');
+    await this.launcher(new URL(url).toString(), 'url');
+    return { ok: true };
   }
 
   agentMode(): AgentMode {
@@ -637,7 +778,7 @@ export class Jini extends EventEmitter {
 
   private saveTodos(sessionId: string, todos: Todo[]): void {
     this.store.setSetting(`todos.${sessionId}`, todos);
-    this.emitEvent({ type: 'todos.updated', sessionId, todos } as never);
+    this.emitEvent({ type: 'todos.updated', sessionId, todos });
   }
 
   private todoContext(sessionId?: string): string {
@@ -669,11 +810,11 @@ export class Jini extends EventEmitter {
     return `\n\nHelpers you can hand work to with delegate:\n${h.map((x) => `- ${x.name}: ${x.description.slice(0, 160)}`).join('\n')}`;
   }
 
-  private delegateTool(model: LanguageModel, depth: number, signal: AbortSignal): ToolDef {
+  private delegateTool(model: LanguageModel, depth: number): ToolDef {
     return helperTool({
       profiles: () => this.helperProfiles(),
       depth,
-      run: async ({ task, profile, depth: d }) => {
+      run: async ({ task, profile, depth: d, ctx }) => {
         const allowed = profile?.tools?.length ? new Set(profile.tools) : undefined;
         const sub = await runAgent({
           model,
@@ -682,7 +823,9 @@ export class Jini extends EventEmitter {
           text: task,
           system: `${AGENT_SYSTEM}\n\nYou are a helper working on one sub-job for Jini. Do the job, then reply with the result only.${profile ? `\n\n${profile.prompt}` : ''}${this.runtimeContext()}`,
           allowTools: (n) => n !== 'delegate' && (!allowed || allowed.has(n)) && (this.agentMode() !== 'plan' || planFilter(this.tools)(n)),
-          ctx: { signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: 'user' }
+          ctx: { signal: ctx.signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
+          // Helpers answer to the same plugin hooks as Jini itself.
+          hooks: { beforeCall: (n, a) => this.preToolHook(n, a, ctx.sessionId), onFinish: (o) => this.postToolHook(o, ctx.sessionId) }
         });
         return { text: sub.text || fallbackReply(sub.outcomes, sub.hitStepLimit), ok: sub.outcomes.filter((o) => o.status === 'ok').length, failed: sub.outcomes.filter((o) => o.status !== 'ok').length };
       }
@@ -801,7 +944,7 @@ export class Jini extends EventEmitter {
       }
       case 'automation': {
         const sched = e.schedule ? (JSON.parse(e.schedule) as unknown) : undefined;
-        if (!sched) return { steps, question: 'When should this run? For example: every morning at 8, daily at 9:30, or every 5 minutes.' };
+        if (!sched) return { steps, question: 'When should this run? For example: every morning at 8, every Friday at 5, tomorrow at 9, or in 20 minutes.' };
         const task = e.task || text;
         const reminder = /\bremind me\b/i.test(text);
         const action: AutomationAction = reminder ? { type: 'notify', message: task } : { type: 'handle', text: task };
@@ -911,14 +1054,14 @@ export class Jini extends EventEmitter {
   reloadPlugins(): void {
     this.skills = new SkillRegistry([...this.baseSkillDirs, ...this.plugins.load()]);
     this.skills.load();
-    this.emitEvent({ type: 'plugins.changed' } as never);
+    this.emitEvent({ type: 'plugins.changed' });
   }
 
   addMcpServer(cfg: McpServerConfig): void {
-    const list = (this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []).filter((c) => c.id !== cfg.id);
-    list.push(cfg);
-    this.store.setSetting('mcp.user', list);
+    // Added first: if the name is taken this throws, and the saved server is left alone.
     this.mcp.add({ ...cfg, authorized: ['jini'] });
+    const list = (this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []).filter((c) => c.id !== cfg.id);
+    this.store.setSetting('mcp.user', [...list, cfg]);
   }
 
   async removeMcpServer(id: string): Promise<boolean> {
@@ -970,7 +1113,7 @@ export class Jini extends EventEmitter {
       }
       case 'browse.open': {
         if (this.browser.status().connected) {
-          await this.browser.run({ action: 'navigate', url: String(p.url) });
+          await this.browser.run({ action: 'navigate', url: String(p.url), show: true });
           return `Opened ${String(p.url)} in the connected browser.`;
         }
         await this.launcher(String(p.url), 'url');
@@ -1002,18 +1145,17 @@ export class Jini extends EventEmitter {
       }
       case 'automation.create': {
         const a: Automation = this.scheduler.create({ name: String(p.name), schedule: p.schedule as Automation['schedule'], action: p.action as AutomationAction });
-        const s = a.schedule;
-        return `Scheduled "${a.name}" ${s.kind === 'interval' ? `every ${Math.round(s.ms / 1000)}s` : `daily at ${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`}.`;
+        return `Scheduled "${a.name}" ${describeSchedule(a.schedule)}.`;
       }
       case 'skill.match':
         return `Skill "${String(p.name)}" is already available.`;
       case 'mcp.install': {
         const id = `mcp-${randomUUID().slice(0, 8)}`;
         const cfg: McpServerConfig = p.transport === 'http' ? { id, transport: 'http', url: String(p.url) } : { id, transport: 'stdio', command: String(p.command), args: (p.args as string[]) ?? [] };
-        this.mcp.add(cfg);
+        this.addMcpServer(cfg);
         const h = await this.mcp.health(id);
         if (!h.connected) {
-          await this.mcp.remove(id);
+          await this.removeMcpServer(id);
           throw new Error(`could not connect to MCP server: ${h.error}`);
         }
         return `Installed MCP server ${id} with ${h.tools ?? 0} tool(s).`;
@@ -1038,6 +1180,7 @@ export class Jini extends EventEmitter {
 
   private async fireAutomation(a: Automation): Promise<string> {
     if (a.action.type === 'notify') {
+      this.emitEvent({ type: 'reminder', id: a.id, text: a.action.message });
       this.emitEvent({ type: 'message', goalId: a.id, text: a.action.message });
       return a.action.message;
     }

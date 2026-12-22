@@ -12,7 +12,7 @@
  * A marketplace is a repo with .claude-plugin/marketplace.json listing plugins and where
  * each one lives. Installing asks for approval and lists every command the plugin would run.
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -182,6 +182,7 @@ export class PluginManager {
   private plugins = new Map<string, PluginInfo>();
   private commandMap = new Map<string, PluginCommand>();
   private agentList: PluginAgent[] = [];
+  private broken: { name: string; error: string }[] = [];
   private hookMap = new Map<HookEvent, { plugin: string; dir: string; group: HookGroup }[]>();
 
   constructor(private readonly deps: Deps) {
@@ -195,16 +196,35 @@ export class PluginManager {
     this.commandMap.clear();
     this.agentList = [];
     this.hookMap.clear();
+    this.broken = [];
     const state = this.deps.getState() ?? {};
     const skillDirs: string[] = [];
     for (const entry of readdirSync(this.deps.dir)) {
       const dir = join(this.deps.dir, entry);
       if (!statSync(dir).isDirectory()) continue;
-      const info = this.inspect(dir, state[entry]?.source ?? 'local');
-      if (!info) continue;
+      try {
+        this.loadOne(dir, state[entry]?.source ?? 'local', state, skillDirs, before);
+      } catch (e) {
+        // One broken plugin must not stop Jini from starting.
+        this.broken.push({ name: entry, error: (e as Error).message });
+      }
+    }
+    // Servers from plugins that were removed or turned off.
+    for (const id of before) void this.deps.mcp.remove(id);
+    return skillDirs;
+  }
+
+  /** Plugins that could not be read at the last load, with the reason. */
+  failures(): { name: string; error: string }[] {
+    return [...this.broken];
+  }
+
+  private loadOne(dir: string, source: string, state: State, skillDirs: string[], before: Set<string>): void {
+      const info = this.inspect(dir, source);
+      if (!info) return;
       info.enabled = state[info.name]?.enabled !== false;
       this.plugins.set(info.name, info);
-      if (!info.enabled) continue;
+      if (!info.enabled) return;
       if (existsSync(join(dir, 'skills'))) skillDirs.push(join(dir, 'skills'));
       for (const f of walk(join(dir, 'commands'), '.md')) {
         const { meta, body } = parseFrontmatter(readFileSync(f, 'utf8'));
@@ -223,10 +243,6 @@ export class PluginManager {
         before.delete(cfg.id);
         if (!this.deps.mcp.list().some((m) => m.id === cfg.id)) this.deps.mcp.add(cfg);
       }
-    }
-    // Servers from plugins that were removed or turned off.
-    for (const id of before) void this.deps.mcp.remove(id);
-    return skillDirs;
   }
 
   list(): PluginInfo[] {
@@ -316,7 +332,7 @@ export class PluginManager {
       if (!info) throw new Error('No plugin here: expected .claude-plugin/plugin.json, skills/, commands/ or .mcp.json');
       const ok = await this.deps.approve(describe(info));
       if (!ok) throw new Error('Install was not approved');
-      const dest = join(this.deps.dir, info.name);
+      const dest = this.folderFor(info.name);
       for (const m of this.plugins.get(info.name)?.mcp ?? []) await this.deps.mcp.remove(m.id);
       rmSync(dest, { recursive: true, force: true });
       cpSync(dir, dest, { recursive: true });
@@ -328,6 +344,14 @@ export class PluginManager {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  }
+
+  /** Where a plugin lives. Refuses names that would point outside the plugins folder. */
+  private folderFor(name: string): string {
+    const root = resolve(this.deps.dir);
+    const dest = resolve(root, name);
+    if (dirname(dest) !== root) throw new Error(`"${name}" is not a valid plugin name`);
+    return dest;
   }
 
   private async fromMarketplace(name: string, repo: string, tmp: string): Promise<string> {
@@ -361,7 +385,8 @@ export class PluginManager {
     const manifest = readJson<PluginManifest & { mcpServers?: unknown }>(join(dir, '.claude-plugin', 'plugin.json')) ?? readJson<PluginManifest>(join(dir, 'plugin.json'));
     const has = (p: string) => existsSync(join(dir, p));
     if (!manifest && !has('skills') && !has('commands') && !has('.mcp.json')) return undefined;
-    const name = (manifest?.name ?? basename(dir)).replace(/[^\w.-]/g, '-');
+    const name = String(manifest?.name ?? basename(dir)).replace(/[^\w.-]/g, '-').replace(/^[.-]+/, '').slice(0, 80);
+    if (!name) throw new Error('The plugin has no usable name');
     const skills = has('skills') ? readdirSync(join(dir, 'skills')).filter((s) => existsSync(join(dir, 'skills', s, 'SKILL.md'))) : [];
     const commands = walk(join(dir, 'commands'), '.md').map((f) => relative(join(dir, 'commands'), f).replace(/\.md$/, '').split(sep).join(':'));
     const agents = walk(join(dir, 'agents'), '.md').map((f) => basename(f, '.md'));
@@ -373,7 +398,12 @@ export class PluginManager {
 
   private readHooks(dir: string): Partial<Record<HookEvent, HookGroup[]>> {
     const j = readJson<{ hooks?: Partial<Record<HookEvent, HookGroup[]>> }>(join(dir, 'hooks', 'hooks.json'));
-    return j?.hooks ?? {};
+    const out: Partial<Record<HookEvent, HookGroup[]>> = {};
+    for (const ev of HOOK_EVENTS) {
+      const groups = j?.hooks?.[ev];
+      if (Array.isArray(groups)) out[ev] = groups.filter((g) => g && Array.isArray(g.hooks)).map((g) => ({ ...g, hooks: g.hooks.filter((h) => h && typeof h.command === 'string') }));
+    }
+    return out;
   }
 
   private readMcp(dir: string, plugin: string): McpServerConfig[] {
@@ -410,21 +440,42 @@ function describe(p: PluginInfo): string {
   return lines.join('\n');
 }
 
+/** Stop a shell and everything it started. Killing only the shell leaves the real work running. */
+function killTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  try {
+    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
+    else process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    child.kill('SIGKILL');
+  }
+}
+
 function runHookCommand(command: string, cwd: string, input: unknown, timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((done) => {
-    const child = spawn(command.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, cwd), { cwd, shell: true, windowsHide: true, env: { ...process.env, CLAUDE_PLUGIN_ROOT: cwd, JINI_PLUGIN_ROOT: cwd } });
+    const child = spawn(command.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, cwd), { cwd, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: { ...process.env, CLAUDE_PLUGIN_ROOT: cwd, JINI_PLUGIN_ROOT: cwd } });
     let stdout = '';
     let stderr = '';
-    const t = setTimeout(() => child.kill(), timeoutMs);
+    let over = false;
+    const finish = (r: { code: number; stdout: string; stderr: string }) => {
+      if (over) return;
+      over = true;
+      clearTimeout(t);
+      done(r);
+    };
+    const t = setTimeout(() => {
+      killTree(child);
+      finish({ code: 1, stdout: '', stderr: `hook timed out after ${Math.round(timeoutMs / 1000)}s` });
+    }, timeoutMs);
+    // A hook that exits without reading its input closes the pipe. That is fine.
+    child.stdin.on('error', () => undefined);
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     child.on('error', (e) => {
-      clearTimeout(t);
-      done({ code: 1, stdout, stderr: e.message });
+      finish({ code: 1, stdout, stderr: e.message });
     });
     child.on('close', (code) => {
-      clearTimeout(t);
-      done({ code: code ?? 1, stdout: stdout.slice(0, 20000), stderr: stderr.slice(0, 4000) });
+      finish({ code: code ?? 1, stdout: stdout.slice(0, 20000), stderr: stderr.slice(0, 4000) });
     });
     child.stdin.end(JSON.stringify(input));
   });

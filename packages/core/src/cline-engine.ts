@@ -5,7 +5,7 @@
  * check are unchanged, because every tool call still goes through Jini's ToolRegistry.
  */
 import { Agent } from '@cline/agents';
-import type { AgentInput, AgentResult } from './agent.js';
+import { repeatGuard, type AgentInput, type AgentResult } from './agent.js';
 import type { ProviderConfig } from './llm.js';
 import type { ToolOutcome } from './tools/types.js';
 
@@ -17,7 +17,7 @@ export function clineProvider(c: ProviderConfig): { providerId: string; modelId:
 export async function runClineAgent(input: AgentInput, provider: ProviderConfig): Promise<AgentResult> {
   const outcomes: ToolOutcome[] = [];
   const hooks = {
-    beforeCall: input.hooks?.beforeCall,
+    beforeCall: repeatGuard(input.hooks?.beforeCall),
     onStart: input.hooks?.onStart,
     onFinish(o: ToolOutcome, id?: string) {
       outcomes.push(o);
@@ -47,8 +47,10 @@ export async function runClineAgent(input: AgentInput, provider: ProviderConfig)
   const unsub = input.onDelta ? agent.subscribe((e: unknown) => (e as { type: string; text?: string }).type === 'assistant-text-delta' && input.onDelta!((e as { text: string }).text)) : undefined;
   try {
     const r = await agent.run(input.text);
-    if (r.error) throw r.error;
-    return { text: r.outputText.trim(), outcomes, steps: r.iterations, hitStepLimit: r.iterations >= (input.maxSteps ?? 8), model: `cline/${provider.model}`, attempts: 1 };
+    const limit = r.iterations >= (input.maxSteps ?? 8);
+    // Running out of steps is a normal ending, not a provider failure.
+    if (r.error && !limit) throw r.error;
+    return { text: (r.outputText ?? '').trim(), outcomes, steps: r.iterations, hitStepLimit: limit, model: `cline/${provider.model}`, attempts: 1 };
   } finally {
     unsub?.();
     input.ctx.signal.removeEventListener('abort', stop);

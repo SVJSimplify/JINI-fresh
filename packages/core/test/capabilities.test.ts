@@ -213,14 +213,16 @@ describe('capabilities', () => {
   });
 
   describe('install', () => {
-    it('auto-installs a low-risk package, registers and validates it', async () => {
+    it('asks before installing even a low-risk package, then registers and validates it', async () => {
+      approve = true;
       const { fetch: f } = mockNpm({ name: 'good-mcp' });
       const m = mgr(f);
       const events: string[] = [];
       m.onEvent = (e) => events.push(e.type);
       const r = await m.install(cand({ name: 'good-mcp', registryListed: true, verifiedNamespace: true, downloadsWeekly: 200000 }));
       expect(r.ok).toBe(true);
-      expect(requests).toHaveLength(0);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.canRemember).toBe(false);
       expect(existsSync(join(dir, 'capabilities', 'good-mcp@1.0.0', 'package', 'index.js'))).toBe(true);
       expect(mcp.add).toHaveBeenCalledTimes(1);
       const cfg = (mcp.add.mock.calls[0] as unknown[])[0] as { command: string; args: string[] };
@@ -250,6 +252,7 @@ describe('capabilities', () => {
     });
 
     it('rolls back when validation finds no tools', async () => {
+      approve = true;
       tools = [];
       const { fetch: f } = mockNpm({ name: 'good-mcp' });
       const m = mgr(f);
@@ -261,6 +264,7 @@ describe('capabilities', () => {
     });
 
     it('rolls back when validation times out', async () => {
+      approve = true;
       mcp.listTools = vi.fn(() => new Promise(() => undefined)) as unknown as McpLike['listTools'];
       const { fetch: f } = mockNpm({ name: 'good-mcp' });
       const r = await mgr(f).install(cand({ name: 'good-mcp', registryListed: true, downloadsWeekly: 200000 }));
@@ -306,6 +310,7 @@ describe('capabilities', () => {
     });
 
     it('installs dependencies with scripts disabled via the bundled npm', async () => {
+      approve = true;
       const spawnFn = vi.fn(() => {
         const ee = new EventEmitter();
         queueMicrotask(() => ee.emit('close', 0));
@@ -322,6 +327,7 @@ describe('capabilities', () => {
     });
 
     it('rolls back when dependency installation fails', async () => {
+      approve = true;
       const spawnFn = vi.fn(() => {
         const ee = new EventEmitter();
         queueMicrotask(() => ee.emit('close', 1));
@@ -336,6 +342,7 @@ describe('capabilities', () => {
 
   describe('remote and skills', () => {
     it('validates a remote MCP server and rolls back when it exposes nothing', async () => {
+      approve = true;
       const m = mgr((async () => new Response('{}', { status: 404 })) as unknown as typeof fetch);
       const c = cand({ id: 'remote:com.example/remote', kind: 'mcp-remote', name: 'com.example/remote', source: 'https://mcp.example.com/mcp', registryListed: true, verifiedNamespace: true, publisher: 'example.com', downloadsWeekly: 200000, ageDays: 900, maintainers: 4 });
       const ok = await m.install(c);
@@ -360,8 +367,10 @@ describe('capabilities', () => {
       });
       const c = cand({ id: 'skill:acme/pdf', kind: 'skill', name: 'pdf', version: 'HEAD', source: 'github:acme/pdf', stars: 12000, ageDays: 800 });
       const m = mgr(f as unknown as typeof fetch);
+      approve = true;
       const r = await m.install(c);
       expect(r.ok).toBe(true);
+      approve = false;
       expect(existsSync(join(dir, 'skills', 'pdf-helper', 'SKILL.md'))).toBe(true);
       expect(existsSync(join(dir, 'skills', 'pdf-helper', 'ref', 'notes.md'))).toBe(true);
       expect(m.list()[0]).toMatchObject({ kind: 'skill', version: sha.slice(0, 12) });

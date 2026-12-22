@@ -1,151 +1,124 @@
 import { useEffect, useState } from "react";
-import { motion } from "motion/react";
-import lampUrl from "./assets/brand/jini-mark-dark.svg";
+import { Button } from "@astryxdesign/core/Button";
+import { useToast } from "@astryxdesign/core/Toast";
 import { client } from "./api";
-import { isTauri, loadCoreToken, saveToken, storedToken, useExtensions, usePermissionQueue } from "./hooks";
-import { usePrefs } from "./prefs";
-import { Icon } from "./components/Icon";
-import { Strip } from "./components/Strip";
 import { Approval } from "./components/Approval";
-import { UpdateBar } from "./components/UpdateBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { Palette } from "./components/Palette";
+import { Sidebar } from "./components/Sidebar";
+import { UpdateBar } from "./components/UpdateBar";
+import { remoteExtensions, useRemoteExtensions } from "./ext";
 import { toggleFullscreen } from "./fullscreen";
-import { Home } from "./screens/Home";
+import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
+import { go, usePlace } from "./nav";
+import { notify } from "./notify";
+import { Activity } from "./screens/Activity";
 import { Agents } from "./screens/Agents";
-import { Tasks } from "./screens/Tasks";
-import { Visual } from "./screens/Visual";
-import { Integrations } from "./screens/Integrations";
-import { Extensions, ExtensionFrame } from "./screens/Extensions";
 import { BrowserScreen } from "./screens/Browser";
 import { DesktopScreen } from "./screens/Desktop";
 import { Devices } from "./screens/Devices";
-import { Activity } from "./screens/Activity";
+import { Extensions, ExtensionPage } from "./screens/Extensions";
+import { Home } from "./screens/Home";
+import { Integrations } from "./screens/Integrations";
 import { Settings } from "./screens/Settings";
+import { Tasks } from "./screens/Tasks";
+import { Visual } from "./screens/Visual";
 
-interface NavItem {
-  id: string;
-  label: string;
-}
+const SCREENS: Record<string, () => React.JSX.Element> = { tasks: Tasks, agents: Agents, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
 
-const HEAD: NavItem[] = [
-  { id: "home", label: "Home" },
-  { id: "agents", label: "Agents" },
-  { id: "tasks", label: "Tasks" },
-  { id: "visual", label: "Visual" },
-  { id: "integrations", label: "Integrations" },
-  { id: "extensions", label: "Extensions" }
-];
-
-const TAIL: NavItem[] = [
-  { id: "browser", label: "Browser" },
-  { id: "desktop", label: "Desktop" },
-  { id: "devices", label: "Devices" },
-  { id: "activity", label: "Activity" },
-  { id: "settings", label: "Settings" }
-];
-
-export function App() {
-  const [tab, setTab] = useState("home");
-  const exts = useExtensions();
-  const prefs = usePrefs();
-  const { queue, drop } = usePermissionQueue();
-
+/** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
+function useCoreLink() {
   useEffect(() => {
     let live = true;
     let cur = "";
     let timer: number | undefined;
     const tick = async () => {
-      const t = await loadCoreToken();
+      const t = (await loadCoreToken()) ?? (isTauri() ? null : storedToken() || null);
       if (!live) return;
       if (t && t !== cur) {
         cur = t;
         saveToken(t);
         client.start(t);
-      } else if (!t && !cur) {
-        const s = storedToken();
-        if (s) {
-          cur = s;
-          client.start(s);
-        }
       }
-      if (isTauri()) timer = window.setTimeout(() => void tick(), cur ? 3000 : 500);
+      if (isTauri()) timer = window.setTimeout(() => void tick(), cur ? 2000 : 300);
     };
     void tick();
     return () => {
       live = false;
-      if (timer) window.clearTimeout(timer);
+      window.clearTimeout(timer);
       client.stop();
     };
   }, []);
+}
+
+/** Reminders and scheduled work have to reach the person wherever they are. */
+function useNews() {
+  const toast = useToast();
+  useCoreEvent((e) => {
+    if (e.type === "reminder") {
+      const text = String(e.text ?? "");
+      toast({ body: <span className="reminder"><b>Reminder</b>{text}</span>, isAutoHide: false, uniqueID: `r${e.id}` });
+      void notify("Reminder", text);
+    } else if (e.type === "automation.fired") {
+      const a = e.automation as { name: string; action?: { type: string } };
+      const run = e.run as { ok: boolean; result: string };
+      if (a.action?.type === "notify" && run.ok) return;
+      const body = run.ok ? `Done: ${a.name}` : `"${a.name}" didn't work. ${run.result}`;
+      toast({ body, type: run.ok ? "info" : "error", isAutoHide: true, autoHideDuration: 10000, endContent: <Button label="See it" size="sm" onClick={() => go("tasks")} /> });
+      void notify(run.ok ? a.name : `${a.name} didn't work`, run.result);
+    } else if (e.type === "permission.requested") void notify("Jini needs your OK", String((e.request as { action?: { description?: string } })?.action?.description ?? "").split("\n")[0]!);
+    else if (e.type === "extension.changed") void remoteExtensions.refresh();
+  });
+}
+
+export function App() {
+  const at = usePlace();
+  const online = useOnline();
+  const { queue, drop } = usePermissionQueue();
+  const { list } = useRemoteExtensions();
+  const [find, setFind] = useState(false);
+  useCoreLink();
+  useNews();
+
+  useEffect(() => {
+    if (online) void remoteExtensions.refresh();
+  }, [online]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F11") {
         e.preventDefault();
         void toggleFullscreen();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setFind((o) => !o);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-
-  const ext = exts.find((e) => `ext:${e.id}` === tab);
-
-  const item = (n: NavItem, icon: string) => (
-    <button key={n.id} className={`nav ${tab === n.id ? "act" : ""}`} onClick={() => setTab(n.id)} aria-current={tab === n.id ? "page" : undefined}>
-      {tab === n.id && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }} />}
-      <Icon id={icon} />
-      <span>{n.label}</span>
-    </button>
-  );
-
+  const Screen = SCREENS[at];
+  const ext = at.startsWith("ext:") ? list.find((x) => `ext:${x.id}` === at) : undefined;
   return (
     <div className="shell">
-      <div className="scan" aria-hidden />
-      <nav className="side" aria-label="Primary">
-        <div className="brand" aria-hidden>
-          <img src={lampUrl} alt="" />
-          Jini
-        </div>
-        {HEAD.map((n) => item(n, n.id))}
-        {exts.map((e) => (
-          <button key={e.id} className={`nav ${tab === `ext:${e.id}` ? "act" : ""}`} onClick={() => setTab(`ext:${e.id}`)} aria-current={tab === `ext:${e.id}` ? "page" : undefined} title={e.title}>
-            <span className="eico" aria-hidden>
-              {e.icon}
-            </span>
-            <span>{e.title}</span>
-          </button>
-        ))}
-        {TAIL.map((n) => item(n, n.id))}
-      </nav>
-      <div className="stage">
+      <Sidebar onSearch={() => setFind(true)} />
+      <main className="stage">
         <UpdateBar />
-        <Strip />
-        <main className={`main ${tab === "home" ? "bleed" : ""}`}>
-          <div className="pane" hidden={tab !== "home"}>
-            <ErrorBoundary name="Home">
-              <Home />
-            </ErrorBoundary>
-          </div>
-          <ErrorBoundary key={tab} name={tab.startsWith("ext:") ? "This extension" : tab.charAt(0).toUpperCase() + tab.slice(1)}>
-          <div className={tab === "home" ? undefined : "page"}>
-          {tab === "agents" && <Agents />}
-          {tab === "tasks" && <Tasks />}
-          {tab === "visual" && <Visual />}
-          {tab === "integrations" && <Integrations />}
-          {tab === "extensions" && <Extensions />}
-          {tab === "browser" && <BrowserScreen />}
-          {tab === "desktop" && <DesktopScreen />}
-          {tab === "devices" && <Devices />}
-          {tab === "activity" && <Activity />}
-          {tab === "settings" && <Settings />}
-          {ext && <ExtensionFrame key={ext.id} m={ext} />}
-          </div>
+        {/* Chat stays mounted, so a half-written message is still there after a look around. */}
+        <div className="stage-in" hidden={at !== "home"}>
+          <ErrorBoundary name="Chat">
+            <Home />
           </ErrorBoundary>
-        </main>
-      </div>
-      {queue.length > 0 && <Approval req={queue[0]} more={queue.length - 1} drop={drop} />}
+        </div>
+        {at !== "home" && (
+          <div className="stage-in stage-scroll" key={at}>
+            <ErrorBoundary name="This screen">{ext ? <ExtensionPage ext={ext} /> : Screen ? <Screen /> : <Extensions />}</ErrorBoundary>
+          </div>
+        )}
+      </main>
+      <Palette isOpen={find} onOpenChange={setFind} />
+      <Approval queue={queue} drop={drop} />
     </div>
   );
 }

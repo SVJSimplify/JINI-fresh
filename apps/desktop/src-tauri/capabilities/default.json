@@ -9,6 +9,8 @@
     "core:default",
     "updater:default",
     "process:allow-restart",
+    "notification:default",
+    "core:window:allow-request-user-attention",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen"
   ]

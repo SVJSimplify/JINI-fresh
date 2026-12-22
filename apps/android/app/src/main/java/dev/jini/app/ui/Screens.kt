@@ -80,9 +80,13 @@ private fun HudScreen(vm: JiniViewModel) {
     DisposableEffect(Unit) { onDispose { voice.shutdown() } }
     val permit = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voice.listen() }
 
+    // Survives rotation, so turning the phone does not read the last answer again.
+    var spoken by rememberSaveable { mutableStateOf(0) }
     LaunchedEffect(vm.transcript.size) {
+        val fresh = vm.transcript.size > spoken
+        spoken = vm.transcript.size
         val last = vm.transcript.lastOrNull()
-        if (speak && last != null && !last.fromUser) voice.speak(last.text)
+        if (fresh && speak && last != null && !last.fromUser) voice.speak(last.text)
     }
 
     Column(Modifier.fillMaxSize()) {

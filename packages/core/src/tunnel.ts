@@ -229,6 +229,7 @@ export interface TunnelStatus {
 }
 
 export interface TunnelLike {
+  /** Correct only once the relay is listening. */
   readonly localUrl: string;
   start(): Promise<void>;
   ready(): Promise<string>;

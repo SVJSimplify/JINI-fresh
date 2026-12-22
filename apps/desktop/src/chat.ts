@@ -1,0 +1,243 @@
+import { useSyncExternalStore } from "react";
+import { client, type ChatMessage, type SessionInfo, type StepEvent } from "./api";
+import { plain } from "./hooks";
+
+export interface ToolRun {
+  id: string;
+  tool: string;
+  status: string;
+  message?: string;
+  target?: string;
+}
+
+export interface Line {
+  id: string;
+  role: "you" | "jini" | "note";
+  text: string;
+  tools: ToolRun[];
+}
+
+/** A reply being written. It belongs to one chat, wherever the person has gone since. */
+export interface Live {
+  text: string;
+  tools: ToolRun[];
+  startedAt: number;
+}
+
+export interface Todo {
+  text: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
+export interface Chat {
+  lines: Line[];
+  live?: Live;
+  /** Typed while Jini was working. Sent when the current reply ends. */
+  queued?: string;
+  todos: Todo[];
+  loaded: boolean;
+}
+
+export type Mode = "act" | "plan";
+
+interface State {
+  current: string;
+  sessions: SessionInfo[];
+  chats: Record<string, Chat>;
+  mode: Mode;
+  /** null until the core has said whether a model is set up. */
+  hasModel: boolean | null;
+}
+
+const EMPTY: Chat = { lines: [], todos: [], loaded: false };
+
+let state: State = { current: "", sessions: [], chats: {}, mode: "act", hasModel: null };
+const subs = new Set<() => void>();
+let nid = 1;
+
+function set(p: Partial<State>) {
+  state = { ...state, ...p };
+  subs.forEach((f) => f());
+}
+
+const chat = (id: string): Chat => state.chats[id] ?? EMPTY;
+
+function patch(id: string, p: Partial<Chat> | ((c: Chat) => Partial<Chat>)) {
+  const c = chat(id);
+  set({ chats: { ...state.chats, [id]: { ...c, ...(typeof p === "function" ? p(c) : p) } } });
+}
+
+/** The part of a tool's input worth showing next to its name. */
+export function targetOf(args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const a = args as Record<string, unknown>;
+  for (const k of ["query", "app", "url", "keys", "text", "name", "task", "title", "path", "command"]) {
+    const v = a[k];
+    if (typeof v === "string" && v.trim()) return v.length > 80 ? `${v.slice(0, 80)}...` : v;
+  }
+  return undefined;
+}
+
+function toLines(msgs: ChatMessage[]): Line[] {
+  return msgs.map((m) => ({
+    id: m.id,
+    role: m.role === "user" ? "you" : "jini",
+    text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n"),
+    tools: m.parts.flatMap((p) => (p.type === "tool" ? [{ id: p.callId, tool: p.tool, status: p.status, message: p.message, target: targetOf(p.args) }] : []))
+  }));
+}
+
+const run = (s: StepEvent): ToolRun => ({
+  id: s.id,
+  tool: s.title,
+  status: s.status === "running" ? "running" : (s.outcome ?? (s.status === "done" ? "ok" : s.status)),
+  message: s.error ?? s.result,
+  target: targetOf(s.action?.params)
+});
+
+async function refresh() {
+  const r = await client.sessions();
+  set({ sessions: r.sessions, current: state.current || r.current });
+  return r;
+}
+
+/** Read a chat back from the core, which is the record of what was really said and done. */
+async function reload(id: string, p: Partial<Chat> = {}) {
+  const [{ messages }, todos] = await Promise.all([client.session(id), client.call<Todo[]>("todos.get", { sessionId: id }).catch(() => [])]);
+  patch(id, { lines: toLines(messages), todos, loaded: true, ...p });
+}
+
+async function settle(id: string) {
+  if (!state.chats[id]) return;
+  await reload(id, { live: undefined }).catch(() => patch(id, { live: undefined }));
+  void refresh().catch(() => undefined);
+  const next = chat(id).queued;
+  if (next && !chat(id).live) {
+    patch(id, { queued: undefined });
+    void send(next, id);
+  }
+}
+
+export async function checkModel() {
+  const k = await client.providerKinds().catch(() => null);
+  if (k) set({ hasModel: k.active !== null });
+}
+
+/** Called on every connect: catches up with anything that happened while this window was away. */
+async function boot() {
+  const r = await refresh();
+  const id = r.sessions.some((s) => s.id === state.current) ? state.current : r.current;
+  set({ current: id });
+  void checkModel();
+  void client.call<{ mode: Mode }>("agent.engine.get").then((e) => set({ mode: e.mode }), () => undefined);
+  await reload(id, { live: undefined });
+  for (const t of await client.activeTurns()) {
+    if (t.sessionId !== id) await reload(t.sessionId).catch(() => undefined);
+    patch(t.sessionId, { live: { text: t.reply, tools: t.steps.map(run), startedAt: t.startedAt } });
+  }
+}
+
+client.onStatus((s) => {
+  if (s === "connected") void boot().catch(() => undefined);
+  // The core is gone, and so is whatever it was doing.
+  else if (s === "disconnected") for (const id of Object.keys(state.chats)) if (chat(id).live) patch(id, { live: undefined });
+});
+
+client.onEvent((e) => {
+  const id = typeof e.sessionId === "string" ? e.sessionId : "";
+  if (e.type === "turn.started" && id && state.chats[id]) {
+    // The chat takes its name from the first message.
+    void refresh().catch(() => undefined);
+    if (!chat(id).live) void reload(id, { live: { text: "", tools: [], startedAt: Date.now() } });
+  } else if (e.type === "message.delta" && chat(id).live) {
+    patch(id, (c) => ({ live: { ...c.live!, text: c.live!.text + String(e.text ?? "") } }));
+  } else if ((e.type === "step.started" || e.type === "step.finished") && e.step) {
+    const s = run(e.step as StepEvent);
+    // Without a model the core works by rules and names no chat; that work is always the open one.
+    const to = id || (state.hasModel === false ? state.current : "");
+    if (!chat(to).live) return;
+    patch(to, (c) => {
+      const tools = c.live!.tools;
+      return { live: { ...c.live!, tools: tools.some((x) => x.id === s.id) ? tools.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [...tools, s] } };
+    });
+  } else if (e.type === "turn.finished" && id) void settle(id);
+  else if (e.type === "session.updated" && id && state.chats[id] && !chat(id).live) void reload(id).catch(() => undefined);
+  else if (e.type === "todos.updated" && state.chats[id]) patch(id, { todos: e.todos as Todo[] });
+});
+
+export async function send(text: string, id = state.current) {
+  const q = text.trim();
+  if (!q || !id) return;
+  if (chat(id).live) {
+    patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
+    return;
+  }
+  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, tools: [] }], live: { text: "", tools: [], startedAt: Date.now() } }));
+  try {
+    await client.handle(q, id);
+    await settle(id);
+  } catch (e) {
+    patch(id, (c) => ({ live: undefined, lines: [...c.lines, { id: `local${nid++}`, role: "note", text: plain(e), tools: [] }] }));
+  }
+}
+
+export async function stop(id = state.current) {
+  patch(id, { queued: undefined });
+  await client.cancelTurn(id);
+}
+
+export const unqueue = (id = state.current) => patch(id, { queued: undefined });
+
+export async function open(id: string) {
+  set({ current: id });
+  const r = await client.openSession(id);
+  patch(id, (c) => ({ lines: c.live ? c.lines : toLines(r.messages), loaded: true }));
+  void client.call<Todo[]>("todos.get", { sessionId: id }).then((todos) => patch(id, { todos }), () => undefined);
+}
+
+/** An unused chat is reused, so the list does not fill up with empty ones. */
+export async function create() {
+  const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
+  if (blank) return open(blank.id);
+  const s = await client.newSession();
+  patch(s.id, { ...EMPTY, loaded: true });
+  set({ current: s.id });
+  await refresh();
+}
+
+export async function rename(id: string, title: string) {
+  await client.renameSession(id, title);
+  await refresh();
+}
+
+export async function remove(id: string) {
+  await client.deleteSession(id);
+  const { [id]: _gone, ...chats } = state.chats;
+  const sessions = state.sessions.filter((s) => s.id !== id);
+  set({ chats, sessions });
+  if (state.current !== id) return;
+  const next = sessions.find((s) => s.messageCount > 0);
+  if (next) await open(next.id);
+  else await create();
+}
+
+export async function setMode(mode: Mode) {
+  const before = state.mode;
+  set({ mode });
+  await client.call("agent.engine.set", { mode }).catch((e) => {
+    set({ mode: before });
+    throw e;
+  });
+}
+
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
+};
+
+export function useChats(): State & { chat: Chat } {
+  const s = useSyncExternalStore(subscribe, () => state);
+  return { ...s, chat: s.chats[s.current] ?? EMPTY };
+}

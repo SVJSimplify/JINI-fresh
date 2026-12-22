@@ -32,6 +32,7 @@ export const SYSTEM_ACTOR = 'jini';
 export class McpManager {
   private configs = new Map<string, McpServerConfig>();
   private clients = new Map<string, Client>();
+  private connecting = new Map<string, Promise<void>>();
 
   add(config: McpServerConfig): void {
     if (this.configs.has(config.id)) throw new Error(`MCP server "${config.id}" already exists`);
@@ -39,8 +40,9 @@ export class McpManager {
   }
 
   async remove(id: string): Promise<boolean> {
+    const had = this.configs.delete(id);
     await this.disconnect(id);
-    return this.configs.delete(id);
+    return had;
   }
 
   list(): { id: string; name: string; transport: string; connected: boolean; authorized: string[] }[] {
@@ -71,15 +73,36 @@ export class McpManager {
     return c;
   }
 
-  async connect(id: string): Promise<void> {
-    if (this.clients.has(id)) return;
+  /** Callers that arrive while a connection is being made share it, so one server never starts twice. */
+  connect(id: string): Promise<void> {
+    if (this.clients.has(id)) return Promise.resolve();
+    const running = this.connecting.get(id);
+    if (running) return running;
+    const p = this.open(id).finally(() => {
+      if (this.connecting.get(id) === p) this.connecting.delete(id);
+    });
+    this.connecting.set(id, p);
+    return p;
+  }
+
+  private async open(id: string): Promise<void> {
     const c = this.must(id);
     const client = new Client({ name: 'jini', version: '0.1.0' });
     const transport =
       c.transport === 'stdio'
         ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: { ...getDefaultEnv(), ...(c.env ?? {}) }, cwd: c.cwd, stderr: 'ignore' })
         : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } });
-    await client.connect(transport);
+    try {
+      await client.connect(transport);
+    } catch (e) {
+      await client.close().catch(() => undefined);
+      throw e;
+    }
+    // Removed or replaced while it was starting: do not leave the process behind.
+    if (this.configs.get(id) !== c) {
+      await client.close().catch(() => undefined);
+      throw new Error(`MCP server "${id}" was removed`);
+    }
     // If the server goes away, forget the client so the next call reconnects.
     client.onclose = () => {
       if (this.clients.get(id) === client) this.clients.delete(id);
@@ -126,7 +149,7 @@ export class McpManager {
       const r = await this.clients.get(id)!.listTools();
       return { id, connected: true, latencyMs: Date.now() - start, tools: r.tools.length };
     } catch (e) {
-      this.clients.delete(id);
+      await this.disconnect(id);
       return { id, connected: false, error: (e as Error).message };
     }
   }

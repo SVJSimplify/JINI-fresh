@@ -66,6 +66,15 @@ export class SessionStore {
     return this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes > 0;
   }
 
+  /** Chats left waiting for a reply when Jini last stopped get a line saying so. */
+  closeInterrupted(note: string): number {
+    const open = this.db
+      .prepare(`SELECT s.id FROM sessions s WHERE (SELECT role FROM messages m WHERE m.session_id = s.id ORDER BY created DESC, rowid DESC LIMIT 1) = 'user'`)
+      .all() as { id: string }[];
+    for (const s of open) this.append(s.id, 'assistant', [{ type: 'text', text: note }]);
+    return open.length;
+  }
+
   append(sessionId: string, role: ChatMessage['role'], parts: MessagePart[], goalId?: string): ChatMessage {
     if (!this.get(sessionId)) throw new Error(`no session ${sessionId}`);
     const msg: ChatMessage = { id: randomUUID(), sessionId, role, createdAt: Date.now(), parts, goalId };
@@ -119,10 +128,13 @@ export class SessionStore {
       .map(({ role, content }) => ({ role, content }))
       .filter((m) => m.content.trim() !== '')
       .slice(-maxMessages);
+    // A single huge paste is shortened, not allowed to push the whole chat out of memory.
+    const cap = Math.floor(maxChars / 2);
+    const fit = all.map((m) => (m.content.length <= cap ? m : { ...m, content: `${m.content.slice(0, Math.floor(cap * 0.7))}\n[... ${m.content.length - cap} characters left out ...]\n${m.content.slice(-Math.floor(cap * 0.25))}` }));
     let used = 0;
-    let start = all.length;
-    while (start > 0 && used + all[start - 1]!.content.length <= maxChars) used += all[--start]!.content.length;
-    return all.slice(start);
+    let start = fit.length;
+    while (start > 0 && used + fit[start - 1]!.content.length <= maxChars) used += fit[--start]!.content.length;
+    return fit.slice(start);
   }
 }
 

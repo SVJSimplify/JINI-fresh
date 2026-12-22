@@ -17,11 +17,14 @@
         "height": 820,
         "minWidth": 900,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#0e0f10"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:7777 ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src https: http:; font-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self' ws://127.0.0.1:7777 ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' blob: data:; font-src 'self' data:"
     }
   },
   "bundle": {

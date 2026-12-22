@@ -27,6 +27,8 @@ export interface ToolCtx {
   actor: string;
   origin: 'user' | 'automation';
   callId?: string;
+  /** The chat this call belongs to. Chats can run side by side. */
+  sessionId?: string;
 }
 
 /**

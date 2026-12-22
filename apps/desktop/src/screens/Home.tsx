@@ -1,27 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { client, type ChatMessage, type SessionInfo } from "../api";
-import { useCoreEvent, useStatus } from "../hooks";
-import { Echo } from "../components/Echo";
-
-interface ToolRun {
-  id: string;
-  tool: string;
-  status: string;
-  message?: string;
-}
-
-interface Line {
-  id: string;
-  role: "you" | "jini" | "sys";
-  text: string;
-  tools: ToolRun[];
-}
-
-interface Todo {
-  text: string;
-  status: "pending" | "in_progress" | "completed";
-}
+import { Button } from "@astryxdesign/core/Button";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { Markdown } from "@astryxdesign/core/Markdown";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Minus, Square, X } from "lucide-react";
+import { client } from "../api";
+import * as chats from "../chat";
+import type { Chat, Line, Live, Mode, Todo, ToolRun } from "../chat";
+import { Echo, SPOUT, type EchoMood } from "../components/Echo";
+import { ease } from "../components/Page";
+import { Smoke } from "../components/Smoke";
+import { isTauri, plain, useAct, useCoreEvent, useOnline, useStatus } from "../hooks";
+import { go } from "../nav";
+import { stepWords } from "../words";
 
 interface SlashCommand {
   name: string;
@@ -29,320 +21,428 @@ interface SlashCommand {
   source: string;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  running: "running",
-  ok: "done",
-  failed: "failed",
-  rejected_args: "bad input",
-  denied: "not allowed",
-  not_possible: "can't do here",
-  unknown_tool: "unknown tool"
-};
-
-// Starters are things Jini's own tools can do today.
+// Things Jini's own tools can do today.
 const STARTERS = ["Open YouTube and search for lo-fi beats", "What's on the page in my browser?", "Remind me every Friday at 5 to send the report"];
 
-const pretty = (tool: string) => tool.replace(/^mcp_/, "").replace(/_/g, " ");
-
-function toLines(msgs: ChatMessage[]): Line[] {
-  return msgs.map((m) => ({
-    id: m.id,
-    role: m.role === "user" ? "you" : "jini",
-    text: m.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n"),
-    tools: m.parts.flatMap((p) => (p.type === "tool" ? [{ id: p.callId, tool: p.tool, status: p.status, message: p.message }] : []))
-  }));
-}
-
-let nid = 1;
-const ease = [0.22, 1, 0.36, 1] as const;
+const OUTCOME: Record<string, string> = { running: "", ok: "", failed: "didn't work", rejected_args: "tried it the wrong way", denied: "not allowed", not_possible: "", unknown_tool: "no such tool", cancelled: "stopped" };
 
 export function Home() {
+  const online = useOnline();
+  const { chat, current, mode, hasModel, sessions } = chats.useChats();
+  const live = chat.live;
+  const empty = chat.lines.length === 0 && !live;
+  const mood: EchoMood = !online ? "offline" : live ? "thinking" : "idle";
+  // One puff of smoke each time a reply lands.
+  const [puff, setPuff] = useState(0);
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && !live) setPuff((n) => n + 1);
+    was.current = !!live;
+  }, [!!live]);
+
+  return (
+    <div className={`home${empty ? " home-empty" : ""}`}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        {empty ? (
+          <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.26, ease }}>
+            <Hero mood={mood} hasModel={hasModel} puff={puff} />
+          </motion.div>
+        ) : (
+          <motion.div key={current} className="thread" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease }}>
+            <Thread chat={chat} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <Dock key={current} chat={chat} mode={mode} mood={mood} empty={empty} puff={puff} title={sessions.find((s) => s.id === current)?.title} />
+    </div>
+  );
+}
+
+function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | null; puff: number }) {
+  const echo = useRef<HTMLSpanElement>(null);
   const status = useStatus();
   const online = status === "connected";
-  const [lines, setLines] = useState<Line[]>([]);
-  const [live, setLive] = useState<ToolRun[]>([]);
-  const liveRef = useRef<ToolRun[]>([]);
-  liveRef.current = live;
-  const [stream, setStream] = useState("");
+  const wrong = status === "unauthorized";
+  return (
+    <>
+      <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={-0.95} />
+      <div className="hero-echo">
+        <Echo ref={echo} size={250} mood={mood} rise label="Echo, Jini's genie, rising from a lamp" />
+      </div>
+      <div className="hero-text">
+        <h1>{wrong ? "The core turned down this token" : !online ? "The lamp's gone cold" : hasModel === false ? "Give me a brain first" : "What should I do on this PC?"}</h1>
+        <p>
+          {wrong
+            ? "Paste the token the core printed when it started"
+            : !online
+              ? "Jini's core isn't running. I'll be back the moment it is"
+              : hasModel === false
+                ? "Connect a language model and I can talk, plan and use your apps. Until then I only follow simple orders"
+                : "I open apps, work in your browser and on screen, and remember what you tell me"}
+        </p>
+        {(wrong || !online || hasModel === false) && (
+          <div>
+            <Button label={online ? "Connect a model" : "Connection settings"} variant="primary" onClick={() => go("settings")} />
+          </div>
+        )}
+        {online && hasModel !== false && (
+          <ul className="starters">
+            {STARTERS.map((s) => (
+              <li key={s}>
+                <button onClick={() => void chats.send(s)}>
+                  <CornerDownRight size={15} strokeWidth={1.6} aria-hidden />
+                  {s}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** Sticks to the newest text only while the person is already at the bottom. */
+function Thread({ chat }: { chat: Chat }) {
+  const box = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  /** Set when the person sends: the view goes to the end once, wherever it was. */
+  const fresh = useRef(true);
+  const [away, setAway] = useState(false);
+  const last = chat.lines.at(-1);
+
+  const down = (smooth: boolean) => box.current?.scrollTo({ top: box.current.scrollHeight, behavior: smooth ? "smooth" : "instant" });
+  /** Size of the text and of the window onto it at the last look. */
+  const was = useRef({ text: 0, view: 0 });
+  const mine = last?.role === "you" ? last.id : "";
+  useLayoutEffect(() => {
+    stuck.current = true;
+    fresh.current = true;
+  }, [mine]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    // Text can arrive faster than scroll events, so look at where the person really is. Compare with the
+    // old view size: the plan opening makes the view shorter, which is not the person scrolling away.
+    if (was.current.text && was.current.text - el.scrollTop - was.current.view > 48 && !fresh.current) stuck.current = false;
+    fresh.current = false;
+    if (stuck.current) down(false);
+    setAway(!stuck.current);
+    was.current = { text: el.scrollHeight, view: el.clientHeight };
+  }, [chat.lines, chat.live?.text, chat.live?.tools, chat.todos]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (stuck.current) down(false);
+      was.current = { text: el.scrollHeight, view: el.clientHeight };
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <>
+      <div
+        ref={box}
+        className="log"
+        tabIndex={0}
+        role="log"
+        aria-label="Conversation"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          setAway(!stuck.current);
+        }}
+      >
+        <div className="log-in">
+          {chat.lines.map((l) => (
+            <Message key={l.id} l={l} />
+          ))}
+          {chat.live && <Writing live={chat.live} />}
+        </div>
+      </div>
+      <AnimatePresence>
+        {away && (
+          <motion.div className="to-end" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.18, ease }}>
+            <IconButton label="Jump to the latest message" icon={<ArrowDown size={16} />} elevation="med" onClick={() => down(true)} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+const openLink = (href: string): void | false => {
+  if (!isTauri()) return;
+  // Inside the app a link would replace Jini itself, so the core hands it to the browser.
+  void client.call("link.open", { url: href }).catch(() => undefined);
+  return false;
+};
+
+function Words({ text, streaming }: { text: string; streaming?: boolean }) {
+  return (
+    <Markdown className="md" isStreaming={streaming} contentWidth="100%" headingLevelStart={3} autolink="gfm" onLinkClick={openLink}>
+      {text}
+    </Markdown>
+  );
+}
+
+function Message({ l }: { l: Line }) {
+  return (
+    <motion.article className={`msg msg-${l.role}`} initial={{ opacity: 0, y: l.role === "you" ? 22 : 8, scale: l.role === "you" ? 0.97 : 1 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease }}>
+      {l.tools.length > 0 && <Trail runs={l.tools} />}
+      {l.role === "jini" ? <Words text={l.text} /> : <p>{l.text}</p>}
+    </motion.article>
+  );
+}
+
+function Writing({ live }: { live: Live }) {
+  return (
+    <article className="msg msg-jini">
+      {live.tools.length > 0 && <Trail runs={live.tools} live />}
+      {live.text && <Words text={live.text} streaming />}
+    </article>
+  );
+}
+
+/** What Jini really ran, in order. Problems are always in view; long lists of successes fold up. */
+function Trail({ runs: all, live }: { runs: ToolRun[]; live?: boolean }) {
+  const [open, setOpen] = useState(false);
+  // The plan has its own panel, so updating it is not worth a line here.
+  const runs = all.filter((r) => r.tool !== "todo_write" || (r.status !== "ok" && r.status !== "running"));
+  if (!runs.length) return null;
+  const bad = runs.filter((r) => r.status !== "ok" && r.status !== "running");
+  const fold = !live && !open && runs.length > 3 && !bad.length;
+  if (fold)
+    return (
+      <button className="trail-fold" onClick={() => setOpen(true)}>
+        <Check size={14} strokeWidth={2} aria-hidden />
+        {runs.length} steps, all done
+        <ChevronRight size={14} aria-hidden />
+      </button>
+    );
+  return (
+    <ol className="trail">
+      {runs.map((r) => (
+        <Step key={r.id} r={r} />
+      ))}
+    </ol>
+  );
+}
+
+function Step({ r }: { r: ToolRun }) {
+  const [open, setOpen] = useState(false);
+  const soft = r.status === "not_possible" || r.status === "denied" || r.status === "cancelled";
+  const bad = r.status !== "ok" && r.status !== "running";
+  const why = OUTCOME[r.status] ?? r.status;
+  const can = !!r.message && r.message.length > 0;
+  return (
+    <motion.li className={`step step-${r.status === "ok" ? "ok" : r.status === "running" ? "run" : soft ? "soft" : "bad"}`} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.24, ease }}>
+      <button onClick={() => can && setOpen((o) => !o)} aria-expanded={can ? open : undefined} disabled={!can}>
+        <span className="step-mark" aria-hidden>
+          {r.status === "ok" ? <Check size={13} strokeWidth={2.4} /> : soft ? <Minus size={13} strokeWidth={2.4} /> : bad ? <X size={13} strokeWidth={2.4} /> : <i />}
+        </span>
+        <span className="step-name">{stepWords(r)}</span>
+        {r.target && <span className="step-target">{r.target}</span>}
+        {bad && why && <span className="step-why">{why}</span>}
+      </button>
+      {(open || bad) && r.message && <p>{plain(new Error(r.message.replace(/^(not possible|denied|failed|rejected args|unknown tool): /i, "")))}</p>}
+    </motion.li>
+  );
+}
+
+function Plan({ todos }: { todos: Todo[] }) {
+  const done = todos.filter((t) => t.status === "completed").length;
+  const [open, setOpen] = useState(done < todos.length);
+  const now = todos.find((t) => t.status === "in_progress");
+  const over = done === todos.length;
+  useEffect(() => setOpen(!over), [over]);
+  return (
+    <motion.section className="plan" aria-label="Jini's plan" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28, ease }}>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <ChevronRight size={15} className={open ? "turned" : ""} aria-hidden />
+        <span>{over ? "Plan finished" : open || !now ? "Plan" : now.text}</span>
+        <small>
+          {done} of {todos.length}
+        </small>
+        <i className="plan-bar" aria-hidden>
+          <b style={{ transform: `scaleX(${done / todos.length})` }} />
+        </i>
+      </button>
+      {open && (
+        <ol>
+          {todos.map((t, i) => (
+            <li key={`${i}${t.text}`} className={`todo todo-${t.status}`}>
+              <span aria-hidden>{t.status === "completed" ? <Check size={12} strokeWidth={2.6} /> : t.status === "in_progress" ? <Minus size={12} strokeWidth={2.6} /> : null}</span>
+              {t.text}
+            </li>
+          ))}
+        </ol>
+      )}
+    </motion.section>
+  );
+}
+
+function useElapsed(since?: number): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!since) return setN(0);
+    const tick = () => setN(Math.floor((Date.now() - since) / 1000));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [since]);
+  return n;
+}
+
+function Dock({ chat, mode, mood, empty, puff }: { chat: Chat; mode: Mode; mood: EchoMood; empty: boolean; puff: number; title?: string }) {
+  const act = useAct();
+  const online = useOnline();
+  const live = chat.live;
+  const secs = useElapsed(live?.startedAt);
+  const echo = useRef<HTMLSpanElement>(null);
+  const doing = live?.tools.filter((t) => t.status === "running").at(-1);
+  const says = !online ? "Offline" : live ? (doing ? `${stepWords(doing)}${doing.target ? ` ${doing.target}` : ""}` : live.text ? "Writing" : "Thinking") : mode === "plan" ? "Plan mode: I look things up and plan, but change nothing" : "Ready";
+  // A finished plan stays up for the reply that finished it, then makes room.
+  const planned = chat.todos.some((t) => t.status !== "completed") || !!live || chat.lines.at(-1)?.tools.some((t) => t.tool === "todo_write");
+  return (
+    <div className="dock">
+      {!empty && live && <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={0.5} className="dock-smoke" />}
+      {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
+      <div className="dock-row">
+        {!empty && <Echo ref={echo} size={34} mood={mood} />}
+        <span className="dock-says" aria-live="polite">
+          {says}
+          {live && secs > 2 && <small aria-hidden>{secs}s</small>}
+        </span>
+        <SegmentedControl label="Mode" size="sm" value={mode} onChange={(m) => void act(() => chats.setMode(m as Mode))} isDisabled={!online || !!live}>
+          <SegmentedControlItem value="act" label="Act" />
+          <SegmentedControlItem value="plan" label="Plan" />
+        </SegmentedControl>
+      </div>
+      <Composer chat={chat} />
+    </div>
+  );
+}
+
+function Composer({ chat }: { chat: Chat }) {
+  const act = useAct();
+  const online = useOnline();
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [current, setCurrent] = useState<string>("");
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [pick, setPick] = useState(0);
-  const [todos, setTodos] = useState<Todo[]>([]);
-  const [mode, setMode] = useState<"act" | "plan">("act");
-  const end = useRef<HTMLDivElement>(null);
+  const [shut, setShut] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const live = !!chat.live;
 
-  const refresh = useCallback(async () => {
-    const r = await client.sessions();
-    setSessions(r.sessions);
-    return r;
-  }, []);
-
-  const open = useCallback(async (id: string) => {
-    const r = await client.session(id);
-    setCurrent(id);
-    setLines(toLines(r.messages));
-  }, []);
-
+  const load = () => void client.call<SlashCommand[]>("commands.list").then(setCommands, () => setCommands([]));
   useEffect(() => {
-    if (!online) return;
-    void refresh().then((r) => (r.current ? open(r.current) : undefined), () => undefined);
-    void client.call<SlashCommand[]>("commands.list").then(setCommands, () => setCommands([]));
-    void client.call<{ mode: "act" | "plan" }>("agent.engine.get").then((r) => setMode(r.mode), () => undefined);
-  }, [online, refresh, open]);
-
-  useEffect(() => {
-    if (!online || !current) return setTodos([]);
-    void client.call<Todo[]>("todos.get", { sessionId: current }).then(setTodos, () => setTodos([]));
-  }, [online, current]);
-
-  const switchMode = (m: "act" | "plan") => {
-    setMode(m);
-    void client.call("agent.engine.set", { mode: m }).catch(() => undefined);
-  };
-
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [lines, live, stream]);
-
-  const push = useCallback((role: Line["role"], t: string, tools: ToolRun[] = []) => setLines((l) => [...l, { id: `l${nid++}`, role, text: t, tools }]), []);
-
+    if (online) load();
+  }, [online]);
   useCoreEvent((e) => {
-    if (e.type === "todos.updated" && e.sessionId === current) {
-      setTodos(e.todos as Todo[]);
-      return;
-    }
-    if (e.type === "plugins.changed") {
-      void client.call<SlashCommand[]>("commands.list").then(setCommands, () => undefined);
-      return;
-    }
-    if (e.type === "message.delta" && typeof e.text === "string") {
-      setStream((s) => s + e.text);
-      return;
-    }
-    const step = e.step as { id?: string; title?: string; status?: string; outcome?: string; error?: string; result?: string } | undefined;
-    if (!step?.id) return;
-    if (e.type === "step.started") setLive((r) => [...r, { id: step.id!, tool: step.title ?? "tool", status: "running" }]);
-    if (e.type === "step.finished")
-      setLive((r) => r.map((x) => (x.id === step.id ? { ...x, status: step.outcome ?? (step.status === "done" ? "ok" : step.status ?? "failed"), message: step.error ?? step.result } : x)));
+    if (e.type === "plugins.changed") load();
   });
 
-  const send = useCallback(
-    async (t: string) => {
-      const q = t.trim();
-      if (!q || busy) return;
-      push("you", q);
-      setText("");
-      if (!online) {
-        push("sys", "Jini's core is offline, so the message wasn't sent");
-        return;
-      }
-      setBusy(true);
-      setLive([]);
-      setStream("");
-      try {
-        const r = await client.handle(q, current || undefined);
-        push("jini", r.reply ?? r.text ?? JSON.stringify(r), liveRef.current);
-        setLive([]);
-        if (r.sessionId && r.sessionId !== current) setCurrent(r.sessionId);
-        void refresh();
-      } catch (e) {
-        push("sys", `Error: ${(e as Error).message}`);
-      } finally {
-        setBusy(false);
-        setStream("");
-        setTimeout(() => input.current?.focus(), 0);
-      }
-    },
-    [busy, push, online, current, refresh]
-  );
+  // Slash commands come from installed plugins. Typing "/" lists them.
+  const menu = useMemo(() => {
+    const m = /^\/([\w:-]*)$/.exec(text);
+    if (!m || shut) return [];
+    const q = m[1]!.toLowerCase();
+    const hits = commands.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 7);
+    // A command typed in full is ready to send, not to be completed again.
+    return hits.length === 1 && hits[0]!.name.toLowerCase() === q ? [] : hits;
+  }, [text, commands, shut]);
+  useEffect(() => setPick(0), [menu.length, text]);
 
-  const newChat = async () => {
-    const s = await client.newSession();
-    setCurrent(s.id);
-    setLines([]);
-    void refresh();
+  const send = () => {
+    if (!text.trim() || !online) return;
+    void chats.send(text);
+    setText("");
+  };
+  const take = (c: SlashCommand) => {
+    setText(`/${c.name} `);
     input.current?.focus();
   };
 
-  // Slash commands come from installed plugins. Typing "/" lists them.
-  const slash = useMemo(() => {
-    const m = /^\/([\w:-]*)$/.exec(text.trim());
-    if (!m) return [];
-    return commands.filter((c) => c.name.toLowerCase().includes(m[1]!.toLowerCase())).slice(0, 6);
-  }, [text, commands]);
-  useEffect(() => setPick(0), [slash.length]);
-
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (slash.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      e.preventDefault();
-      setPick((p) => (p + (e.key === "ArrowDown" ? 1 : slash.length - 1)) % slash.length);
-      return;
-    }
-    if (slash.length && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) {
-      e.preventDefault();
-      setText(`/${slash[pick]!.name} `);
-      return;
-    }
+    if (e.nativeEvent.isComposing) return;
+    if (menu.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        return setPick((p) => (p + (e.key === "ArrowDown" ? 1 : menu.length - 1)) % menu.length);
+      }
+      if ((e.key === "Tab" && !e.shiftKey) || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        return take(menu[pick]!);
+      }
+      if (e.key === "Escape") return setShut(true);
+    } else if (e.key === "Escape" && live) return void act(() => chats.stop());
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void send(text);
+      send();
     }
   };
 
-  const mood = !online ? "offline" : busy ? "thinking" : "idle";
-  const empty = lines.length === 0 && !busy;
-  const title = sessions.find((s) => s.id === current)?.title;
-
   return (
-    <div className="chat-layout">
-      <aside className="chats" aria-label="Chats">
-        <button className="btn new-chat" onClick={() => void newChat()} disabled={!online}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
-          New chat
-        </button>
-        {sessions.length > 0 && <div className="chats-label">Recent</div>}
-        {sessions.map((s) => (
-          <button key={s.id} className={`chat-item ${s.id === current ? "act" : ""}`} onClick={() => void open(s.id)} title={s.title}>
-            {s.title}
-          </button>
-        ))}
-      </aside>
-
-      <section className="convo">
-        {empty ? (
-          <motion.div className="intro" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.32, ease }}>
-            <div className="intro-echo">
-              <Echo size={168} mood={mood} wake label="Echo, Jini's genie" />
-            </div>
-            <div className="intro-copy">
-              <h1>{online ? "What should I do on this PC?" : "Jini's core is offline"}</h1>
-              <p>{online ? "I open apps, work in your browser and on screen, and remember what you tell me. Type / for plugin commands." : "Link a core token in Settings to start."}</p>
-              {online && (
-                <div className="starters">
-                  {STARTERS.map((s) => (
-                    <button key={s} className="starter" onClick={() => void send(s)}>
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+    <div className="composer-wrap">
+      <AnimatePresence>
+        {chat.queued && (
+          <motion.div className="queued" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.2, ease }}>
+            <span>Next</span>
+            <p>{chat.queued}</p>
+            <IconButton label="Don't send it" icon={<X size={14} />} size="sm" variant="ghost" onClick={() => chats.unqueue()} />
           </motion.div>
-        ) : (
-          <>
-            <header className="presence">
-              <Echo size={40} mood={mood} />
-              <div className="presence-text">
-                <b>{title ?? "Jini"}</b>
-                <span className="dim small">{mood === "offline" ? "Offline" : busy ? "Working on it" : mode === "plan" ? "Planning only, no actions" : "Ready"}</span>
-              </div>
-              <ModeSwitch mode={mode} onChange={switchMode} disabled={!online || busy} />
-            </header>
-            {todos.length > 0 && (
-              <ol className="todos" aria-label="Jini's plan">
-                {todos.map((t, i) => (
-                  <li key={i} className={`todo todo-${t.status}`}>
-                    <span className="todo-box" aria-hidden />
-                    {t.text}
-                  </li>
-                ))}
-              </ol>
-            )}
-            <div className="log" aria-live="polite" aria-label="Conversation">
-              <AnimatePresence initial={false}>
-                {lines.map((l) => (
-                  <motion.div key={l.id} className={`msg msg-${l.role}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease }}>
-                    <span className="tx">{l.text}</span>
-                    {l.tools.length > 0 && <Tools runs={l.tools} />}
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-              {busy && (
-                <div className="msg msg-jini">
-                  {stream && <span className="tx">{stream}</span>}
-                  {live.length ? <Tools runs={live} /> : !stream && <span className="dim small">Working on it</span>}
-                </div>
-              )}
-              <div ref={end} />
-            </div>
-          </>
         )}
-
-        <form
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(text);
+      </AnimatePresence>
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+        onClick={() => input.current?.focus()}
+      >
+        {menu.length > 0 && (
+          <ul className="slash" role="listbox" aria-label="Commands" id="slash-menu">
+            {menu.map((c, i) => (
+              <li
+                key={`${c.source}:${c.name}`}
+                id={`slash-${i}`}
+                role="option"
+                aria-selected={i === pick}
+                onMouseMove={() => setPick(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  take(c);
+                }}
+              >
+                <code>/{c.name}</code>
+                <span>{c.description}</span>
+                <small>{c.source}</small>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          ref={input}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setShut(false);
           }}
-        >
-          {slash.length > 0 && (
-            <div className="slash" role="listbox" aria-label="Commands">
-              {slash.map((c, i) => (
-                <button
-                  type="button"
-                  key={c.name}
-                  role="option"
-                  aria-selected={i === pick}
-                  className={`slash-item ${i === pick ? "on" : ""}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setText(`/${c.name} `);
-                    input.current?.focus();
-                  }}
-                >
-                  <span className="slash-name">/{c.name}</span>
-                  <span className="dim small slash-desc">{c.description}</span>
-                  <span className="faint small">{c.source}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea
-            ref={input}
-            rows={1}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKey}
-            placeholder={online ? "Message Jini" : "Core offline"}
-            aria-label="Message"
-            disabled={busy || !online}
-            autoFocus
-          />
-          <button type="submit" className="send-btn" disabled={busy || !text.trim() || !online} aria-label="Send">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-          </button>
-        </form>
-      </section>
-    </div>
-  );
-}
-
-function ModeSwitch({ mode, onChange, disabled }: { mode: "act" | "plan"; onChange: (m: "act" | "plan") => void; disabled: boolean }) {
-  return (
-    <div className="mode" role="radiogroup" aria-label="Mode">
-      {(["act", "plan"] as const).map((m) => (
-        <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? "on" : ""} onClick={() => onChange(m)} disabled={disabled} title={m === "plan" ? "Plan first: Jini looks things up and writes a plan, but changes nothing" : "Act: Jini carries out what you ask"}>
-          {m === "act" ? "Act" : "Plan"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Tools({ runs }: { runs: ToolRun[] }) {
-  return (
-    <div className="tools-run">
-      {runs.map((r) => (
-        <span key={r.id} className={`tool-chip ${r.status}`} title={r.message ?? ""}>
-          <span className="dot" />
-          {pretty(r.tool)}
-          <span className="faint">{STATUS_LABEL[r.status] ?? r.status}</span>
-        </span>
-      ))}
+          onKeyDown={onKey}
+          placeholder={!online ? "Waiting for the core" : live ? "Add the next thing" : commands.length ? "Message Jini, or / for commands" : "Message Jini"}
+          aria-label="Message"
+          aria-controls={menu.length ? "slash-menu" : undefined}
+          aria-activedescendant={menu.length ? `slash-${pick}` : undefined}
+          disabled={!online}
+          autoFocus
+        />
+        {live && <IconButton label="Stop" tooltip="Stop (Esc)" icon={<Square size={13} fill="currentColor" />} onClick={() => void act(() => chats.stop())} />}
+        {(!live || text.trim()) && <IconButton label={live ? "Send after this" : "Send"} icon={<ArrowUp size={17} strokeWidth={2.2} />} variant={text.trim() ? "primary" : "secondary"} type="submit" isDisabled={!online || !text.trim()} />}
+      </form>
     </div>
   );
 }

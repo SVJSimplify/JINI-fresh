@@ -1,6 +1,6 @@
 # Jini
 
-A personal AI operator you can talk to. Jini turns plain-language goals into plans, delegates them to AI "employees", and runs them under an explicit permission model. One core process holds all state; the desktop and Android apps are thin clients.
+A personal AI operator you can chat with. Jini turns plain-language goals into plans, delegates them to AI "employees", and runs them under an explicit permission model. One core process holds all state; the desktop and Android apps are thin clients.
 
 ## Layout
 
@@ -24,7 +24,9 @@ Clients send `{id, method, params, token}` and receive `{id, result}` or `{id, e
 ## Permission model
 
 - Every action Jini wants to take on your behalf passes through the core, which checks it against your permission settings before it runs.
-- Clients authenticate to the core with a pairing token; calls without a valid token are rejected.
+- Clients authenticate to the core with a pairing token; calls without a valid token are rejected, and so are web pages from other sites.
+- Installs (plugins, skills, MCP servers) always ask. "Always allow" is never kept for them.
+- A paired phone can chat, answer questions and see tasks. Anything that changes what runs on the PC stays on the PC.
 - Every executed or denied action is recorded and available through `audit.list`.
 - Clients never hold provider keys after saving them; `provider.get` returns only a masked key.
 
@@ -66,7 +68,8 @@ Implemented:
 - Capability discovery and install: search the MCP registry, npm and GitHub, risk scoring, sandboxed npm install, skill install, MCP connect
 - Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
 - UI extensions: generated sandboxed tabs with versioning and rollback
-- Desktop HUD with Browser, Desktop, Devices and Extensions screens; fonts are bundled locally
+- Desktop app on Astryx (Meta's open-source design system) with its own theme in `apps/desktop/src/theme.ts`; fonts are bundled locally
+- Reminders and schedules: once, every N minutes, daily, or on chosen weekdays, shown in the app and as system notifications
 - Desktop self-update: checks GitHub Releases on startup and offers a signed installer in the HUD
 - Android app: HUD, Agents, Tasks, Visual, Settings, relay pairing with encrypted transport
 - CI for core, extension, desktop web, Windows installer and Android
@@ -84,8 +87,8 @@ Browser extension:
 
 Phone pairing:
 1. Install the desktop app. It bundles `cloudflared`, which opens a free Cloudflare quick tunnel to a local pairing port (7778) only; the control port 7777 is never exposed.
-2. In the Devices screen choose Start pairing, approve the request, and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
-3. A quick tunnel gets a new random address each time the desktop restarts. When that happens the Devices screen shows the address changed and each phone shows "Desktop address changed - rescan QR"; scan a new QR to reconnect.
+2. In the Phone screen choose Show a code and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
+3. A quick tunnel gets a new random address each time the desktop restarts. When that happens the Phone screen says so; scan a new code with each phone to reconnect.
 
 Core environment: `JINI_PORT`, `JINI_DATA_DIR`, `JINI_SKILLS`, `JINI_CLOUDFLARED` (path to cloudflared, set by the desktop app), `JINI_PAIR_PORT`, `JINI_EXTENSION_DIR`.
 
@@ -107,14 +110,14 @@ Without the signing secret CI still builds the installer but skips the release a
 Jini reads plugins in the Claude Code layout, so existing plugins work as they are:
 `.claude-plugin/plugin.json`, `skills/*/SKILL.md`, `commands/*.md` (slash commands with `$ARGUMENTS`),
 `agents/*.md` (helpers for the `delegate` tool), `hooks/hooks.json` (PreToolUse, PostToolUse,
-UserPromptSubmit, SessionStart) and `.mcp.json`. Install from Integrations with `owner/repo`,
+UserPromptSubmit, SessionStart) and `.mcp.json`. Install from the Plugins screen with `owner/repo`,
 `plugin@owner/marketplace` or a folder path. Jini lists every command and server a plugin would run
 and asks before installing it. MCP servers can also be added by hand and reconnect on their own.
 
 Other agent features: Act and Plan modes, a to-do list per chat, permission rules (allow, ask or
 never, with wildcards, plus "Always allow" on approvals), retries and backup models, chat
 summaries for long conversations, helper agents, routines (Goose recipe format) and streamed
-replies. Settings, Agent can switch the loop to Cline's open-source agent runtime.
+replies. Settings, Engine can switch the loop to Cline's open-source agent runtime.
 
 ## Agent and tools
 
@@ -124,7 +127,7 @@ Long-term memory is a layered fact graph in SQLite (`packages/core/src/memory.ts
 
 Large tool outputs (over about 1.5 KB) are stored in SQLite with full-text search, and the model receives a short reference plus a preview; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.
 
-Server methods: `memory.list`, `memory.forget`, `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
+Server methods: `turn.cancel`, `turns.active`, `memory.list`, `memory.forget`, `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
 
 ## License
 

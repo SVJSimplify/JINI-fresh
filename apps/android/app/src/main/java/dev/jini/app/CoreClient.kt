@@ -67,6 +67,11 @@ fun newHttpClient(): OkHttpClient = OkHttpClient.Builder()
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .build()
 
+/** The core reads the pairing token from the address when the socket opens, not from later messages. */
+fun withToken(url: String, token: String?): String =
+    if (token.isNullOrBlank()) url
+    else url + (if ('?' in url) "&" else "?") + "token=" + java.net.URLEncoder.encode(token.trim(), "UTF-8")
+
 class DirectTransport(private val http: OkHttpClient, private val url: String, private val token: String?) : Transport {
     private val calls = CallTable()
     private val _state = MutableStateFlow(LinkState.Disconnected)
@@ -79,7 +84,7 @@ class DirectTransport(private val http: OkHttpClient, private val url: String, p
     @Synchronized
     fun open() {
         val req = try {
-            Request.Builder().url(url.trim()).build()
+            Request.Builder().url(withToken(url.trim(), token)).build()
         } catch (e: IllegalArgumentException) {
             _lastError.value = "Invalid URL"
             return
@@ -95,8 +100,13 @@ class DirectTransport(private val http: OkHttpClient, private val url: String, p
                 calls.complete(reply)
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                drop(webSocket, if (code == 4401) "Wrong pairing token" else null)
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                drop(webSocket, null)
+                drop(webSocket, if (code == 4401) "Wrong pairing token" else null)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {

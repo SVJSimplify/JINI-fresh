@@ -1,295 +1,297 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { EnginePanel, RulesPanel } from "./AgentPanels";
+import { useEffect, useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Switch } from "@astryxdesign/core/Switch";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { client, statusLabel, type ProviderKind, type ProviderKindInfo } from "../api";
-import { loadCoreToken, saveToken, storedToken, useStatus } from "../hooks";
-import { Panel } from "../components/ui";
-import { setPrefs, usePrefs } from "../prefs";
-import { useCoreEvent } from "../hooks";
-import "./settings.css";
-
-export function connect(token: string) {
-  client.start(token);
-}
-
-const KINDS: { value: ProviderKind; label: string }[] = [
-  { value: "openai-compatible", label: "OpenAI style" },
-  { value: "anthropic", label: "Anthropic" }
-];
-
-const EMPTY: ProviderKindInfo = { configured: false, baseUrl: "", model: "", apiKeyMasked: "" };
-
-const NO_KINDS: Record<ProviderKind, ProviderKindInfo> = { "openai-compatible": EMPTY, anthropic: EMPTY };
-
-type SaveState = "idle" | "saving" | "saved" | "error";
-
-function pick(k: ProviderKind, from: Record<ProviderKind, ProviderKindInfo>) {
-  return { kind: k, baseUrl: from[k].baseUrl, model: from[k].model };
-}
+import { checkModel } from "../chat";
+import { Blank, Dot, Gate, Page, Rows, RowText, Section, Sure } from "../components/Page";
+import { isTauri, loadCoreToken, plain, saveToken, storedToken, useAct, useCoreEvent, useOnline, useRpc, useStatus } from "../hooks";
 
 export function Settings() {
-  const s = useStatus();
-  const prefs = usePrefs();
-  const on = s === "connected";
-  const [token, setToken] = useState(storedToken());
-  const [connMsg, setConnMsg] = useState("");
-  const [kinds, setKinds] = useState<Record<ProviderKind, ProviderKindInfo>>(NO_KINDS);
+  const online = useOnline();
+  return (
+    <Page title="Settings">
+      {!online && <Connection />}
+      {online && <Model />}
+      <You />
+      <ScreenControl />
+      <Rules />
+      <Engine />
+      {online && <Connection />}
+    </Page>
+  );
+}
+
+const EMPTY: ProviderKindInfo = { configured: false, baseUrl: "", model: "", apiKeyMasked: "" };
+const HINT: Record<ProviderKind, string> = { "openai-compatible": "https://api.openai.com/v1", anthropic: "https://api.anthropic.com" };
+
+function Model() {
+  const online = useOnline();
+  const act = useAct();
+  const [kinds, setKinds] = useState<Record<ProviderKind, ProviderKindInfo>>({ "openai-compatible": EMPTY, anthropic: EMPTY });
+  const [active, setActive] = useState<ProviderKind | null>(null);
   const [kind, setKind] = useState<ProviderKind>("openai-compatible");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
+  const [key, setKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
-  const [modelsErr, setModelsErr] = useState("");
-  const [loadingModels, setLoadingModels] = useState(false);
-  const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [saveMsg, setSaveMsg] = useState("");
+  const [listing, setListing] = useState(false);
+  const [listErr, setListErr] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    client
-      .providerKinds()
-      .then((r) => {
-        if (!live) return;
-        setKinds(r.kinds);
-        const p = pick(r.active ?? "openai-compatible", r.kinds);
-        setKind(p.kind);
-        setBaseUrl(p.baseUrl);
-        setModel(p.model);
-      })
-      .catch((e: Error) => {
-        if (live) setSaveMsg(`Could not load provider: ${e.message}`);
-      });
-    return () => {
-      live = false;
-    };
-  }, [on]);
-
-  useEffect(() => {
-    if (saveState !== "saved") return;
-    const t = window.setTimeout(() => setSaveState("idle"), 2500);
-    return () => window.clearTimeout(t);
-  }, [saveState]);
-
-  const touch = () => {
-    if (saveState !== "saving") setSaveState("idle");
-  };
-
-  const switchKind = (k: ProviderKind) => {
-    const p = pick(k, kinds);
-    setKind(p.kind);
-    setBaseUrl(p.baseUrl);
-    setModel(p.model);
-    setApiKey("");
+  const use = (k: ProviderKind, from: typeof kinds) => {
+    setKind(k);
+    setBaseUrl(from[k].baseUrl);
+    setModel(from[k].model);
+    setKey("");
     setModels([]);
-    setModelsErr("");
-    setSaveState("idle");
-    setSaveMsg("");
+    setListErr("");
   };
-
-  const connectSaved = async () => {
-    setConnMsg("");
-    try {
-      const t = await loadCoreToken();
-      if (!t) {
-        setConnMsg("Could not find the local core. Start Jini, then try again.");
-        return;
-      }
-      setToken(t);
-      saveToken(t);
-      connect(t);
-    } catch (e) {
-      setConnMsg(`Connect failed: ${(e as Error).message}`);
-    }
+  const load = async (first: boolean) => {
+    const r = await client.providerKinds();
+    setKinds(r.kinds);
+    setActive(r.active);
+    if (first) use(r.active ?? "openai-compatible", r.kinds);
   };
-
-  const connectWithToken = () => {
-    const t = token.trim();
-    if (!t) return;
-    setConnMsg("");
-    saveToken(t);
-    connect(t);
-  };
-
-  const loadModels = async () => {
-    setLoadingModels(true);
-    setModelsErr("");
-    try {
-      const list = await client.providerModels({ kind, baseUrl: baseUrl.trim(), apiKey: apiKey.trim() });
-      setModels(list);
-      if (list.length === 0) setModelsErr("No models found. Type a model name.");
-    } catch (x) {
-      setModels([]);
-      setModelsErr((x as Error).message);
-    } finally {
-      setLoadingModels(false);
-    }
-  };
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    setSaveState("saving");
-    setSaveMsg("");
-    try {
-      await client.providerSet({ kind, baseUrl: baseUrl.trim(), apiKey: apiKey.trim(), model: model.trim() });
-      setApiKey("");
-      setSaveState("saved");
-      const r = await client.providerKinds();
-      setKinds(r.kinds);
-    } catch (x) {
-      setSaveState("error");
-      setSaveMsg((x as Error).message);
-    }
-  };
+  useEffect(() => {
+    if (online) void act(() => load(true));
+  }, [online]);
 
   const info = kinds[kind];
-  const modelOptions = model && !models.includes(model) ? [model, ...models] : models;
+  const url = baseUrl.trim() || HINT[kind];
+  const canList = online && (!!key.trim() || info.configured || /localhost|127\.0\.0\.1/.test(url));
+  const list = async () => {
+    setListing(true);
+    setListErr("");
+    try {
+      const m = await client.providerModels({ kind, baseUrl: url, apiKey: key.trim() });
+      setModels(m);
+      if (!m.length) setListErr("It answered, but listed no models. Type the name instead");
+      else if (!model) setModel(m[0]!);
+    } catch (e) {
+      setListErr(plain(e));
+    }
+    setListing(false);
+  };
+  const save = async () => {
+    setSaving(true);
+    setListErr("");
+    await act(async () => {
+      await client.providerSet({ kind, baseUrl: url, apiKey: key.trim(), model: model.trim() });
+      setKey("");
+      setBaseUrl(url);
+      await load(false);
+      await checkModel();
+    }, `Jini now thinks with ${model.trim()}`);
+    setSaving(false);
+  };
 
   return (
-    <div className="stack">
-      <Panel title="Connection" right={<span className={`set-pill ${on ? "ok" : "off"}`}>{statusLabel[s]}</span>}>
-        <div className="set-body">
-          {on ? (
-            <div className="set-row">
-              <div className="set-txt">
-                <strong className="set-h">Connected to local core</strong>
-                <span className="set-sub">Jini is linked on this computer.</span>
-              </div>
-              <button type="button" className="btn danger" onClick={() => client.stop()}>Disconnect</button>
-            </div>
-          ) : (
-            <div className="set-row">
-              <div className="set-txt">
-                <strong className="set-h">Not connected</strong>
-                <span className="set-sub">Connect to the local core to change settings.</span>
-              </div>
-              <button type="button" className="btn primary" onClick={connectSaved}>Connect</button>
-            </div>
-          )}
-          {connMsg && <div className="set-err" role="alert">{connMsg}</div>}
-          <details className="set-adv">
-            <summary>Advanced</summary>
-            <div className="row set-adv-row">
-              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Pairing token" autoComplete="off" aria-label="Pairing token" />
-              <button type="button" className="btn" onClick={connectWithToken} disabled={!token.trim()}>Connect with token</button>
-            </div>
-          </details>
-        </div>
-      </Panel>
-      <EnginePanel />
-      <RulesPanel />
-      <ScreenControl />
-      <Panel title="How Jini addresses you">
-        <div className="form">
-          <label>
-            <span className="dim small">Form of address</span>
-            <input value={prefs.address} onChange={(e) => setPrefs({ address: e.target.value.slice(0, 24) })} onBlur={() => !prefs.address.trim() && setPrefs({ address: "sir" })} placeholder="sir" maxLength={24} aria-label="Form of address" />
-          </label>
-        </div>
-      </Panel>
-      <Panel title="Language model">
-        <form className="set-body set-form" onSubmit={save}>
-          <div className="seg" role="radiogroup" aria-label="Provider type">
-            {KINDS.map((k) => (
-              <button
-                key={k.value}
-                type="button"
-                role="radio"
-                aria-checked={kind === k.value}
-                className={`seg-btn${kind === k.value ? " on" : ""}`}
-                onClick={() => switchKind(k.value)}
-                disabled={!on}
-              >
-                {k.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="set-field">
-            <label htmlFor="pv-url" className="set-lbl">Base URL</label>
-            <input id="pv-url" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); touch(); }} disabled={!on} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} />
-          </div>
-
-          <div className="set-field">
-            <label htmlFor="pv-key" className="set-lbl">API Key</label>
-            <div className="key-wrap">
-              <input id="pv-key" type={showKey ? "text" : "password"} value={apiKey} onChange={(e) => { setApiKey(e.target.value); touch(); }} disabled={!on} autoComplete="off" spellCheck={false} placeholder={info.configured ? "Saved. Type to replace" : "Paste your API key"} />
-              <button type="button" className="btn key-toggle" onClick={() => setShowKey((v) => !v)} aria-pressed={showKey} disabled={!on}>{showKey ? "Hide" : "Show"}</button>
-            </div>
-            {info.configured && <span className="set-sub mono">Saved key: {info.apiKeyMasked}</span>}
-          </div>
-
-          <div className="set-field">
-            <div className="set-lbl-row">
-              <label htmlFor="pv-model" className="set-lbl">Model</label>
-              <button type="button" className="btn icon-btn" onClick={loadModels} disabled={!on || loadingModels} aria-label="Refresh model list" title="Refresh model list">
-                <span aria-hidden="true" className={loadingModels ? "spin" : undefined}>&#x21bb;</span>
-              </button>
-            </div>
-            {modelOptions.length > 0 ? (
-              <select id="pv-model" value={model} onChange={(e) => { setModel(e.target.value); touch(); }} disabled={!on}>
-                {!model && <option value="">Choose a model</option>}
-                {modelOptions.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
+    <Section title="Language model" about="Jini's brain. Any OpenAI-style or Anthropic address works, also one on this PC" actions={active ? <Dot tone="live">{kinds[active].model}</Dot> : online ? <Dot tone="warn">Not set up</Dot> : undefined}>
+      {online && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (model.trim() && !saving) void save();
+          }}
+        >
+          <SegmentedControl label="Kind of service" value={kind} onChange={(k) => use(k as ProviderKind, kinds)}>
+            <SegmentedControlItem value="openai-compatible" label="OpenAI style" />
+            <SegmentedControlItem value="anthropic" label="Anthropic" />
+          </SegmentedControl>
+          <TextInput label="Address" value={baseUrl} onChange={setBaseUrl} placeholder={HINT[kind]} width="100%" autoComplete="off" hasSpellCheck={false} />
+          <TextInput label="API key" type="password" value={key} onChange={setKey} placeholder={info.configured ? `Saved: ${info.apiKeyMasked}. Type to replace it` : "Paste the key"} width="100%" autoComplete="off" />
+          <div className="pair-field">
+            {models.length ? (
+              <Selector label="Model" options={model && !models.includes(model) ? [model, ...models] : models} value={model} onChange={setModel} hasSearch={models.length > 8} width="100%" />
             ) : (
-              <input id="pv-model" value={model} onChange={(e) => { setModel(e.target.value); touch(); }} disabled={!on} placeholder="Model name" autoComplete="off" spellCheck={false} />
+              <TextInput label="Model" value={model} onChange={setModel} placeholder="Model name" width="100%" autoComplete="off" hasSpellCheck={false} status={listErr ? { type: "error", message: listErr } : undefined} />
             )}
-            {modelsErr && <span className="set-err" role="alert">{modelsErr}</span>}
+            <Button label={models.length ? "Type a name" : "List models"} onClick={() => (models.length ? setModels([]) : void list())} isLoading={listing} isDisabled={!canList} />
           </div>
-
-          <div className="set-actions">
-            <button type="submit" className={`btn primary save-btn${saveState === "saved" ? " saved" : ""}`} disabled={!on || saveState === "saving"}>
-              {saveState === "saving" ? "Saving..." : saveState === "saved" ? "Saved" : "Save provider"}
-            </button>
-            {!on && <span className="set-sub">Connect to the local core to edit.</span>}
+          <div>
+            <Button label="Save" variant="primary" type="submit" isLoading={saving} isDisabled={!model.trim()} />
           </div>
         </form>
-        {saveMsg && <div className="set-err" role="alert">{saveMsg}</div>}
-      </Panel>
-    </div>
+      )}
+    </Section>
   );
 }
 
-type FreefallState = { state: string; reason?: string; error?: string; enabled?: boolean };
+function You() {
+  const online = useOnline();
+  const act = useAct();
+  const r = useRpc(() => client.call<{ callMe: string }>("profile.get"));
+  const [name, setName] = useState("");
+  useEffect(() => {
+    if (r.data) setName(r.data.callMe);
+  }, [r.data]);
+  if (!online) return null;
+  const changed = name.trim() !== (r.data?.callMe ?? "");
+  return (
+    <Section title="You">
+      <form
+        className="pair-field"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void act(() => client.call("profile.set", { callMe: name.trim() }), name.trim() ? `Jini will call you ${name.trim()}` : "Jini won't use a name").then(r.reload);
+        }}
+      >
+        <TextInput label="What should Jini call you?" value={name} onChange={setName} placeholder="Leave empty for no name" width="100%" />
+        <Button label="Save" type="submit" isDisabled={!changed} />
+      </form>
+    </Section>
+  );
+}
+
+type Freefall = { state: string; reason?: string; error?: string; enabled?: boolean; mode?: string };
+const FF: Record<string, ["live" | "warn" | "off" | "bad", string]> = { ready: ["live", "Ready"], starting: ["warn", "Starting"], stopped: ["off", "Off"], unavailable: ["off", "Not available"], error: ["bad", "Not working"] };
 
 function ScreenControl() {
-  const status = useStatus();
-  const [ff, setFf] = useState<FreefallState>({ state: "stopped", enabled: true });
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (status === "connected") void client.call<FreefallState>("freefall.status").then(setFf, () => undefined);
-  }, [status]);
+  const online = useOnline();
+  const act = useAct();
+  const r = useRpc(() => client.call<Freefall>("freefall.status"));
   useCoreEvent((e) => {
-    if (e.type === "freefall.status") setFf((f) => ({ ...f, ...(e.status as FreefallState) }));
+    if (e.type === "freefall.status") r.reload();
   });
-  const toggle = async (enabled: boolean) => {
-    setBusy(true);
-    try {
-      const s = await client.call<FreefallState>("freefall.set", { enabled }, 60000);
-      setFf({ ...s, enabled });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const label: Record<string, string> = { ready: "Ready", starting: "Starting…", stopped: "Off", unavailable: "Unavailable", error: "Error" };
+  if (!online || !r.data) return null;
+  const f = r.data;
+  const [tone, word] = FF[f.state] ?? ["off", f.state];
+  const on = f.enabled !== false;
+  const set = (p: Record<string, unknown>) => act(() => client.call("freefall.set", { enabled: on, ...p }, 60000)).then(r.reload);
   return (
-    <Panel title="Screen control">
-      <div className="form">
-        <label className="tgl-row">
-          <input type="checkbox" checked={ff.enabled !== false} disabled={busy || status !== "connected"} onChange={(e) => void toggle(e.target.checked)} />
-          <span>
-            Let Jini see and use your apps
-            <span className="dim small blk">Powered by Freefall (MIT). It starts in dry-run, so it only plans until you allow it to act, and every action that changes something asks you first. Press Esc twice to stop it at any time.</span>
-          </span>
-        </label>
-        <div>
-          <span className={`status status-${ff.state === "ready" ? "active" : ff.state === "error" ? "failed" : "blocked"}`}>{label[ff.state] ?? ff.state}</span>
-          {(ff.reason || ff.error) && <span className="small dim"> {ff.reason ?? ff.error}</span>}
-        </div>
+    <Section title="Screen control" about="Jini looks at the screen and clicks and types in your apps. It asks before each job, and pressing Esc twice stops it" actions={<Dot tone={tone}>{word}</Dot>}>
+      <div className="stack">
+        <Switch label="Let Jini see and use your apps" value={on} changeAction={async (v) => void (await set({ enabled: v }))} />
+        {on && (
+          <SegmentedControl label="How far it may go" value={f.mode ?? "drive"} onChange={(m) => void set({ mode: m })}>
+            <SegmentedControlItem value="guide" label="Only show me" />
+            <SegmentedControlItem value="background" label="In the background" />
+            <SegmentedControlItem value="drive" label="Take over" />
+          </SegmentedControl>
+        )}
+        {on && (f.reason || f.error) && <p className="hush">{f.reason ?? f.error}</p>}
+        <p className="hush">Built on Freefall, open source under the MIT licence</p>
       </div>
-    </Panel>
+    </Section>
   );
 }
 
+interface Rule {
+  id: string;
+  tool: string;
+  match?: string;
+  effect: "allow" | "ask" | "deny";
+}
+const EFFECT: Record<Rule["effect"], [string, "live" | "warn" | "bad"]> = { allow: ["Allowed without asking", "live"], ask: ["Always asks", "warn"], deny: ["Never allowed", "bad"] };
+
+function Rules() {
+  const online = useOnline();
+  const act = useAct();
+  const r = useRpc(() => client.call<Rule[]>("permissions.rules"));
+  const tools = useRpc(() => client.call<{ name: string; summary: string }[]>("tools.list"));
+  const [tool, setTool] = useState("");
+  const [match, setMatch] = useState("");
+  const [effect, setEffect] = useState<Rule["effect"]>("allow");
+  if (!online) return null;
+  return (
+    <Section title="Permissions" about="Decide ahead of time. Installs and anything touching passwords or security always ask">
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!tool) return;
+          void act(() => client.call("permissions.setRule", { tool, match: match.trim() ? `*${match.trim().replace(/^\*|\*$/g, "")}*` : undefined, effect }), "Rule added").then((ok) => ok && (setTool(""), setMatch(""), r.reload()));
+        }}
+      >
+        <Selector label="Action" options={(tools.data ?? []).map((t) => ({ value: t.name, label: t.name.replace(/^mcp_/, "").replace(/_/g, " ") }))} value={tool || undefined} onChange={setTool} hasSearch placeholder="Choose" width={190} />
+        <TextInput label="Only if it mentions" value={match} onChange={setMatch} placeholder="youtube.com" isOptional width="100%" containerClassName="grow" />
+        <Selector label="Then" options={[{ value: "allow", label: "Allow" }, { value: "ask", label: "Ask me" }, { value: "deny", label: "Never" }]} value={effect} onChange={(v) => setEffect(v as Rule["effect"])} width={120} />
+        <Button label="Add" type="submit" isDisabled={!tool} />
+      </form>
+      <Gate r={r} empty={<Blank title="No rules yet" hint="Jini asks before anything risky" />}>
+        {(d) => (
+          <Rows items={d} id={(x) => x.id}>
+            {(x) => (
+              <>
+                <Dot tone={EFFECT[x.effect][1]} />
+                <RowText title={x.tool.replace(/_/g, " ")} meta={`${EFFECT[x.effect][0]}${x.match ? `, if it mentions ${x.match.replace(/^\*|\*$/g, "")}` : ""}`} />
+                <Sure label={`Remove the rule for ${x.tool}`} title="Remove this rule?" description="Jini goes back to asking when it is unsure." onYes={() => act(() => client.call("permissions.removeRule", { id: x.id }), "Rule removed").then(r.reload)} />
+              </>
+            )}
+          </Rows>
+        )}
+      </Gate>
+    </Section>
+  );
+}
+
+function Engine() {
+  const online = useOnline();
+  const act = useAct();
+  const r = useRpc(() => client.call<{ engine: string }>("agent.engine.get"));
+  if (!online || !r.data) return null;
+  return (
+    <Section title="Engine" about="What runs each turn. Tools, rules and approvals are the same in both">
+      <div className="stack">
+        <SegmentedControl label="Engine" value={r.data.engine} onChange={(engine) => void act(() => client.call("agent.engine.set", { engine }), "Engine changed").then(r.reload)}>
+          <SegmentedControlItem value="jini" label="Jini" />
+          <SegmentedControlItem value="cline" label="Cline" />
+        </SegmentedControl>
+        <p className="hush">Cline's agent loop is open source under Apache-2.0</p>
+      </div>
+    </Section>
+  );
+}
+
+function Connection() {
+  const s = useStatus();
+  const [token, setToken] = useState("");
+  const [note, setNote] = useState("");
+  const link = (t: string) => {
+    saveToken(t);
+    client.start(t);
+    setNote("");
+    setToken("");
+  };
+  const connect = async () => {
+    const t = (await loadCoreToken()) ?? storedToken();
+    if (t) link(t);
+    else setNote(isTauri() ? "The core has not started yet. Give it a few seconds, then try again" : "No saved token. Paste the one the core printed when it started");
+  };
+  const on = s === "connected";
+  const field = (
+    <form
+      className="pair-field"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (token.trim()) link(token.trim());
+      }}
+    >
+      <TextInput label="Core token" type="password" value={token} onChange={setToken} width="100%" autoComplete="off" status={s === "unauthorized" ? { type: "error", message: "The core turned this token down" } : undefined} />
+      <Button label="Connect" type="submit" isDisabled={!token.trim()} />
+    </form>
+  );
+  return (
+    <Section title="Connection" actions={<Dot tone={on ? "live" : s === "connecting" ? "warn" : "bad"}>{statusLabel[s]}</Dot>}>
+      <div className="stack">
+        <div className="between">
+          <p>{on ? "Linked to the core on this PC" : isTauri() ? "Jini links to its core by itself. If this stays, restart Jini" : "The core runs on this PC and prints a token when it starts"}</p>
+          {on ? <Button label="Disconnect" size="sm" variant="ghost" onClick={() => client.stop()} /> : <Button label="Try again" size="sm" onClick={() => void connect()} />}
+        </div>
+        {note && <p className="care">{note}</p>}
+        {on || isTauri() ? (
+          <Collapsible trigger="Use a different token" defaultIsOpen={s === "unauthorized"}>
+            {field}
+          </Collapsible>
+        ) : (
+          field
+        )}
+      </div>
+    </Section>
+  );
+}

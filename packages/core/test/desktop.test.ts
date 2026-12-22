@@ -131,7 +131,7 @@ describe('desktop', () => {
     const { d, h } = setup(defaultHandler, async () => true);
     const r = await d.run({ cmd: 'setText', handle: 100, automationId: 'Edit1', text: 'hello' });
     expect(r).toEqual({ ok: true, result: { method: 'invoke' } });
-    expect(h.payloads[1]).toEqual({ cmd: 'setText', handle: 100, automationId: 'Edit1', text: 'hello' });
+    expect(h.payloads[1]).toEqual({ cmd: 'setText', handle: 100, automationId: 'Edit1', text: 'hello', pid: 11 });
   });
 
   it('gates keys and focus on foreign windows', async () => {

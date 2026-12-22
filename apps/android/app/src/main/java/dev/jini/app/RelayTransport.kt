@@ -112,7 +112,7 @@ class RelayTransport(
                 return
             }
             if (error != null) _lastError.value = error
-            if (attempt >= 3) _lastError.value = "Desktop address changed - rescan QR"
+            if (attempt >= 3) _lastError.value = "Your PC looks offline. Trying again. If Jini is open there, scan a new QR code"
             _state.value = LinkState.Connecting
             calls.failAll(error ?: "Connection closed")
             val wait = min(30_000L, 1_000L shl min(attempt, 5))

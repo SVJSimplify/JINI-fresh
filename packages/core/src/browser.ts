@@ -26,7 +26,7 @@ const tabId = z.number().int().nonnegative();
 
 const ActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('tabs') }),
-  z.object({ action: z.literal('navigate'), url: z.string().min(1).max(4096), tabId: tabId.optional() }),
+  z.object({ action: z.literal('navigate'), url: z.string().min(1).max(4096), tabId: tabId.optional(), show: z.boolean().optional() }),
   z.object({ action: z.literal('read'), tabId }),
   z.object({ action: z.literal('click'), tabId, selector: z.string().min(1).max(1024).optional(), text: z.string().min(1).max(512).optional() }),
   z.object({ action: z.literal('type'), tabId, selector: z.string().min(1).max(1024), text: z.string().max(10000), submit: z.boolean().optional() }),
@@ -107,7 +107,7 @@ function hostOf(url: string): string {
 
 function safeHttpUrl(raw: string): string | undefined {
   try {
-    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`);
+    const u = new URL(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(raw) ? raw : `https://${raw}`);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
     return u.toString();
   } catch {

@@ -35,7 +35,7 @@ export function toMindMap(goal: Goal): MindMap {
   group('requirements', 'Requirements', 'requirement', goal.requirements.filter((r) => r.trim() !== goal.objective.trim()));
   group('entities', 'Entities', 'entity', goal.entities);
   // Bookkeeping lines (mode:, tools:, intent:) are for the log, not the map.
-  group('decisions', 'Decisions', 'decision', goal.decisions.filter((d) => !/^(mode|tools|intent):/.test(d)));
+  group('decisions', 'Decisions', 'decision', goal.decisions.filter((d) => !/^(mode|tools|intent|engine|command):/.test(d)));
   group('assumptions', 'Assumptions', 'assumption', goal.assumptions);
   group('questions', 'Open questions', 'question', goal.openQuestions);
   if (goal.plan.length) {

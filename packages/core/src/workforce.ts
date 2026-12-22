@@ -190,7 +190,12 @@ export class Workforce {
   constructor(
     private readonly store: Store,
     readonly queue: TaskQueue = new TaskQueue()
-  ) {}
+  ) {
+    // Nothing survives a restart, so anyone still marked busy is not.
+    for (const e of store.listEmployees()) if (e.status === 'busy') store.saveEmployee({ ...e, status: 'idle' });
+  }
+
+  private readonly running = new Map<string, number>();
 
   create(input: NewEmployee): Employee {
     if (!input.name.trim()) throw new Error('employee name required');
@@ -247,16 +252,29 @@ export class Workforce {
     const wrapped: TaskSpec<T> = {
       ...spec,
       run: async (ctx) => {
+        this.running.set(employeeId, (this.running.get(employeeId) ?? 0) + 1);
         this.update(employeeId, { status: 'busy' });
+        let settled = false;
+        const settle = (key: 'done' | 'failed') => {
+          if (settled) return;
+          settled = true;
+          const left = Math.max(0, (this.running.get(employeeId) ?? 1) - 1);
+          this.running.set(employeeId, left);
+          const cur = this.get(employeeId);
+          if (cur) this.update(employeeId, { status: left ? 'busy' : 'idle', stats: { ...cur.stats, [key]: cur.stats[key] + 1 } });
+        };
+        // Cancelled work may ignore the signal, but the agent is free again either way.
+        const onAbort = () => settle('failed');
+        ctx.signal.addEventListener('abort', onAbort, { once: true });
         try {
           const r = await inner(ctx);
-          const cur = this.get(employeeId);
-          if (cur) this.update(employeeId, { status: 'idle', stats: { ...cur.stats, done: cur.stats.done + 1 } });
+          settle('done');
           return r;
         } catch (err) {
-          const cur = this.get(employeeId);
-          if (cur) this.update(employeeId, { status: 'idle', stats: { ...cur.stats, failed: cur.stats.failed + 1 } });
+          settle('failed');
           throw err;
+        } finally {
+          ctx.signal.removeEventListener('abort', onAbort);
         }
       }
     };

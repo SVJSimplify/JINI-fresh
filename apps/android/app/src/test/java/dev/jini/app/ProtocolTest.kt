@@ -23,6 +23,13 @@ class ProtocolTest {
     }
 
     @Test
+    fun putsTokenInAddress() {
+        assertEquals("ws://pc:7777?token=a%2Bb", withToken("ws://pc:7777", "a+b"))
+        assertEquals("ws://pc:7777/?x=1&token=t", withToken("ws://pc:7777/?x=1", " t "))
+        assertEquals("ws://pc:7777", withToken("ws://pc:7777", ""))
+    }
+
+    @Test
     fun omitsBlankToken() {
         val o = Protocol.json.parseToJsonElement(Protocol.encode("1", "goals.list", null, "")).jsonObject
         assertNull(o["token"])

@@ -15,7 +15,7 @@ import { generateText, type LanguageModel } from 'ai';
 import { z } from 'zod/v4';
 import type { SessionStore } from './sessions.js';
 import type { ToolRegistry } from './tools/registry.js';
-import { defineTool, type ToolDef } from './tools/types.js';
+import { defineTool, type ToolCtx, type ToolDef } from './tools/types.js';
 
 // ---------------------------------------------------------------- to-do list
 
@@ -46,8 +46,8 @@ export function todoTool(get: () => string | undefined, save: (sessionId: string
     ],
     risk: 'automatic',
     timeoutMs: 2000,
-    run: async ({ todos }) => {
-      const sid = get();
+    run: async ({ todos }, ctx) => {
+      const sid = ctx.sessionId ?? get();
       if (!sid) return { status: 'not_possible', reason: 'No chat is open' };
       save(sid, todos);
       const done = todos.filter((t) => t.status === 'completed').length;
@@ -125,7 +125,7 @@ export const MAX_HELPER_DEPTH = 2;
 export function helperTool(opts: {
   profiles: () => HelperProfile[];
   depth: number;
-  run: (input: { task: string; profile?: HelperProfile; depth: number }) => Promise<{ text: string; ok: number; failed: number }>;
+  run: (input: { task: string; profile?: HelperProfile; depth: number; ctx: ToolCtx }) => Promise<{ text: string; ok: number; failed: number }>;
 }): ToolDef {
   return defineTool({
     name: 'delegate',
@@ -138,11 +138,11 @@ export function helperTool(opts: {
     ],
     risk: 'automatic',
     timeoutMs: 600000,
-    run: async ({ task, helper }) => {
+    run: async ({ task, helper }, ctx) => {
       if (opts.depth >= MAX_HELPER_DEPTH) return { status: 'not_possible', reason: 'Helpers cannot start more helpers this deep. Do this part yourself.' };
       const profile = helper ? opts.profiles().find((p) => p.name.toLowerCase() === helper.toLowerCase()) : undefined;
       if (helper && !profile) return { status: 'not_possible', reason: `No helper named "${helper}". Available: ${opts.profiles().map((p) => p.name).join(', ') || 'none'}` };
-      const r = await opts.run({ task, profile, depth: opts.depth + 1 });
+      const r = await opts.run({ task, profile, depth: opts.depth + 1, ctx });
       return { status: 'ok', say: `Helper finished (${r.ok} tool calls worked, ${r.failed} did not)`, data: r.text };
     }
   }) as unknown as ToolDef;

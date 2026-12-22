@@ -65,7 +65,12 @@ export interface Employee {
   stats: { done: number; failed: number };
 }
 
-export type Schedule = { kind: 'interval'; ms: number } | { kind: 'daily'; hour: number; minute: number };
+export type Schedule =
+  | { kind: 'interval'; ms: number }
+  | { kind: 'daily'; hour: number; minute: number }
+  /** `days` are 0 (Sunday) to 6 (Saturday). */
+  | { kind: 'weekly'; days: number[]; hour: number; minute: number }
+  | { kind: 'once'; at: number };
 
 export type AutomationAction = { type: 'handle'; text: string } | { type: 'notify'; message: string };
 
@@ -81,6 +86,8 @@ export interface Automation {
   schedule: Schedule;
   action: AutomationAction;
   enabled: boolean;
+  /** Intervals count from here until the first run. */
+  createdAt?: number;
   lastRun?: number;
   history: AutomationRun[];
 }
@@ -112,12 +119,20 @@ export interface PermissionRequest {
   action: Action;
   risk: RiskLevel;
   actor: string;
+  /** False when "always allow" is not offered: critical actions and installs. */
+  canRemember?: boolean;
 }
 
 export type JiniEvent =
   | { type: 'goal.updated'; goal: Goal }
-  | { type: 'step.started'; goalId: string; step: PlanStep }
-  | { type: 'step.finished'; goalId: string; step: PlanStep }
+  | { type: 'step.started'; goalId: string; sessionId?: string; step: PlanStep }
+  | { type: 'step.finished'; goalId: string; sessionId?: string; step: PlanStep }
+  | { type: 'message.delta'; goalId: string; sessionId?: string; text: string }
+  | { type: 'turn.started'; goalId: string; sessionId: string; text: string }
+  | { type: 'turn.finished'; goalId: string; sessionId: string }
+  | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
+  | { type: 'plugins.changed' }
+  | { type: 'reminder'; id: string; text: string }
   | { type: 'permission.requested'; request: PermissionRequest }
   | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }
   | { type: 'employee.created'; employee: Employee }
@@ -125,7 +140,7 @@ export type JiniEvent =
   | { type: 'automation.created'; automation: Automation }
   | { type: 'automation.fired'; automation: Automation; run: AutomationRun }
   | { type: 'ui.extension'; goalId: string; spec: { title: string; description: string } }
-  | { type: 'message'; goalId: string; text: string }
+  | { type: 'message'; goalId: string; sessionId?: string; text: string }
   | { type: 'browser.status'; connected: boolean; tabs: { id: number; url: string; title: string; owned?: boolean }[] }
   | { type: 'capability.installed'; capability: InstalledCapability }
   | { type: 'device.paired'; device: { id: string; name: string; pairedAt: number; lastSeen: number } }

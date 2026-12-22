@@ -1,99 +1,86 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { useToast } from "@astryxdesign/core/Toast";
 import { client, type PermissionRequest } from "../api";
-import { useStatus } from "../hooks";
-import { getPrefs } from "../prefs";
-import { RiskBadge } from "./ui";
+import { plain, useOnline } from "../hooks";
+import { scheduleWords, sentence } from "../words";
 
-function summary(p: Record<string, unknown>): string {
-  try {
-    const s = JSON.stringify(p, null, 2);
-    return s.length > 700 ? `${s.slice(0, 700)}\n...` : s;
-  } catch {
-    return "";
-  }
-}
+/** Long enough that a double click on one question cannot answer the next. */
+const ARM_MS = 450;
 
-export function Approval({ req, more, drop }: { req: PermissionRequest; more: number; drop: (id: string) => void }) {
-  const status = useStatus();
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+const LABEL: Record<string, string> = { url: "Address", query: "Search", app: "App", keys: "Keys", text: "Text", title: "Window", process: "Program", name: "Name", path: "Path", command: "Command", args: "Arguments", task: "Task", source: "From", version: "Version", publisher: "By", schedule: "When" };
+const SKIP = new Set(["handle", "pid", "cmd", "kind", "id"]);
+
+const show = (v: unknown): string => (typeof v === "string" ? v : (scheduleWords(v) ?? (Array.isArray(v) ? v.map(show).join(", ") : JSON.stringify(v, null, 1))));
+const nice = (type: string) => type.replace(/^(desktop|browser|mcp)[._]/, "").replace(/[._]/g, " ");
+
+export function Approval({ queue, drop }: { queue: PermissionRequest[]; drop: (id: string) => void }) {
+  const online = useOnline();
+  const toast = useToast();
+  const now = queue[0];
+  // The last question stays drawn while the dialog closes.
+  const last = useRef<PermissionRequest | undefined>(undefined);
+  if (now) last.current = now;
+  const req = now ?? last.current;
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState<"" | "yes" | "always" | "no">("");
   const deny = useRef<HTMLButtonElement>(null);
-  const approve = useRef<HTMLButtonElement>(null);
-  const live = status === "connected";
 
   useEffect(() => {
-    setErr("");
-    setBusy(false);
-    deny.current?.focus();
-  }, [req.id, req.action.description]);
+    if (!now) return;
+    setArmed(false);
+    setBusy("");
+    const t = window.setTimeout(() => {
+      setArmed(true);
+      deny.current?.focus();
+    }, ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [now?.id]);
 
-  const respond = async (approved: boolean, always = false) => {
-    if (busy) return;
-    setBusy(true);
-    setErr("");
+  const answer = async (approved: boolean, always = false) => {
+    if (!now || !armed || busy) return;
+    setBusy(approved ? (always ? "always" : "yes") : "no");
     try {
-      await client.permissionRespond({ requestId: req.id, approved, always });
-      drop(req.id);
+      const { id } = now;
+      // The core answers false when the question has already expired.
+      if ((await client.permissionRespond({ requestId: id, approved, always })) as unknown === false) toast({ body: "That question had already timed out, so nothing was done" });
+      drop(id);
     } catch (e) {
-      setErr((e as Error).message);
-      setBusy(false);
+      toast({ body: plain(e), type: "error", isAutoHide: true });
+      setBusy("");
     }
   };
 
-  const trap = (e: React.KeyboardEvent) => {
-    if (e.key !== "Tab") return;
-    const first = deny.current;
-    const last = approve.current;
-    if (!first || !last) return;
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
-
-  const params = summary(req.action.params);
-
+  if (!req) return null;
+  const critical = req.risk === "critical";
+  const facts = Object.entries(req.action.params ?? {}).filter(([k, v]) => !SKIP.has(k) && v !== undefined && v !== null && v !== "" && typeof v !== "boolean");
+  const [head, ...rest] = sentence(req.action.description).split("\n");
+  const off = !armed || !online || !!busy;
   return (
-    <div className="approval" role="alertdialog" aria-modal="true" aria-labelledby="ap-t" aria-describedby="ap-d" onKeyDown={trap}>
-      <div className="ap-card trace">
-        <i className="br tl" aria-hidden />
-        <i className="br tr" aria-hidden />
-        <i className="br bl" aria-hidden />
-        <i className="br brr" aria-hidden />
-        <div className="ap-top mono">
-          <span id="ap-t">Authorization required</span>
-          <RiskBadge risk={req.risk} />
+    <Dialog isOpen={!!now} onOpenChange={() => undefined} purpose="required" width={520} aria-label="Jini needs your OK">
+      <DialogHeader title={critical ? "This one needs care" : "Can I do this?"} subtitle={queue.length > 1 ? `${queue.length - 1} more after this` : undefined} />
+      <div className="ask" key={req.id}>
+        <p className="ask-what">{head}</p>
+        {rest.length > 0 && <pre>{rest.join("\n")}</pre>}
+        {!rest.length && facts.length > 0 && (
+          <dl>
+            {facts.slice(0, 6).map(([k, v]) => (
+              <div key={k}>
+                <dt>{LABEL[k] ?? nice(k)}</dt>
+                <dd>{show(v).slice(0, 600)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {critical && <p className="ask-care">It touches passwords or security settings. Say yes only if you asked for it.</p>}
+        {!online && <p className="ask-care">The connection dropped. You can answer once it is back.</p>}
+        <div className="dialog-acts">
+          <Button ref={deny} label="No" onClick={() => void answer(false)} isDisabled={off} isLoading={busy === "no"} />
+          {req.canRemember !== false && !critical && <Button label={`Always allow ${nice(req.action.type)}`} variant="ghost" onClick={() => void answer(true, true)} isDisabled={off} isLoading={busy === "always"} />}
+          <Button label="Yes, do it" variant={critical ? "destructive" : "primary"} onClick={() => void answer(true)} isDisabled={off} isLoading={busy === "yes"} />
         </div>
-        <p id="ap-d" className="ap-desc">
-          {req.action.description}
-        </p>
-        <div className="kv ap-kv">
-          <span className="dim mono small">Actor</span>
-          <span className="mono">{req.actor}</span>
-          <span className="dim mono small">Action</span>
-          <span className="mono">{req.action.type}</span>
-        </div>
-        {params && params !== "{}" && <pre className="ap-pre mono small">{params}</pre>}
-        {!live && <div className="mono small ap-warn">Connection lost. Reconnect to answer</div>}
-        {err && <div className="mono small ap-warn">Answer failed: {err}</div>}
-        <div className="ap-btns">
-          <button ref={deny} className="btn big deny" onClick={() => void respond(false)} disabled={busy || !live}>
-            Deny
-          </button>
-          {req.risk !== "critical" && (
-            <button className="btn big" onClick={() => void respond(true, true)} disabled={busy || !live} title={`Allow ${req.action.type} from now on without asking`}>
-              Always allow
-            </button>
-          )}
-          <button ref={approve} className="btn big primary" onClick={() => void respond(true)} disabled={busy || !live}>
-            Approve
-          </button>
-        </div>
-        {more > 0 && <div className="mono small dim ap-more">{more} more waiting</div>}
       </div>
-    </div>
+    </Dialog>
   );
 }

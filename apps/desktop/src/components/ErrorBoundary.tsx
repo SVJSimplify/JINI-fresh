@@ -15,10 +15,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode; name: string
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="crash">
+      <div className="blank blank-bad crash">
         <h2>{this.props.name} hit a problem</h2>
-        <p className="dim">{this.state.error.message}</p>
-        <button className="btn primary" onClick={() => this.setState({ error: null })}>
+        <p>{this.state.error.message}</p>
+        <button className="link" onClick={() => this.setState({ error: null })}>
           Try again
         </button>
       </div>

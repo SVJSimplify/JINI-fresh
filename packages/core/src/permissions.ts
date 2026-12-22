@@ -29,6 +29,12 @@ export function ruleFor(rules: PermissionRule[], tool: string, params: unknown):
   return hit;
 }
 
+/**
+ * Actions that bring new code onto the machine. Each one is a separate decision, so a
+ * standing "always allow" is never kept or honoured for them.
+ */
+export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start']);
+
 export interface Decision {
   approved: boolean;
   risk: RiskLevel;
@@ -58,9 +64,10 @@ const CRITICAL =
 const CONTROLLED =
   /\b(send|sending)\b.*\b(email|mail|message|dm|sms|text|tweet|post)\b|\bemail send\b|\b(delete|remove|erase|wipe|trash|destroy)\b|\b(pay|payment|payments|paying)\b|\b(purchase|buy|checkout|transfer funds)\b|\b(install|uninstall)\b|\bunknown\b|\b(overwrite|write file|shell|exec|execute)\b/;
 
-export function withFloor(action: Pick<Action, 'type'> & Partial<Action>, declared: RiskLevel): RiskLevel {
+/** `scan` is the text checked for security wording. Tools pass their own summary, not what the user typed. */
+export function withFloor(action: Pick<Action, 'type'> & Partial<Action>, declared: RiskLevel, scan?: string): RiskLevel {
   const norm = (v: string) => v.toLowerCase().replace(/[._:/\-]+/g, ' ');
-  return CRITICAL.test(`${norm(action.type)} ${norm(action.description ?? '')}`) ? 'critical' : declared;
+  return CRITICAL.test(`${norm(action.type)} ${norm(scan ?? action.description ?? '')}`) ? 'critical' : declared;
 }
 
 export function classify(action: Pick<Action, 'type'> & Partial<Action>): RiskLevel {
@@ -116,13 +123,14 @@ export class PermissionBroker {
    * `declared` is the risk a tool states for itself. It replaces the word-based guess,
    * but credential/security wording still escalates to critical as a safety floor.
    */
-  async request(action: Action, actor = 'jini', declared?: RiskLevel): Promise<Decision> {
-    const risk = declared ? withFloor(action, declared) : this.classify(action);
-    const req: PermissionRequest = { id: randomUUID(), action, risk, actor };
+  async request(action: Action, actor = 'jini', declared?: RiskLevel, scan?: string): Promise<Decision> {
+    const risk = declared ? withFloor(action, declared, scan) : this.classify(action);
+    const once = risk === 'critical' || NEVER_REMEMBER.has(action.type);
+    const req: PermissionRequest = { id: randomUUID(), action, risk, actor, canRemember: !once };
     const rule = ruleFor(this.rules(), action.type, action.params);
     if (rule?.effect === 'deny') return this.finish(req, false, 'denied', `blocked by your rule for ${rule.tool}`);
-    // A standing "allow" never skips the question for critical actions.
-    if (rule?.effect === 'allow' && risk !== 'critical') return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
+    // A standing "allow" never skips the question for critical actions or installs.
+    if (rule?.effect === 'allow' && !once) return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
     if (risk === 'automatic' && rule?.effect !== 'ask') return this.finish(req, true, 'auto', 'automatic');
     this.onEvent?.({ type: 'permission.requested', request: req });
     if (!this.approver) return this.finish(req, false, 'denied', 'no approver available');
@@ -135,7 +143,7 @@ export class PermissionBroker {
       const r = await Promise.race([this.approver(req), timeout]);
       if (r === 'timeout') return this.finish(req, false, 'denied', 'approval timed out');
       const approved = typeof r === 'boolean' ? r : r.approved;
-      if (typeof r === 'object' && r.always && approved && risk !== 'critical') this.addRule({ tool: action.type, effect: 'allow' });
+      if (typeof r === 'object' && r.always && approved && !once) this.addRule({ tool: action.type, effect: 'allow' });
       const reason = typeof r === 'boolean' ? (r ? 'approved by user' : 'denied by user') : (r.reason ?? (r.approved ? 'approved by user' : 'denied by user'));
       return this.finish(req, approved, approved ? 'approved' : 'denied', reason);
     } catch (e) {

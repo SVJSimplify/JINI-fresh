@@ -91,11 +91,13 @@ export class FreefallBridge {
     if (!existsSync(exe)) return this.set({ state: 'unavailable', reason: 'The screen-control component is not installed with this build.' });
     if (!provider) return this.set({ state: 'unavailable', reason: 'Set a model provider in Settings first.' });
     this.set({ state: 'starting' });
+    let mine: ChildProcess | undefined;
     try {
       const port = await freePort();
       const token = randomBytes(32).toString('hex');
       const child = spawn(exe, ['--brain-subprocess', 'mcp', '--http', `127.0.0.1:${port}`], { env: freefallEnv(provider, token, process.env, this.opts.mode?.() ?? 'drive'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // windowed build: it needs real stdout/stderr handles
       this.child = child;
+      mine = child;
       let stderr = '';
       child.stdout?.resume();
       child.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-2000)));
@@ -107,6 +109,8 @@ export class FreefallBridge {
       });
       const deadline = Date.now() + (this.opts.startTimeoutMs ?? 30000);
       while (!(await listening(port))) {
+        // Stopped or restarted while waiting: this attempt is over and must not touch the new one.
+        if (this.child && this.child !== child) return this.status;
         if (!this.child) throw new Error(this.status.state === 'error' ? this.status.error : 'screen control exited during start-up');
         if (Date.now() > deadline) throw new Error(`screen control did not start within 30 seconds. ${stderr.split('\n').filter(Boolean).slice(-2).join(' ')}`.trim());
         await new Promise((r) => setTimeout(r, 300));
@@ -115,6 +119,7 @@ export class FreefallBridge {
       await this.mcp.connect(FREEFALL_ID);
       return this.set({ state: 'ready', port });
     } catch (e) {
+      if (mine && this.child && this.child !== mine) return this.status;
       this.stop();
       return this.set({ state: 'error', error: (e as Error).message });
     }
@@ -182,22 +187,33 @@ export function useAppTool(mcp: Pick<McpManager, 'callTool'>, mode: () => Screen
       }
       const deadline = Date.now() + 230000;
       let last: Record<string, unknown> = {};
+      let settled = false;
+      let misses = 0;
+      try {
       while (Date.now() < deadline) {
-        if (ctx.signal.aborted) {
-          await mcp.callTool(FREEFALL_ID, 'freefall_stop', {}).catch(() => undefined);
-          throw new Error('cancelled');
-        }
+        if (ctx.signal.aborted) throw new Error('cancelled');
         await sleep(1500);
-        last = jsonOf(await mcp.callTool(FREEFALL_ID, 'freefall_task_status', { id }, undefined, ctx.signal));
+        try {
+          last = jsonOf(await mcp.callTool(FREEFALL_ID, 'freefall_task_status', { id }, undefined, ctx.signal));
+          misses = 0;
+        } catch (e) {
+          // One dropped status check is not the end of the task.
+          if (ctx.signal.aborted || ++misses >= 3) throw e;
+          continue;
+        }
         const outcome = last.outcome;
         if (outcome === null || outcome === undefined) continue;
+        settled = true;
         const notes = String(last.notes ?? last.summary ?? '').slice(0, 600);
         if (outcome === 'completed') return { status: 'ok', say: m === 'guide' ? `Showed the steps on screen (guide mode, nothing was clicked). ${notes}`.trim() : `Done in ${m} mode. ${notes}`.trim(), data: last };
         if (outcome === 'needs_input') return { status: 'not_possible', reason: `Freefall needs your input: ${notes || 'it stopped on a question'}` };
         return { status: 'not_possible', reason: `Freefall stopped without finishing (${String(outcome)}). ${notes}`.trim() };
       }
-      await mcp.callTool(FREEFALL_ID, 'freefall_stop', {}).catch(() => undefined);
       throw new Error('the task took longer than 4 minutes and was stopped');
+      } finally {
+        // Whatever went wrong here, nothing keeps clicking on the screen afterwards.
+        if (!settled) await mcp.callTool(FREEFALL_ID, 'freefall_stop', {}).catch(() => undefined);
+      }
     }
   } as import('./tools/types.js').ToolDef;
 }

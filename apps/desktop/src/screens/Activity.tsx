@@ -1,65 +1,103 @@
-import { useEffect, useMemo, useRef } from "react";
-import * as echarts from "echarts";
+import { useMemo, useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { client, type AuditEntry } from "../api";
-import { useRpc, useStatus } from "../hooks";
-import { Gate, Panel } from "../components/ui";
+import { Blank, Dot, Gate, Page, Section, type Tone } from "../components/Page";
+import { useOnline, useRpc } from "../hooks";
+import { sentence, toolWords } from "../words";
 
-function Hist({ d }: { d: AuditEntry[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const data = useMemo(() => {
-    const m = new Map<string, number>();
-    d.forEach((x) => m.set(x.action, (m.get(x.action) ?? 0) + 1));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-  }, [d]);
-  useEffect(() => {
-    if (!ref.current) return;
-    const c = echarts.init(ref.current);
-    c.setOption({
-      grid: { left: 36, right: 8, top: 10, bottom: 50 },
-      xAxis: { type: "category", data: data.map((x) => x[0]), axisLabel: { color: "#8fc4d6", rotate: 30, fontFamily: "JetBrains Mono, monospace" }, axisLine: { lineStyle: { color: "#1c5468" } } },
-      yAxis: { type: "value", minInterval: 1, axisLabel: { color: "#8fc4d6", fontFamily: "JetBrains Mono, monospace" }, splitLine: { lineStyle: { color: "#0f2f3f" } } },
-      series: [{ type: "bar", data: data.map((x) => x[1]), itemStyle: { color: "#39d5ff" }, barMaxWidth: 18 }],
-      animation: !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    });
-    const r = () => c.resize();
-    window.addEventListener("resize", r);
-    return () => {
-      window.removeEventListener("resize", r);
-      c.dispose();
-    };
-  }, [data]);
-  return <div ref={ref} className="chart" />;
+const TONE: Record<string, Tone> = { executed: "ok", approved: "ok", auto: "off", denied: "warn", failed: "bad" };
+const WORD: Record<string, string> = { executed: "Done", approved: "You allowed it", auto: "Allowed by rule", denied: "Not allowed", failed: "Failed" };
+
+/** Jini's own bookkeeping, not something it did for anyone. */
+const HOUSEKEEPING = new Set(["chat.reply", "info", "todo_write", "skill", "result_query"]);
+
+function dayOf(ts: number): string {
+  const d = new Date(ts);
+  const diff = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);
+  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
 }
 
 export function Activity() {
-  const r = useRpc(() => client.audit());
-  const s = useStatus();
+  const online = useOnline();
+  const [show, setShow] = useState("acts");
+  const r = useRpc(() => client.call<AuditEntry[]>("audit.list", { limit: 300 }));
   return (
-    <div className="stack">
-      <Panel title="Actions by type">
-        <Gate r={r} empty="No activity yet">{(d) => <Hist d={d} />}</Gate>
-      </Panel>
-      <Panel title="Audit log" right={<button className="btn" onClick={r.reload} disabled={s !== "connected"}>Refresh</button>}>
-        <Gate r={r} empty="No activity yet">
-          {(d) => (
-            <table className="tbl">
-              <thead>
-                <tr><th>Time</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
-              </thead>
-              <tbody>
-                {d.map((x) => (
-                  <tr key={x.id}>
-                    <td className="mono small">{typeof x.ts === "number" ? new Date(x.ts).toLocaleString() : x.ts}</td>
-                    <td className="mono">{x.actor ?? "—"}</td>
-                    <td className="mono accent">{x.action}</td>
-                    <td className="small"><div className="clamp-2" title={x.detail ?? ""}>{x.detail ?? ""}</div></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Gate>
-      </Panel>
-    </div>
+    <Page
+      title="Activity"
+      about="Every action Jini took or was refused"
+      actions={
+        <>
+          <SegmentedControl label="Show" size="sm" value={show} onChange={setShow}>
+            <SegmentedControlItem value="acts" label="Actions" />
+            <SegmentedControlItem value="bad" label="Problems" />
+            <SegmentedControlItem value="all" label="Everything" />
+          </SegmentedControl>
+          <Button label="Refresh" size="sm" variant="ghost" onClick={r.reload} isDisabled={!online} />
+        </>
+      }
+    >
+      <Gate r={r} empty={<Blank title="Nothing yet" hint="Actions show up here as they happen" />}>
+        {(d) => <Log all={d} show={show} />}
+      </Gate>
+    </Page>
+  );
+}
+
+function Log({ all, show }: { all: AuditEntry[]; show: string }) {
+  const list = useMemo(() => {
+    const quiet = (x: AuditEntry) => x.decision === "auto" || HOUSEKEEPING.has(x.action);
+    return all.filter((x) => (show === "all" ? true : show === "bad" ? x.decision === "failed" || x.decision === "denied" : !quiet(x)));
+  }, [all, show]);
+  const top = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const x of all) if (x.decision === "executed" && !HOUSEKEEPING.has(x.action)) m.set(x.action, (m.get(x.action) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [all]);
+  const days = useMemo(() => {
+    const m = new Map<string, AuditEntry[]>();
+    for (const x of list) {
+      const k = dayOf(Number(x.ts));
+      m.set(k, [...(m.get(k) ?? []), x]);
+    }
+    return [...m.entries()];
+  }, [list]);
+
+  return (
+    <>
+      {top.length > 1 && (
+        <Section title="Used most">
+          <ul className="ranked">
+            {top.map(([k, n]) => (
+              <li key={k}>
+                <span>{toolWords(k)}</span>
+                <i aria-hidden>
+                  <b style={{ transform: `scaleX(${n / top[0]![1]})` }} />
+                </i>
+                <small>{n}</small>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {!list.length && <Blank title={show === "bad" ? "No problems" : "No actions yet"} hint={show === "bad" ? "Nothing failed and nothing was refused" : "Only chat so far"} />}
+      {days.map(([day, xs]) => (
+        <Section key={day} title={day} flush>
+          <ol className="log-list">
+            {xs.map((x) => (
+              <li key={x.id}>
+                <time>{new Date(Number(x.ts)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+                <Dot tone={TONE[String(x.decision)] ?? "off"} />
+                <div>
+                  <strong>{toolWords(x.action)}</strong>
+                  {x.detail && <p>{sentence(x.detail)}</p>}
+                </div>
+                <small>{WORD[String(x.decision)] ?? String(x.decision ?? "")}</small>
+              </li>
+            ))}
+          </ol>
+        </Section>
+      ))}
+    </>
   );
 }

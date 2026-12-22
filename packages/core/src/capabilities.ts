@@ -393,7 +393,7 @@ export class CapabilityManager {
     for (const c of this.list()) {
       if (!c.mcp) continue;
       try {
-        this.mcp.add(c.mcp);
+        this.mcp.add({ ...c.mcp, authorized: ['jini'] });
         n++;
       } catch {
         continue;
@@ -747,7 +747,7 @@ export class CapabilityManager {
       this.log('deps', 'controlled', 'executed', `${id} dependencies installed with --ignore-scripts`);
     }
 
-    const cfg: McpServerConfig = { id: serverId, name: c.name, transport: 'stdio', command: process.execPath, args: [entry], cwd: pkgDir };
+    const cfg: McpServerConfig = { id: serverId, name: c.name, transport: 'stdio', command: process.execPath, args: [entry], cwd: pkgDir, authorized: ['jini'] };
     try {
       this.mcp.add(cfg);
       registered = true;
@@ -789,7 +789,7 @@ export class CapabilityManager {
     const denied = await this.gate(c, c.id, c.version, risk);
     if (denied) return { ok: false, id: c.id, stage: 'permission', denied: true, error: denied, risk };
     const serverId = safeId(c.name);
-    const cfg: McpServerConfig = { id: serverId, name: c.name, transport: 'http', url: url.toString() };
+    const cfg: McpServerConfig = { id: serverId, name: c.name, transport: 'http', url: url.toString(), authorized: ['jini'] };
     try {
       this.mcp.add(cfg);
     } catch (e) {
@@ -876,10 +876,7 @@ export class CapabilityManager {
   }
 
   private async gate(c: Candidate, id: string, version: string, risk: Risk): Promise<string | undefined> {
-    if (risk.level === 'low') {
-      this.log('permission', 'automatic', 'executed', `${id} low risk (${risk.score}); auto-approved`);
-      return undefined;
-    }
+    // New code always needs a yes. The score only decides how the question is worded.
     const what = c.kind === 'skill' ? 'skill' : c.kind === 'mcp-remote' ? 'remote MCP server' : 'MCP server package';
     const description =
       risk.level === 'high'

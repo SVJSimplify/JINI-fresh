@@ -6,10 +6,13 @@ Jini uses the following open-source software. Their licenses apply to those part
 |---|---|---|
 | [Vercel AI SDK](https://github.com/vercel/ai) (`ai`, `@ai-sdk/openai-compatible`, `@ai-sdk/anthropic`) | Model providers, tool calling, multi-step agent loop | Apache-2.0, Copyright 2023 Vercel, Inc. |
 | [OpenCode](https://github.com/sst/opencode), commit 2130f3a | Session/message/part storage layout and repeated-tool-call guard (`sessions.ts`, `agent.ts`); retry classification (`agent.ts`); wildcard permission rules (`permissions.ts`); plan mode; the `todo_write` tool description, copied verbatim from `packages/core/src/tool/todowrite.txt` (`agentkit.ts`) | MIT, Copyright (c) 2025 opencode |
-| [Cline SDK](https://github.com/cline/cline) (`@cline/agents`, `@cline/llms`, `@cline/shared` 0.2.3, npm) | Optional agent engine (Settings, Agent, Cline loop) in `cline-engine.ts`; compaction, helper-agent and plan/act designs followed in `agentkit.ts` | Apache-2.0, Copyright Cline Bot Inc. |
+| [Cline SDK](https://github.com/cline/cline) (`@cline/agents`, `@cline/llms`, `@cline/shared` 0.2.3, npm) | Optional agent engine (Settings, Engine) in `cline-engine.ts`; compaction, helper-agent and plan/act designs followed in `agentkit.ts` | Apache-2.0, Copyright Cline Bot Inc. |
 | [goose](https://github.com/block/goose), commit d7dcf76 | Recipe format read by routines (`agentkit.ts`) | Apache-2.0, Copyright Block, Inc. |
 | [Claude Code plugin format](https://code.claude.com/docs/en/plugins) | Plugin layout read by `plugins.ts` (plugin.json, skills, commands, agents, hooks, .mcp.json) so existing plugins work as they are | Format compatibility only, no code copied |
-| [unslop](https://heydamir.design/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | Design method behind the UI pass; its direction is recorded in `apps/desktop/src/magic.css` | CC BY 4.0 |
+| [unslop](https://heydamir.design/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | Design method behind the UI pass; its direction is recorded in `apps/desktop/src/app.css` | CC BY 4.0 |
+| [Astryx](https://github.com/facebook/astryx) (`@astryxdesign/core`) with [StyleX](https://github.com/facebook/stylex) | Desktop interface components, themed in `apps/desktop/src/theme.ts` | MIT, Copyright (c) Meta Platforms, Inc. and affiliates |
+| [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
+| [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
 | [Zod](https://github.com/colinhacks/zod) | Tool argument schemas and validation | MIT |
 | [Freefall for Windows](https://github.com/ELEVENCROWN9350/freefall) (port of [Freefall](https://github.com/walidboulanouar/freefall)), built from commit 31a00bb and shipped as `resources/freefall/Freefall.exe` | Screen and app control (observe, act, point, guide) through its MCP server; its LICENSE ships alongside it | MIT, Copyright (c) 2026 Walid Boulanouar & Freefall contributors |
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk) | MCP server connections | MIT |

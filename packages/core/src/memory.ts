@@ -173,11 +173,19 @@ export class MemoryGraph {
   }
 
   private recallRaw(query: string): Row[] {
-    const terms = query.match(/[\p{L}\p{N}_]{2,}/gu)?.map((x) => `"${x}"`).join(' AND ');
+    // Filler words are dropped, so "that I like coffee" finds the coffee fact and "user" alone finds nothing.
+    const terms = query
+      .toLowerCase()
+      .match(/[\p{L}\p{N}_]{2,}/gu)
+      ?.filter((x) => !FILLER.has(x))
+      .map((x) => `"${x.length > 4 ? x.replace(/(ing|es|s)$/, '') : x}"*`)
+      .join(' AND ');
     if (!terms) return [];
     return this.db.prepare('SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.id WHERE facts_fts MATCH ? AND f.invalid_at IS NULL').all(terms) as Row[];
   }
 }
+
+const FILLER = new Set('user users me my mine myself we our us you your the an and or of to in on at for is are was were be been am do does did have has had that this these those it its about anything everything fact facts thing things please forget remember like likes liked love loves prefer prefers want wants said told know'.split(' '));
 
 function rank(l: Layer): number {
   return l === 'core' ? 2 : l === 'episodic' ? 1 : 0;
@@ -220,7 +228,7 @@ export function memoryTools(mem: MemoryGraph): ToolDef[] {
       risk: 'automatic',
       async run({ query, limit }) {
         const facts = mem.recall(query, limit);
-        return facts.length ? ok(`Found ${facts.length} facts.`, facts.map((f) => ({ fact: `${f.subject} ${f.predicate} ${f.object}`, layer: f.layer }))) : notPossible(`Nothing in memory about "${query}".`);
+        return facts.length ? ok(`Found ${facts.length} facts.`, facts.map((f) => ({ fact: `${f.subject} ${f.predicate} ${f.object}`, layer: f.layer }))) : ok(`Nothing in memory about "${query}".`, []);
       }
     }),
     defineTool({

@@ -33,7 +33,8 @@ export function useUpdater(): UpdaterApi {
         setState({ kind: "available", version: found.version, notes: found.body ?? "" });
       }
     } catch (e) {
-      setState({ kind: "error", message: `Update check failed: ${errText(e)}` });
+      // Being offline at launch is normal and not worth a banner. Install errors are shown.
+      console.warn(`Update check failed: ${errText(e)}`);
     }
   }, []);
 

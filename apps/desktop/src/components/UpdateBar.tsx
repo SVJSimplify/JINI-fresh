@@ -1,69 +1,26 @@
-import type { CSSProperties } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Button } from "@astryxdesign/core/Button";
 import { useUpdater } from "../update";
-
-const bar: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 12,
-  padding: "8px 14px",
-  background: "rgba(0, 229, 255, 0.12)",
-  borderBottom: "1px solid rgba(0, 229, 255, 0.4)",
-  fontFamily: "'JetBrains Mono', monospace",
-  fontSize: 13,
-  color: "#d8f7ff"
-};
-
-const button: CSSProperties = {
-  marginLeft: "auto",
-  padding: "4px 12px",
-  background: "transparent",
-  color: "#00e5ff",
-  border: "1px solid #00e5ff",
-  cursor: "pointer",
-  fontFamily: "inherit",
-  fontSize: 12,
-  letterSpacing: "0.08em"
-};
+import { ease } from "./Page";
 
 export function UpdateBar() {
   const { state, install, dismiss } = useUpdater();
-
-  if (state.kind === "idle") return null;
-
-  if (state.kind === "available") {
-    return (
-      <div role="status" style={bar}>
-        <span>Jini v{state.version} available</span>
-        <button type="button" style={button} onClick={() => install()}>
-          Update now
-        </button>
-      </div>
-    );
-  }
-
-  if (state.kind === "downloading") {
-    const progress = state.percent === null ? "..." : `${state.percent}%`;
-    return (
-      <div role="status" style={bar}>
-        <span>Downloading Jini v{state.version} {progress}</span>
-      </div>
-    );
-  }
-
-  if (state.kind === "installing") {
-    return (
-      <div role="status" style={bar}>
-        <span>Installing Jini v{state.version} and restarting</span>
-      </div>
-    );
-  }
-
+  const pct = state.kind === "downloading" ? state.percent : null;
   return (
-    <div role="alert" style={bar}>
-      <span>{state.message}</span>
-      <button type="button" style={button} onClick={() => dismiss()}>
-        Dismiss
-      </button>
-    </div>
+    <AnimatePresence>
+      {state.kind !== "idle" && (
+        <motion.div className="update" role={state.kind === "error" ? "alert" : "status"} initial={{ y: "-100%" }} animate={{ y: 0 }} exit={{ y: "-100%" }} transition={{ duration: 0.3, ease }}>
+          <span>
+            {state.kind === "available" && `Jini ${state.version} is ready to install`}
+            {state.kind === "downloading" && `Downloading Jini ${state.version}${pct === null ? "" : `, ${pct}%`}`}
+            {state.kind === "installing" && `Installing Jini ${state.version}. It will reopen by itself`}
+            {state.kind === "error" && state.message}
+          </span>
+          {state.kind === "available" && <Button label="Update now" size="sm" variant="primary" onClick={install} />}
+          {(state.kind === "available" || state.kind === "error") && <Button label={state.kind === "error" ? "Close" : "Later"} size="sm" variant="ghost" onClick={dismiss} />}
+          {pct !== null && <i style={{ transform: `scaleX(${pct / 100})` }} />}
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

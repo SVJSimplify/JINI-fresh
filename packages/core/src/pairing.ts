@@ -363,13 +363,27 @@ export class Pairing {
   }
 
   init(): void {
+    if (!this.tunnel || !this.devs.length) return this.reopen();
+    // Phones paired earlier need the relay again after a restart. Its port is only known once
+    // it listens, so rooms are opened after that, not before.
+    void this.tunnel.start().then(
+      () => this.reopen(),
+      (e: Error) => this.broker.audit('pairing', 'pairing.resume', 'controlled', 'failed', e.message)
+    );
+  }
+
+  private reopen(): void {
+    if (this.stopped) return;
     for (const d of this.devs) {
       const auth = unb64u(d.auth, 32);
       if (auth && !this.conns.has(d.room)) this.open(d.room, this.tunnel ? this.tunnel.localUrl : d.relay, auth);
     }
   }
 
+  private stopped = false;
+
   close(): void {
+    this.stopped = true;
     for (const p of this.pending.values()) clearTimeout(p.timer);
     this.pending.clear();
     for (const c of [...this.conns.values()]) this.shut(c, 1000, 'shutdown');
@@ -388,10 +402,12 @@ export class Pairing {
     for (const c of this.conns.values()) if (c.session) this.sendEncrypted(c, message);
   }
 
-  async start(): Promise<{ qr: string; expiresAt: number }> {
+  /** `confirmed` is set when the person pressed the button on this PC, which is already a yes. */
+  async start(confirmed = false): Promise<{ qr: string; expiresAt: number }> {
     const fixed = this.tunnel ? undefined : this.relayBase();
-    const d = await this.broker.request({ type: 'pairing.start', description: this.tunnel ? 'pair a new phone with this desktop through a temporary Cloudflare tunnel' : 'pair a new phone with this desktop through the relay', params: {} }, 'pairing');
+    const d = confirmed ? { approved: true, reason: '' } : await this.broker.request({ type: 'pairing.start', description: this.tunnel ? 'pair a new phone with this desktop through a temporary Cloudflare tunnel' : 'pair a new phone with this desktop through the relay', params: {} }, 'pairing');
     if (!d.approved) throw new Error(`pairing not approved: ${d.reason}`);
+    if (confirmed) this.broker.audit('user', 'pairing.start', 'controlled', 'executed', 'showed a pairing code');
     let relay: string;
     let local: string;
     if (this.tunnel) {

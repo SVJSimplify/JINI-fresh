@@ -78,6 +78,20 @@ fn resolve(app: &tauri::App) -> Option<Launch> {
     })
 }
 
+/// Core errors go to core.log in the data folder, so a failed start can be explained.
+fn log_file(data: &std::path::Path) -> Stdio {
+    let path = data.join("core.log");
+    let big = std::fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false);
+    std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!big)
+        .truncate(big)
+        .open(path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null())
+}
+
 fn spawn_once(core: &Core, l: &Launch) -> bool {
     let mut cmd = Command::new(&l.node);
     if let Some(e) = &l.ext {
@@ -86,7 +100,7 @@ fn spawn_once(core: &Core, l: &Launch) -> bool {
     if let Some(c) = &l.cf {
         cmd.env("JINI_CLOUDFLARED", c);
     }
-    cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).current_dir(&l.data).stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null());
+    cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).current_dir(&l.data).stdout(Stdio::piped()).stderr(log_file(&l.data)).stdin(Stdio::piped()).env("JINI_PARENT_PIPE", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -139,6 +153,10 @@ fn supervise(core: Core, launch: Launch) {
                 };
                 if done {
                     *g = None;
+                    // The old token is dead. Say so, or the window keeps trying it.
+                    if let Ok(mut t) = core.token.lock() {
+                        *t = None;
+                    }
                     break;
                 }
             }
@@ -154,6 +172,14 @@ fn kill(core: &Core) {
     }
     if let Ok(mut g) = core.child.lock() {
         if let Some(mut c) = g.take() {
+            // Closing stdin asks the core to stop its tunnel and servers. Force it only if it stalls.
+            drop(c.stdin.take());
+            for _ in 0..30 {
+                if !matches!(c.try_wait(), Ok(None)) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
             let _ = c.kill();
             let _ = c.wait();
         }
@@ -165,6 +191,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(core.clone())
         .invoke_handler(tauri::generate_handler![core_token, core_paths])
         .setup(|app| {

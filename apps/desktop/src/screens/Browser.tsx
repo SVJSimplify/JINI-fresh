@@ -1,127 +1,74 @@
 import { useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
+import { useToast } from "@astryxdesign/core/Toast";
 import { client } from "../api";
-import { useCoreEvent, useRpc, useStatus } from "../hooks";
-import { Empty, Offline, Panel } from "../components/ui";
-
-function Bridge({ token, port }: { token: string; port?: number }) {
-  const [show, setShow] = useState(false);
-  const [note, setNote] = useState("");
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(token);
-      setNote("Copied");
-    } catch {
-      setNote("COPY BLOCKED. SELECT AND COPY MANUALLY.");
-    }
-  };
-  return (
-    <div className="stack tight">
-      <div className="row">
-        <code className="tok mono" aria-label="Bridge token">
-          {show ? token : "•".repeat(Math.min(32, token.length))}
-        </code>
-        <button className="btn" onClick={() => setShow(!show)} aria-pressed={show}>
-          {show ? "Hide" : "Reveal"}
-        </button>
-        <button className="btn" onClick={() => void copy()}>
-          Copy
-        </button>
-      </div>
-      {port !== undefined && <div className="mono small dim">BRIDGE PORT {port}</div>}
-      {note && (
-        <div className="mono small amber" role="status">
-          {note}
-        </div>
-      )}
-    </div>
-  );
-}
+import { Blank, Dot, Offline, Page, Rows, RowText, Section, Waiting } from "../components/Page";
+import { useCoreEvent, useOnline, useRpc } from "../hooks";
 
 export function BrowserScreen() {
-  const s = useStatus();
+  const online = useOnline();
   const r = useRpc(() => client.browserStatus());
   useCoreEvent((e) => {
     if (e.type === "browser.status") r.reload();
   });
   const d = r.data;
-
   return (
-    <div className="stack">
-      <Panel
-        title="Browser bridge"
-        right={
-          <button className="btn" onClick={r.reload} disabled={s !== "connected"}>
-            Refresh
-          </button>
-        }
-      >
-        {s !== "connected" ? (
-          <Offline />
-        ) : r.err ? (
-          <Empty tone="red" text="Request failed" hint={r.err} />
-        ) : !d ? (
-          <Empty text="Loading…" />
-        ) : (
-          <div className="kv">
-            <span className="dim mono small">Extension</span>
-            <span className={`mono ${d.connected ? "cy" : "amber"}`}>{d.connected ? "Connected" : "NOT CONNECTED"}</span>
-            <span className="dim mono small">Open tabs</span>
-            <span className="mono">{d.tabs.length}</span>
-          </div>
-        )}
-      </Panel>
+    <Page title="Browser" about="Lets Jini read and use pages it opened in your own browser" actions={online && d && <Dot tone={d.connected ? "live" : "off"}>{d.connected ? "Connected" : "Not connected"}</Dot>}>
+      {!online ? (
+        <Offline />
+      ) : r.err ? (
+        <Blank tone="bad" title="That didn't load" hint={r.err} action={<Button label="Try again" size="sm" onClick={r.reload} />} />
+      ) : !d ? (
+        <Waiting />
+      ) : d.connected ? (
+        <Section title="Tabs Jini opened" about="It cannot see your other tabs" flush>
+          {d.tabs.length ? <Rows items={d.tabs} id={(t) => String(t.id)}>{(t) => <RowText title={t.title || "Untitled"} meta={t.url} />}</Rows> : <Blank title="No tabs yet" hint="Ask Jini to open a page" />}
+        </Section>
+      ) : (
+        <Setup token={d.bridgeToken} dir={d.extensionDir} />
+      )}
+    </Page>
+  );
+}
 
-      <Panel title="Tabs">
-        {s !== "connected" ? (
-          <Offline />
-        ) : !d ? (
-          <Empty text={r.err ? "Tabs unavailable" : "Loading…"} />
-        ) : !d.connected ? (
-          <Empty text="Bridge not connected" hint="Load the extension below and paste the bridge token. Tabs appear here once it connects." />
-        ) : d.tabs.length === 0 ? (
-          <Empty text="NO TABS REPORTED" />
-        ) : (
-          <div className="tblw">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>URL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.tabs.map((t) => (
-                  <tr key={String(t.id)}>
-                    <td>{t.title || "(untitled)"}</td>
-                    <td className="mono small brk">{t.url}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
-
-      <Panel title="Bridge token">
-        {s !== "connected" ? (
-          <Offline />
-        ) : d?.bridgeToken ? (
-          <Bridge token={d.bridgeToken} port={d.bridgePort} />
-        ) : (
-          <Empty text="Token not reported" hint="The core did not include a bridge token in its status. Read it from the core configuration." />
-        )}
-      </Panel>
-
-      <Panel title="Load the extension">
-        <ol className="steps">
-          <li>Open your Chromium browser and go to <code className="mono">chrome://extensions</code>.</li>
-          <li>Switch on <b>Developer mode</b>.</li>
-          <li>Choose <b>Load unpacked</b> and select the Jini browser bridge extension folder{d?.extensionDir ? <>: <code className="mono">{d.extensionDir}</code></> : " from your Jini install"}.</li>
-          <li>Open the extension popup and paste the bridge token shown above.</li>
-          <li>Return here. The extension status turns CONNECTED and your tabs are listed.</li>
-        </ol>
-        <p className="dim small">Actions that drive pages are routed through the permission broker and need your approval.</p>
-      </Panel>
-    </div>
+function Setup({ token, dir }: { token?: string; dir?: string | null }) {
+  const toast = useToast();
+  const [show, setShow] = useState(false);
+  const copy = (v: string, what: string) =>
+    navigator.clipboard.writeText(v).then(
+      () => toast({ body: `${what} copied` }),
+      () => (setShow(true), toast({ body: "Copying is blocked here. Select the text and copy it", type: "error", isAutoHide: true }))
+    );
+  return (
+    <Section title="Set it up once" about="Works in Chrome, Edge, Brave and other Chromium browsers">
+      <ol className="how">
+        <li>
+          <p>
+            Open <code>chrome://extensions</code> and switch on Developer mode
+          </p>
+          <Button label="Copy address" size="sm" onClick={() => void copy("chrome://extensions", "Address")} />
+        </li>
+        <li>
+          <p>Choose Load unpacked and pick this folder{dir ? "" : ": browser-extension, inside Jini's install folder"}</p>
+          {dir && (
+            <>
+              <code className="how-long">{dir}</code>
+              <Button label="Copy folder" size="sm" onClick={() => void copy(dir, "Folder")} />
+            </>
+          )}
+        </li>
+        <li>
+          <p>Click the Jini icon in the browser and paste this token</p>
+          {token && (
+            <>
+              <code className="how-long">{show ? token : "•".repeat(28)}</code>
+              <Button label={show ? "Hide" : "Show"} size="sm" variant="ghost" onClick={() => setShow(!show)} />
+              <Button label="Copy token" size="sm" onClick={() => void copy(token, "Token")} />
+            </>
+          )}
+        </li>
+      </ol>
+      <p className="hush">This page changes by itself once the browser connects</p>
+    </Section>
   );
 }
