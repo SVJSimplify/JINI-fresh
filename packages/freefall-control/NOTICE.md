@@ -14,6 +14,6 @@ This folder is a cut-down and modified version of **Freefall**, used under the M
 The AI planner and its providers, voice, the app and overlay, accounts, updates, telemetry and the MCP server.
 
 ## Added for Jini
-Step runner and before/after report (`control.py`), Windows text recognition for apps that describe nothing (`words.py`) and the line protocol (`__main__.py`).
+Step runner and before/after report (`control.py`), Windows text recognition for apps that describe nothing (`words.py`), taking a photo (`camera.py`), what is playing (`media.py`) and the line protocol (`__main__.py`).
 
 This is not an official Freefall release and its authors do not endorse it.

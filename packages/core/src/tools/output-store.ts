@@ -4,9 +4,9 @@ import { z } from 'zod/v4';
 import { defineTool, notPossible, ok, type ToolDef } from './types.js';
 
 /** Outputs larger than this are stored and replaced by a short reference. */
-export const OFFLOAD_THRESHOLD = 1500;
+export const OFFLOAD_THRESHOLD = 4000;
 const CHUNK = 800;
-const PREVIEW = 300;
+const PREVIEW = 1500;
 const KEEP_DAYS = 7;
 
 export interface OffloadedRef {
@@ -19,7 +19,7 @@ export interface OffloadedRef {
 
 /**
  * Keeps large tool outputs out of the model's context. The full text goes into SQLite
- * (chunked, full-text indexed); the model gets a ~400-byte reference and can pull
+ * (chunked, full-text indexed); the model gets the first part with a reference and can pull
  * the parts it needs with the result_query tool.
  */
 export class ToolOutputStore {

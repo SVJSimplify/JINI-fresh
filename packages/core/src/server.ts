@@ -139,6 +139,26 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'look' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'memory.list': () => jini.memory.list(),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
+    // The Memory screen. On the PC only: phones are not on the list of methods below.
+    'fabric.map': () => {
+      jini.syncFabric();
+      return { ...jini.fabric.map(), counts: jini.fabric.counts(), learning: jini.learningOn() };
+    },
+    'fabric.about': (p) => jini.fabric.about(need(p.id, 'id')),
+    'fabric.search': (p) => jini.lookUp(need(p.query, 'query')),
+    'fabric.forget': (p) => jini.fabric.forget(need(p.id, 'id')),
+    'fabric.setNote': (p) => jini.fabric.setNote(need(p.id, 'id'), String(p.note ?? '')),
+    'memory.forgetOne': (p) => jini.memory.forgetOne(need(p.id, 'id')),
+    'memory.setLearning': (p) => {
+      jini.setLearning(p.on === true);
+      return { learning: jini.learningOn() };
+    },
+    'search.get': () => ({ exa: maskKey(jini.searchKeys().exa ?? ''), parallel: maskKey(jini.searchKeys().parallel ?? '') }),
+    'search.set': (p) => {
+      if (p.service !== 'exa' && p.service !== 'parallel') throw new Error('service must be exa or parallel');
+      jini.setSearchKey(p.service, String(p.key ?? ''));
+      return { exa: maskKey(jini.searchKeys().exa ?? ''), parallel: maskKey(jini.searchKeys().parallel ?? '') };
+    },
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
     'sessions.get': (p) => {
       const session = jini.sessions.get(need(p.id, 'id'));

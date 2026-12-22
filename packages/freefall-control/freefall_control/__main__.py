@@ -55,6 +55,18 @@ def main() -> None:
                 r = control.check(**p)
             elif op == "act":
                 r = control.act(**p)
+            elif op == "camera":
+                from .camera import cameras
+
+                r = cameras()
+            elif op == "photo":
+                from .camera import photo
+
+                r = photo(**p)
+            elif op == "media":
+                from .media import playing
+
+                r = playing(**p)
             else:
                 raise Problem(f"unknown request {op}")
             say(dict(id=rid, ok=True, result=r))

@@ -38,6 +38,8 @@ export type DesktopResult = { ok: true; result: unknown } | { ok: false; error: 
 export interface DesktopApp {
   name: string;
   path: string;
+  /** What to start to open it: a Start menu shortcut, or a store app's address. */
+  launch?: string;
 }
 
 export interface DesktopWindow {
@@ -284,7 +286,7 @@ function Get-Apps {
 
 function Cmd-Apps {
   $out = New-Object System.Collections.Generic.List[object]
-  foreach ($a in (Get-Apps)) { $out.Add(@{ name = $a.name; path = $a.path }) }
+  foreach ($a in (Get-Apps)) { $out.Add(@{ name = $a.name; path = $a.path; launch = $a.launch }) }
   return @{ apps = $out.ToArray() }
 }
 
