@@ -58,7 +58,7 @@ describe('plans', () => {
   });
 
   it('what a model writes is checked: filler goes, order holds, unknown workers become Jini, a last look is added', () => {
-    const d = readPlan(`Sure! \`\`\`json\n${JSON.stringify({ goal: 'Trip', steps: [{ do: 'Understand the request' }, { do: '1. find hotels', who: 'scout', why: 'it does travel', after: [1, 9] }, { do: 'Compare prices', who: 'Nobody', after: [2] }, { do: 'compare prices' }], check: 'Check that a hotel is named' })}\n\`\`\``, 'x', [{ name: 'Scout', job: 'travel' }]);
+    const d = readPlan(`Sure! \`\`\`json\n${JSON.stringify({ goal: 'Trip', steps: [{ do: 'Understand the request' }, { do: '1. find hotels', who: 'scout', why: 'it does travel', after: [1, 9] }, { do: 'Compare prices', who: 'Nobody', after: [2] }, { do: 'compare prices' }, { do: 'Present the plan to the user' }], check: 'Check that a hotel is named' })}\n\`\`\``, 'x', [{ name: 'Scout', job: 'travel' }]);
     if (!d || d === 'broken') throw new Error('no plan');
     expect(d.steps.map((s) => [s.id, s.text, s.who, s.needs])).toEqual([['s1', 'Find hotels', 'Scout', []], ['s2', 'Compare prices', 'Jini', ['s1']], ['check', 'Check: a hotel is named', 'Jini', ['s1', 's2']]]);
     expect(d.steps[0]!.why).toBe('it does travel');

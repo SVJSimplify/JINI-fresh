@@ -139,6 +139,12 @@ export class SessionStore {
     });
   }
 
+  /** What the user wrote lately, in all chats, newest first. */
+  said(limit = 400): { text: string; at: number }[] {
+    const rows = this.db.prepare("SELECT created, data FROM messages WHERE role = 'user' ORDER BY created DESC LIMIT ?").all(limit) as { created: number; data: string }[];
+    return rows.map((r) => ({ at: r.created, text: (JSON.parse(r.data) as { parts: MessagePart[] }).parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n') }));
+  }
+
   /** The rolling summary of older turns, written by compaction, and the last message it covers. */
   summary(sessionId: string): { upto: string; text: string } | undefined {
     return this.db.prepare('SELECT upto, text FROM summaries WHERE session_id = ?').get(sessionId) as { upto: string; text: string } | undefined;

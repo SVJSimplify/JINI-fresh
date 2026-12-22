@@ -41,7 +41,7 @@ export interface Worker {
 
 const GO_ON = /^(sure|yes|yeah|yep|yup|ok|okay|k|fine|great|perfect|alright|right|go( ahead)?|go on|do (it|that|so)|please( do)?|continue|carry on|keep going|proceed|sounds good|that'?s? (fine|good|right)|no|nope|not now|stop|cancel|never ?mind|thanks|thank you|thx|cool|nice|good|haan|ha|theek hai|accha)\b[\s,.!]*(please|then|thanks|jini|genie|go ahead|do it|do that|continue)?[\s.!]*$/i;
 const VERB = /\b(open|play|find|search|look up|look for|compare|write|make|create|build|send|email|message|book|plan|organi[sz]e|research|summari[sz]e|download|install|check|read|remind|fix|test|set up|rename|move|convert|collect|gather|track|schedule|draft|prepare|list|sort|translate|calculate|save|update|buy|order|post|clean|copy|investigate|analy[sz]e|design|review|get|put|add|tell|show)\b/gi;
-const BIG = /\b(research|compare|organi[sz]e|build|prepare|set up|investigate|analy[sz]e|plan (a|an|my|the|out|for)|find (me )?(the )?(best|cheapest|three|3|five|5|some|a few)|step by step|in detail|report|itinerary)\b/i;
+const BIG = /\b(research|compare|organi[sz]e|build|prepare|set up|find out|which (of|one)|investigate|analy[sz]e|plan (a|an|my|the|out|for)|find (me )?(the )?(best|cheapest|three|3|five|5|some|a few)|step by step|in detail|report|itinerary)\b/i;
 const JOIN = /(\band then\b|\bthen\b|\bafter (that|this)\b|\bafterwards\b|\bfinally\b|\bfirst\b|\band\b|[,;\n])/gi;
 
 /** "Sure" and "yes" go on with what is there. They never start or name anything. */
@@ -69,13 +69,14 @@ Answer with one JSON object and nothing else:
 
 Rules:
 - If one or two quick actions are enough, or it is a question or a chat, answer {"simple": true}.
-- 2 to 6 steps. Each step is something real to do, not "understand the request" or "think". Name the thing it is about.
+- 2 to 6 steps, as few as it takes. The result is told to the user by itself, so that is not a step. Each step is something real to do, not "understand the request" or "think". Name the thing it is about.
 - "after" lists the numbers of earlier steps whose results this one needs. Steps that do not need each other have an empty list.
 - "who" is one name from the list of workers. Use another worker than Jini only when the step fits its job, and say why in a few words.
 - Never add anything the user did not ask for: no buying, sending or deleting unless they said so.
 - Write in the user's language, with no technical words and no names of tools.`;
 
 const FILLER = /^(understand|clarify|think|analy[sz]e (the |your )?(request|question)|parse|interpret|confirm (the )?(request|requirements)|identify (the )?(user'?s? )?(needs|request))\b/i;
+const TELLING = /^(present|share|deliver|show|give|send|report|tell|communicate|provide)\b.*\b(to|with) (the )?user\b/i;
 const CHECKING = /^(check|verify|make sure|confirm|double.?check|review)\b.*\b(goal|everything|result|all (steps|done)|completed?|worked)\b/i;
 
 export interface PlanContext {
@@ -119,7 +120,7 @@ export function readPlan(text: string, request: string, workers: Worker[]): Draf
     const s = (raw && typeof raw === 'object' ? raw : { do: raw }) as Record<string, unknown>;
     const what = say(s.do ?? s.step ?? s.text ?? s.task, 200);
     const key = what.toLowerCase();
-    if (what.length < 4 || seen.has(key) || FILLER.test(what) || CHECKING.test(what)) return;
+    if (what.length < 4 || seen.has(key) || FILLER.test(what) || CHECKING.test(what) || TELLING.test(what)) return;
     seen.add(key);
     const want = say(s.who, 60).toLowerCase();
     const worker = workers.find((w) => w.name.toLowerCase() === want) ?? workers.find((w) => want.length > 2 && w.name.toLowerCase().includes(want));

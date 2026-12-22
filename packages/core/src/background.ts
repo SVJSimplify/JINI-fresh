@@ -58,7 +58,7 @@ export interface Host {
   coder(name: string): { id: string; name: string } | undefined;
   code(id: string, folder: string, task: string, job: Job, step: Step, signal: AbortSignal): Promise<{ status: string; result: string }>;
   hooks(sessionId?: string): Pick<ToolHooks, 'beforeCall' | 'onFinish'>;
-  planContext(signal: AbortSignal): PlanContext;
+  planContext(signal: AbortSignal, request: string): PlanContext;
   looksOnly(tool: string): boolean;
   /** Seconds since the mouse or keyboard was used, or undefined when that cannot be known. */
   idle(): Promise<number | undefined>;
@@ -260,14 +260,16 @@ export class Worksite implements JobWork {
     const model = await this.host.model();
     if (!model) return null;
     const said = job.notes.length ? `\nThe user said later:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '';
-    return newSteps(model, { goal: job.goal, request: `${job.request}${said}`, steps: job.steps }, why, this.host.planContext(signal));
+    return newSteps(model, { goal: job.goal, request: `${job.request}${said}`, steps: job.steps }, why, this.host.planContext(signal, job.request));
   }
 }
 
-export const workersOf = (agents: { name: string; role: string }[], coders: { name: string; signedIn?: boolean; installed: boolean }[]): Worker[] => [
-  ...agents.map((a) => ({ name: a.name, job: a.role })),
-  ...coders.filter((c) => c.installed && c.signedIn !== false).map((c) => ({ name: c.name, job: 'a coding agent: writes, changes, tests and explains code in a project folder' }))
-];
+type Record = { good: number; all: number; minutes: number } | undefined;
+/** Whoever fails most of the time is not offered any more. The others show how they did. */
+export const workersOf = (agents: { name: string; role: string; record?: Record }[], coders: { name: string; signedIn?: boolean; installed: boolean; record?: Record }[]): Worker[] =>
+  [...agents.map((a) => ({ name: a.name, job: a.role, record: a.record })), ...coders.filter((c) => c.installed && c.signedIn !== false).map((c) => ({ name: c.name, job: 'a coding agent: writes, changes, tests and explains code in a project folder', record: c.record }))]
+    .filter((w) => !w.record || w.record.good / w.record.all >= 0.4)
+    .map(({ name, job, record: r }) => ({ name, job: r ? `${job} (so far ${r.good} of ${r.all} worked, about ${r.minutes} min each)` : job }));
 
 /** What the conversation can do about work in the background. */
 export function jobTool(o: { jobs: () => Jobs; begin(goal: string, sessionId?: string): Promise<Job>; goAhead(id: string): void }): ToolDef {

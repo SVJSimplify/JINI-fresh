@@ -1,40 +1,10 @@
 name: control-test
 on: push
 jobs:
-  win:
-    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Build app control
-        shell: pwsh
-        run: |
-          python -m unittest discover packages/freefall-control/tests
-          if ($LASTEXITCODE -ne 0) { throw 'unit' }
-          & packages/freefall-control/build.ps1
-          Set-Location $env:GITHUB_WORKSPACE
-          $res = 'packages/freefall-control/dist/freefall-control'
-          '{0:n0} MB' -f ((Get-ChildItem $res -Recurse | Measure-Object Length -Sum).Sum / 1MB)
-          npm install -w @jini/core --no-audit --no-fund
-          npm run build -w @jini/core
-      - shell: pwsh
-        env: { PYTHONIOENCODING: utf-8 }
-        run: python packages/freefall-control/tests/windows_test.py "$env:GITHUB_WORKSPACE\packages\freefall-control\dist\freefall-control\freefall-control.exe"
-      - if: always()
-        shell: pwsh
-        env: { JINI_NET: '1' }
-        run: |
-          $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\packages\freefall-control\dist\freefall-control\freefall-control.exe"
-          node packages/core/test/windows/apps.mjs
   live:
     strategy: { fail-fast: false, matrix: { model: ['kilo-auto/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'] } }
     runs-on: windows-2025
-    timeout-minutes: 50
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

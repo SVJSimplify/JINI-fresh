@@ -130,7 +130,7 @@ describe('agent loop', () => {
   });
 
   it('marks denied tools as denied and keeps going', async () => {
-    const { model } = scripted([[call('schedule_task', { task: 'stretch', schedule: { kind: 'every', minutes: 60 }, notify_only: true })], [say('You declined the reminder.')]]);
+    const { model } = scripted([[call('schedule_task', { task: 'stretch', schedule: { kind: 'every', minutes: 60 }, notify_only: false })], [say('You declined the reminder.')]]);
     const { j } = makeJini(model, false);
     const r = await j.handle('remind me to stretch hourly');
     expect(r.goal.plan[0]).toMatchObject({ status: 'denied', outcome: 'denied' });

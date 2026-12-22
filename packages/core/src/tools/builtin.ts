@@ -35,6 +35,7 @@ export interface BuiltinDeps {
   /** Whether a video link came from the user or a search, rather than out of the model's head. */
   videoKnown?(id: string, sessionId?: string): boolean;
   mayPress?(): boolean;
+  onScheduled?(id: string, ctx: { actor: string; sessionId?: string }): void;
   onAgentCreated?(e: unknown): void;
   onAgentRemoved?(id: string): void;
 }
@@ -373,14 +374,14 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
     defineTool({
       name: 'schedule_task',
       summary: 'Create a reminder or automation, once or repeating.',
-      doc: 'schedule.kind "daily" runs at hour:minute local time; "weekly" runs at hour:minute on the given days (0 = Sunday, 6 = Saturday); "every" runs every N minutes; "once" runs one time, in_minutes from now. Set notify_only for plain reminders ("remind me to drink water"). Automations cannot create other automations.',
+      doc: 'schedule.kind "daily" runs at hour:minute local time; "weekly" runs at hour:minute on the given days (0 = Sunday, 6 = Saturday); "every" runs every N minutes; "once" runs one time: give at for a date ("2027-01-05 08:00"), or in_minutes from now. Set notify_only for plain reminders ("remind me to drink water"). Automations cannot create other automations.',
       args: z.object({
         task: z.string().min(1).max(500).describe('What to do or what to remind about'),
         schedule: z.discriminatedUnion('kind', [
           z.object({ kind: z.literal('daily'), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) }),
           z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1).max(7), hour: z.number().int().min(0).max(23), minute: z.number().int().min(0).max(59).default(0) }),
           z.object({ kind: z.literal('every'), minutes: z.number().int().min(1).max(10080) }),
-          z.object({ kind: z.literal('once'), in_minutes: z.number().int().min(1).max(525600) })
+          z.object({ kind: z.literal('once'), at: z.string().regex(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/).optional().describe('Local date and time, like 2027-01-05 08:00'), in_minutes: z.number().int().min(1).max(525600).optional() })
         ]),
         notify_only: z.boolean().default(false)
       }).strict(),
@@ -389,13 +390,16 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         { say: 'remind me every Friday at 5 to send the report', call: { task: 'Send the report', schedule: { kind: 'weekly', days: [5], hour: 17, minute: 0 }, notify_only: true } },
         { say: 'every morning at 8 summarize tech news', call: { task: 'Summarize today\'s tech news', schedule: { kind: 'daily', hour: 8, minute: 0 } } }
       ],
-      risk: 'controlled',
+      // A reminder only says something. Work that runs by itself later is asked about.
+      risk: ({ notify_only }) => (notify_only ? 'automatic' : 'controlled'),
       async run({ task, schedule, notify_only }, ctx) {
         if (ctx.origin === 'automation') return notPossible('Automations cannot create other automations.');
         const sched: Schedule =
-          schedule.kind === 'every' ? { kind: 'interval', ms: schedule.minutes * 60000 } : schedule.kind === 'once' ? { kind: 'once', at: Date.now() + schedule.in_minutes * 60000 } : schedule;
+          schedule.kind === 'every' ? { kind: 'interval', ms: schedule.minutes * 60000 } : schedule.kind === 'once' ? { kind: 'once', at: schedule.at ? new Date(schedule.at.replace(' ', 'T')).getTime() : Date.now() + (schedule.in_minutes ?? 0) * 60000 } : schedule;
+        if (sched.kind === 'once' && !(sched.at > Date.now())) return notPossible(schedule.kind === 'once' && !schedule.at && !schedule.in_minutes ? 'Say when: at or in_minutes.' : 'That time has already passed.');
         const action: AutomationAction = notify_only ? { type: 'notify', message: task } : { type: 'handle', text: task };
         const a = deps.scheduler.create({ name: task.slice(0, 60), schedule: sched, action });
+        deps.onScheduled?.(a.id, ctx);
         return ok(`Scheduled "${a.name}" ${describeSchedule(sched)}.`, { id: a.id });
       }
     }),
