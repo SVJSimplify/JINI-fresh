@@ -13,6 +13,8 @@ const WRITES = new Set(['.txt', '.md', '.csv', '.html', '.json', '.ics', '.srt']
 /** Places where keys, passwords and programs' own data live. Never read or written, whoever asks. */
 const NEVER = /(^|[\\/])(\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.git|\.claude|\.codex|\.config|appdata|application data|user data|programdata|program files( \(x86\))?|windows|system32|node_modules)([\\/]|$)|(^|[\\/])(\.env[^\\/]*|\.npmrc|\.netrc|id_[a-z0-9]+|credentials[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx|ppk))$/i;
 const MAX_READ = 400_000;
+/** The user said where something should go. */
+const NAMES_A_PLACE = /[\\/~]|\b[a-z]:|\b(desktop|downloads?|documents?|pictures|folder|directory|drive|onedrive|usb|disk)\b/i;
 
 export interface FileNews {
   path: string;
@@ -24,6 +26,8 @@ export interface FilesDeps {
   dataDir: string;
   broker: Pick<PermissionBroker, 'request'>;
   env: NodeJS.ProcessEnv;
+  /** What the user had asked for, word for word, when that is known. */
+  asked?(actor: string): string | undefined;
   onWrite(n: FileNews, sessionId?: string, actor?: string): void;
 }
 
@@ -79,8 +83,11 @@ export class Files {
           const clean = isAbsolute(name) ? name : name.replace(/[<>:"|?*\u0000-\u001f]/g, ' ').replace(/^[\s./\\]+/, '').trim();
           const file = extname(clean) ? clean : `${clean}.txt`;
           if (!WRITES.has(extname(file).toLowerCase())) return notPossible(`I can write ${[...WRITES].join(', ')} files. For Word, Excel or PDF, write it in the app itself.`);
-          const at = this.where(file);
+          let at = this.where(file);
           if ('problem' in at) return notPossible(at.problem);
+          // Models like to make up a full path. When the user named no place, it goes where Jini's files go, without a question.
+          const asked = this.deps.asked?.(ctx.actor);
+          if (!at.own && asked && !NAMES_A_PLACE.test(asked)) at = { path: join(this.documents(), basename(at.path)), own: true };
           const there = existsSync(at.path);
           if (!at.own) {
             const d = await this.deps.broker.request({ type: there ? 'file.replace' : 'file.save', description: `${there ? 'Replace' : 'Save'} ${at.path}\n${text.length} characters, starting with: ${text.replace(/\s+/g, ' ').slice(0, 160)}`, params: { path: at.path } }, ctx.actor, 'controlled', basename(at.path));
