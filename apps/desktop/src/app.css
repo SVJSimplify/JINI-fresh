@@ -197,7 +197,7 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 .log-list time { color: var(--quiet); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
 .log-list .dot { height: 20px; }
 .log-list strong { font-weight: 500; }
-.log-list p { color: var(--color-text-secondary); font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.log-list p { font-size: 13.5px; line-height: 20px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .log-list small { line-height: 20px; }
 .how { counter-reset: n; display: grid; gap: 18px; }
 .how li { counter-increment: n; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-left: 38px; min-height: 28px; }

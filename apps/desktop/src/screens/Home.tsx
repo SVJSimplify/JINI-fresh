@@ -337,15 +337,19 @@ function Dock({ chat, current, mode, mood, empty, puff }: { chat: Chat; current:
           <SegmentedControlItem value="plan" label="Plan" />
         </SegmentedControl>
       </div>
-      <Composer chat={chat} />
+      <Composer chat={chat} id={current} />
     </div>
   );
 }
 
-function Composer({ chat }: { chat: Chat }) {
+function Composer({ chat, id }: { chat: Chat; id: string }) {
   const act = useAct();
   const online = useOnline();
-  const [text, setText] = useState("");
+  const [text, put] = useState(() => chats.draft(id));
+  const setText = (t: string) => {
+    chats.setDraft(id, t);
+    put(t);
+  };
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [pick, setPick] = useState(0);
   const [shut, setShut] = useState(false);

@@ -2,6 +2,15 @@
 
 A personal AI operator you can chat with. Jini turns plain-language goals into plans, delegates them to AI "employees", and runs them under an explicit permission model. One core process holds all state; the desktop and Android apps are thin clients.
 
+## Get it on Windows
+
+1. Take the newest `Jini_…_x64-setup.exe` from [Releases](https://github.com/SVJSimplify/JINI-fresh/releases) and open it. It is not signed with a Windows certificate yet, so Windows may say it does not know the publisher: choose More info, then Run anyway.
+2. Press Start free, or choose I have my own key. That is the whole setup.
+
+New versions are fetched quietly. Restart to update appears in the menu once one is ready, and waits for work that is still running.
+
+Everyday screens are Chat, Agents, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
+
 ## Layout
 
 | Path | Role |
@@ -82,12 +91,12 @@ Not verified:
 
 Browser extension:
 1. Open `chrome://extensions` in a Chromium browser and enable Developer mode.
-2. Choose Load unpacked and select `apps/browser-extension` (the installed app ships it under its `resources/browser-extension` folder; the Browser screen shows the exact path).
-3. Open the extension popup and paste the bridge token from the Browser screen.
+2. Choose Load unpacked and select `apps/browser-extension` (the installed app ships it under its `resources/browser-extension` folder; Settings, Advanced, Browser extension shows the exact path).
+3. Open the extension popup and paste the bridge token from that screen.
 
 Phone pairing:
 1. Install the desktop app. It bundles `cloudflared`, which opens a free Cloudflare quick tunnel to a local pairing port (7778) only; the control port 7777 is never exposed.
-2. In the Phone screen choose Show a code and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
+2. In Settings, Phone choose Show a code and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
 3. A quick tunnel gets a new random address each time the desktop restarts. When that happens the Phone screen says so; scan a new code with each phone to reconnect.
 
 Core environment: `JINI_PORT`, `JINI_DATA_DIR`, `JINI_SKILLS`, `JINI_CLOUDFLARED` (path to cloudflared, set by the desktop app), `JINI_PAIR_PORT`, `JINI_EXTENSION_DIR`.
@@ -110,14 +119,14 @@ Without the signing secret CI still builds the installer but skips the release a
 Jini reads plugins in the Claude Code layout, so existing plugins work as they are:
 `.claude-plugin/plugin.json`, `skills/*/SKILL.md`, `commands/*.md` (slash commands with `$ARGUMENTS`),
 `agents/*.md` (helpers for the `delegate` tool), `hooks/hooks.json` (PreToolUse, PostToolUse,
-UserPromptSubmit, SessionStart) and `.mcp.json`. Install from the Plugins screen with `owner/repo`,
+UserPromptSubmit, SessionStart) and `.mcp.json`. Install from Settings, Advanced, Plugins and servers with `owner/repo`,
 `plugin@owner/marketplace` or a folder path. Jini lists every command and server a plugin would run
 and asks before installing it. MCP servers can also be added by hand and reconnect on their own.
 
 Other agent features: Act and Plan modes, a to-do list per chat, permission rules (allow, ask or
 never, with wildcards, plus "Always allow" on approvals), retries and backup models, chat
 summaries for long conversations, helper agents, routines (Goose recipe format) and streamed
-replies. Settings, Engine can switch the loop to Cline's open-source agent runtime.
+replies. Settings, Advanced, Engine can switch the loop to Cline's open-source agent runtime.
 
 ## Agent and tools
 
@@ -137,7 +146,7 @@ Jini does everyday things by itself. Sending, paying, deleting, installing, chan
 
 Long chats are folded before they outgrow the model (`compact.ts`): sized by the model's own context, tried with the backup models, with growing pauses after failures, and with the user's own sentences when no model answers. The full messages stay visible and searchable.
 
-Web search (`search.ts`) goes to Exa, then Parallel, then DuckDuckGo, and says which one answered. The first two work without a key up to a daily limit; an Exa key can be added in Settings.
+Web search (`search.ts`) goes to Exa, then Parallel, then DuckDuckGo, and says which one answered. The first two work without a key up to a daily limit; an Exa key can be added in Settings, Advanced.
 
 Large tool outputs (over about 4 KB) are stored in SQLite with full-text search, and the model receives the first part with a reference; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.
 

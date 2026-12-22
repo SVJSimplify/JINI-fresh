@@ -85,7 +85,7 @@ function Add({ onDone }: { onDone: () => void }) {
 function Line({ x, reload }: { x: Item; reload: () => void }) {
   const Icon = ICON[x.kind];
   // On the PC, but nobody has seen it work yet.
-  const [tone, word]: [Tone, string] = x.can === "check" ? ["off", "Not tried yet"] : STATE[x.state];
+  const [tone, word]: [Tone, string] = x.can === "check" ? ["off", "Not tried yet"] : x.kind === "coder" && x.state === "missing" ? ["off", "Not on this PC"] : STATE[x.state];
   const detail = x.detail && x.detail !== word && x.can !== "check" ? x.detail : undefined;
   return (
     <>

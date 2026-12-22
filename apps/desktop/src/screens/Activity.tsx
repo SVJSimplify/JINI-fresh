@@ -24,7 +24,7 @@ interface Undoable {
   what: string;
 }
 
-const ALLOWED: Record<Act["allowed"], string> = { everyday: "Everyday thing, no question needed", you: "You said yes", rule: "Allowed by your rule", refused: "You said no, so it was not done", unanswered: "Nobody answered, so it was not done" };
+const ALLOWED: Record<Act["allowed"], string> = { everyday: "Everyday", you: "You said yes", rule: "Allowed by your rule", refused: "You said no, so it was not done", unanswered: "Nobody answered, so it was not done" };
 const tone = (a: Act): Tone => (a.allowed === "refused" || a.allowed === "unanswered" ? "warn" : a.ok ? "ok" : "bad");
 const NEWS = ["message", "turn.finished", "permission.decided", "job.updated", "undo.changed", "automation.fired", "world.changed"];
 
@@ -40,7 +40,7 @@ export function Activity() {
   return (
     <Page
       title="What Jini did"
-      about="Each thing, what you had asked for, and why it was allowed"
+      about="Each thing, what you had asked for, and why it was allowed. Everyday things need no question"
       actions={
         <SegmentedControl label="Show" size="sm" value={show} onChange={setShow}>
           <SegmentedControlItem value="all" label="Everything" />
@@ -121,8 +121,7 @@ function Days({ all }: { all: Act[] }) {
                     <time>{new Date(a.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
                     <Dot tone={tone(a)} />
                     <div>
-                      <strong>{toolWords(a.what)}</strong>
-                      {a.detail && <p>{sentence(a.detail)}</p>}
+                      <p>{/^(ok|done)?\.?$/i.test(a.detail) ? toolWords(a.what) : sentence(a.detail)}</p>
                     </div>
                     <small>{!a.ok && (a.allowed === "everyday" || a.allowed === "you" || a.allowed === "rule") ? "Didn't work" : ALLOWED[a.allowed]}</small>
                   </li>

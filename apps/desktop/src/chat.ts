@@ -175,6 +175,7 @@ client.onEvent((e) => {
 
 export async function send(text: string, id = state.current) {
   const q = text.trim();
+  if (making && id === state.current) id = await making.catch(() => id);
   if (!q || !id) return;
   if (chat(id).live) {
     // A plain yes or no while Jini waits for an OK is the answer to that, not the next message.
@@ -209,13 +210,43 @@ export async function open(id: string) {
   void client.call<Todo[]>("todos.get", { sessionId: id }).then((todos) => patch(id, { todos }), () => undefined);
 }
 
+/** What is written but not sent yet, for each chat. */
+const drafts = new Map<string, string>();
+export const draft = (id: string) => drafts.get(id) ?? "";
+export const setDraft = (id: string, text: string) => void (text ? drafts.set(id, text) : drafts.delete(id));
+
+/** Set while a new chat is on its way. What is sent meanwhile belongs to it. */
+let making: Promise<string> | undefined;
+
 /** An unused chat is reused, so the list does not fill up with empty ones. */
 export async function create() {
-  const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
-  if (blank) return open(blank.id);
-  const s = await client.newSession();
-  patch(s.id, { ...EMPTY, loaded: true });
-  set({ current: s.id });
+  if (making) return void (await making);
+  const from = state.current;
+  const had = draft(from);
+  // Whoever types right after pressing New chat means the new one.
+  const move = (to: string) => {
+    if (to === from || draft(from) === had) return;
+    setDraft(to, draft(from));
+    setDraft(from, had);
+  };
+  making = (async () => {
+    const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
+    if (blank) {
+      move(blank.id);
+      await open(blank.id);
+      return blank.id;
+    }
+    const s = await client.newSession();
+    move(s.id);
+    patch(s.id, { ...EMPTY, loaded: true });
+    set({ current: s.id });
+    return s.id;
+  })();
+  try {
+    await making;
+  } finally {
+    making = undefined;
+  }
   await refresh();
 }
 

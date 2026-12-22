@@ -11,6 +11,7 @@ import lampUrl from "../assets/brand/jini-mark-dark.svg";
 import { client, statusLabel, type SessionInfo } from "../api";
 import * as chats from "../chat";
 import { useAct, useStatus } from "../hooks";
+import { useRemoteExtensions } from "../ext";
 import { isOpen, useJobs } from "../jobs";
 import { above, EVERYDAY, go, SETTINGS, usePlace, type Place } from "../nav";
 import { useUpdater } from "../update";
@@ -96,6 +97,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const status = useStatus();
   const act = useAct();
   const { sessions, current, chats: all } = chats.useChats();
+  const { list: tabs } = useRemoteExtensions();
   const jobs = useJobs() ?? [];
   const busy = jobs.some((j) => j.state === "working") || Object.values(all).some((c) => c.live);
   const { state: update, restart } = useUpdater(jobs.some(isOpen) || busy);
@@ -120,6 +122,15 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       />
       <div className="side-scroll">
         <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}</div>
+        {tabs.length > 0 && <h2>My tabs</h2>}
+        <div className="side-group">
+          {tabs.map((t) => (
+            <button key={t.id} className={`nav${at === `ext:${t.id}` ? " on" : ""}`} onClick={() => go(`ext:${t.id}`)} title={t.description} aria-current={at === `ext:${t.id}` ? "page" : undefined}>
+              {at === `ext:${t.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.28, ease }} />}
+              <span>{t.title}</span>
+            </button>
+          ))}
+        </div>
         {used.length > 0 && <h2>Recent chats</h2>}
         <div className="side-group">
           <AnimatePresence initial={false}>
@@ -149,7 +160,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
       </AnimatePresence>
       <div className="side-group side-foot">
-        <NavRow p={SETTINGS} on={at === SETTINGS.id || !!above(at)} />
+        <NavRow p={SETTINGS} on={at === SETTINGS.id || (!!above(at) && !at.startsWith("ext:"))} />
         {status !== "connected" && (
           <button className="side-status" onClick={() => go("advanced")}>
             <Dot tone={status === "connecting" ? "warn" : "bad"}>{status === "connecting" ? "Starting up" : statusLabel[status]}</Dot>

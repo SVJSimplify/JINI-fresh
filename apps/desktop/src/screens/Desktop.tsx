@@ -17,7 +17,7 @@ export function DesktopScreen() {
   }, [apps.data, q]);
 
   return (
-    <Page title="Desktop" about="The apps on this PC, as Jini sees them">
+    <Page title="Apps and windows" about="The apps on this PC, as Jini sees them">
       <Section title="Apps" actions={!!apps.data?.length && <TextInput label="Find an app" isLabelHidden type="search" startIcon="search" value={q} onChange={setQ} placeholder="Find an app" size="sm" hasClear width={220} />} flush>
         <Gate r={apps} empty={<Blank title="No apps found" hint="App control needs Windows 10 or 11" />}>
           {() =>

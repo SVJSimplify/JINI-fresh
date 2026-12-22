@@ -48,7 +48,8 @@ jobs:
 
   desktop-tauri:
     runs-on: windows-latest
-    needs: desktop-web
+    # Nothing is published that did not pass.
+    needs: [desktop-web, core]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

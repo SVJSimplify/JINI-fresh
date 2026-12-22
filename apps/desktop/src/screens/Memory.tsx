@@ -281,7 +281,7 @@ export function Memory() {
               <Blank title="Nothing here yet" hint="Tell Jini about yourself, your people and your plans, and they show up here" action={<Button label="Go to chat" size="sm" onClick={() => go("home")} />} />
             ) : (
               <div className="flow memory-map">
-                <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
+                <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
                   <Background color="#262b29" gap={24} size={1} />
                   <Controls showInteractive={false} />
                 </ReactFlow>

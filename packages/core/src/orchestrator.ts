@@ -1674,6 +1674,7 @@ export class Jini extends EventEmitter {
       if (!batch) {
         batch = { added: [], gone: [], what: [] };
         queueMicrotask(() => {
+          if (this.closed.signal.aborted) return;
           const b = batch!;
           batch = undefined;
           if (this.undoing) return;

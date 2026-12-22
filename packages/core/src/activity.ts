@@ -24,7 +24,7 @@ export function activity(log: (AuditEvent & { id: number })[], limit = 200): Act
   const asks = log.filter((e) => e.kind === 'permission');
   for (const e of log) {
     if (out.length >= limit) break;
-    if (used.has(e.id) || BOOKS.has(e.action)) continue;
+    if (used.has(e.id) || BOOKS.has(e.action) || (e.action === 'desktop.launch' && e.actor !== 'user')) continue;
     const who = /^job:/.test(e.actor) ? 'background' : e.actor === 'user' ? 'you' : /^helper:/.test(e.actor) ? 'agent' : 'jini';
     if (e.kind === 'permission') {
       if (e.decision === 'denied') out.push({ id: e.id, at: e.ts, what: e.action, detail: clean(e.detail), why: e.why, who, ok: false, allowed: /timed out|not open to ask|no approver/.test(e.detail) ? 'unanswered' : 'refused' });
@@ -39,4 +39,4 @@ export function activity(log: (AuditEvent & { id: number })[], limit = 200): Act
 }
 
 /** The log adds a tool's raw input and the reason in brackets. People get the sentence. */
-const clean = (s: string) => s.replace(/\s*\{[\s\S]*\}(?=\s*(\(|$))/, '').replace(/\s*\((automatic|approved by user|denied by user|allowed by your rule[^)]*)\)\s*$/, '').split('\n')[0]!.slice(0, 400);
+const clean = (s: string) => s.replace(/\s*\{[\s\S]*\}(?=\s*(\(|$))/, '').replace(/\s*\((automatic|approved by user|denied by user|allowed by your rule[^)]*)\)\s*$/, '').split('\n')[0]!.replace(/ ?\[\d+\](?= \w)/g, '').slice(0, 400);
