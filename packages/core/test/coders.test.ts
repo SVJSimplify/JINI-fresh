@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Coders, coderTools } from '../src/coders.js';
+import { Coders, CODERS, coderTools } from '../src/coders.js';
 import { PermissionBroker } from '../src/permissions.js';
 import { RunLog, type Run } from '../src/runs.js';
 import { Store } from '../src/store.js';
@@ -13,7 +13,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'coder-'));
 const all: Coders[] = [];
 afterEach(() => all.splice(0).forEach((c) => c.stopAll()));
 
-function setup(o: { flags?: string[]; answer?: (type: string, text: string) => boolean; env?: NodeJS.ProcessEnv } = {}) {
+function setup(o: { flags?: string[]; setting?: string | null; answer?: (type: string, text: string) => boolean; env?: NodeJS.ProcessEnv } = {}) {
   const store = new Store(':memory:');
   const asked: { type: string; text: string; remember: boolean }[] = [];
   const broker = new PermissionBroker(store, async (r) => (asked.push({ type: r.action.type, text: r.action.description, remember: r.canRemember !== false }), { approved: o.answer?.(r.action.type, r.action.description) ?? true, always: true }));
@@ -21,7 +21,7 @@ function setup(o: { flags?: string[]; answer?: (type: string, text: string) => b
   const seen: Run[] = [];
   runs.onChange = (r) => seen.push(r);
   let signed = {};
-  const coders = new Coders({ dataDir: tmp(), runs, broker, env: { PATH: '', ...o.env }, getSigned: () => signed, setSigned: (v) => (signed = v), spec: () => ({ command: process.execPath, args: [script, ...(o.flags ?? [])], env: { ...process.env } }) });
+  const coders = new Coders({ dataDir: tmp(), runs, broker, env: { PATH: '', ...o.env }, getSigned: () => signed, setSigned: (v) => (signed = v), ...('setting' in o ? { setting: () => o.setting ?? undefined } : {}), spec: (id) => ({ command: process.execPath, args: [script, `--asks=${CODERS[id].asks[0]}`, ...(o.flags ?? [])], env: { ...process.env } }) });
   all.push(coders);
   return { coders, asked, runs, seen, broker, folder: tmp(), signed: () => signed };
 }
@@ -62,8 +62,31 @@ describe('coding agents', () => {
     await t.coders.work({ id: 'claude', folder: t.folder, task: 'run the tests' });
     expect(readFileSync(join(t.folder, 'made.txt'), 'utf8')).toMatch(/^default /);
     const u = setup({ flags: ['--no-ask-mode'] });
-    await expect(u.coders.work({ id: 'claude', folder: u.folder, task: 'run the tests' })).rejects.toThrow('act without asking');
+    await expect(u.coders.work({ id: 'claude', folder: u.folder, task: 'run the tests' })).rejects.toThrow(/can't tell whether Claude Code would ask/);
     expect(existsSync(join(u.folder, 'made.txt'))).toBe(false);
+  });
+
+  it('does not guess: no modes or an unknown one is refused, except where the start settings make it ask', async () => {
+    for (const flag of ['--no-modes', '--odd-mode'])
+      for (const id of ['claude', 'codex', 'hermes'] as const) {
+        const t = setup({ flags: [flag] });
+        await expect(t.coders.work({ id, folder: t.folder, task: 'run the tests' })).rejects.toThrow(/can't tell whether/);
+        expect(existsSync(join(t.folder, 'made.txt'))).toBe(false);
+        expect(t.runs.of(`code:${id}`)[0]).toMatchObject({ status: 'failed' });
+      }
+    const o = setup({ flags: ['--no-modes'] });
+    expect(await o.coders.work({ id: 'opencode', folder: o.folder, task: 'run the tests' })).toMatchObject({ status: 'done' });
+    const odd = setup({ flags: ['--odd-mode'] });
+    await expect(odd.coders.work({ id: 'opencode', folder: odd.folder, task: 'run the tests' })).rejects.toThrow(/"turbo" mode/);
+  });
+
+  it('Hermes: its own setting for commands decides, and must be known', async () => {
+    expect(await (async (t) => t.coders.work({ id: 'hermes', folder: t.folder, task: 'run the tests' }))(setup({ setting: 'manual' }))).toMatchObject({ status: 'done' });
+    for (const [setting, why] of [['off', 'without asking you'], ['False', 'without asking you'], ['smart', 'without asking you'], [null, "can't tell"]] as const) {
+      const t = setup({ setting });
+      await expect(t.coders.work({ id: 'hermes', folder: t.folder, task: 'run the tests' })).rejects.toThrow(why);
+      expect(existsSync(join(t.folder, 'made.txt'))).toBe(false);
+    }
   });
 
   it('says plainly: not signed in, crashed, no such folder, not installed', async () => {

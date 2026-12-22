@@ -5,7 +5,8 @@ import { join } from 'node:path';
 const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
 const flags = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let cwd = '', mode = flags.includes('--auto') ? 'auto' : flags.includes('--no-ask-mode') ? 'bypassPermissions' : 'default', cancelled = false, n = 100;
+const asks = flags.find((f) => f.startsWith('--asks='))?.slice(7) ?? 'default';
+let cwd = '', mode = flags.includes('--auto') ? 'auto' : flags.includes('--no-ask-mode') ? 'bypassPermissions' : flags.includes('--odd-mode') ? 'turbo' : asks, cancelled = false, n = 100;
 const waiting = new Map();
 const ask = (method, params) => new Promise((r) => (waiting.set(++n, r), out({ id: n, method, params })));
 const say = (update) => out({ method: 'session/update', params: { sessionId: 's', update } });
@@ -18,7 +19,9 @@ createInterface({ input: process.stdin }).on('line', async (l) => {
   if (m.method === 'session/new') {
     if (flags.includes('--signed-out')) return out({ id: m.id, error: { code: -32000, message: 'Authentication required' } });
     cwd = m.params.cwd;
-    return out({ id: m.id, result: { sessionId: 's', modes: { currentModeId: mode, availableModes: flags.includes('--no-ask-mode') ? [{ id: 'bypassPermissions' }] : [{ id: 'auto' }, { id: 'default' }, { id: 'bypassPermissions' }] } } });
+    if (flags.includes('--no-modes')) return out({ id: m.id, result: { sessionId: 's' } });
+    if (flags.includes('--odd-mode')) return out({ id: m.id, result: { sessionId: 's', modes: { currentModeId: mode, availableModes: [{ id: 'turbo' }] } } });
+    return out({ id: m.id, result: { sessionId: 's', modes: { currentModeId: mode, availableModes: flags.includes('--no-ask-mode') ? [{ id: 'bypassPermissions' }] : [{ id: 'auto' }, { id: asks }, { id: 'bypassPermissions' }] } } });
   }
   if (m.method === 'session/set_mode') return (mode = m.params.modeId), out({ id: m.id, result: {} });
   if (m.method === 'session/cancel') return void (cancelled = true);

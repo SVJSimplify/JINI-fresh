@@ -31,6 +31,12 @@ interface Known {
   site: string;
   /** The agent's own question "am I signed in?". Only its yes or no is looked at. */
   signedInArgs?: string[];
+  /** What it may do without a question, in words for the approval. Checked against each agent's own documentation. */
+  may: string;
+  /** It asks because of `env` above, also when it names no modes. */
+  asksAnyway?: boolean;
+  /** For agents whose modes do not cover commands: prints the setting that does, and the values that mean it asks. */
+  asksSetting?: { args: string[]; ok: RegExp; fix: string };
 }
 
 export const CODERS: Record<CoderId, Known> = {
@@ -43,6 +49,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['default'],
     signIn: 'Open a terminal, run "claude" and sign in once.',
     signedInArgs: ['auth', 'status'],
+    may: 'It may read files there. It asks before it changes files or runs commands.',
     site: 'https://claude.com/product/claude-code'
   },
   codex: {
@@ -55,6 +62,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['workspace-write', 'read-only'],
     signIn: 'Open a terminal, run "codex login" and sign in once.',
     signedInArgs: ['login', 'status'],
+    may: 'It may change files and run commands inside that folder, closed off from the rest of the PC. It asks before it goes online or leaves the folder.',
     site: 'https://developers.openai.com/codex'
   },
   opencode: {
@@ -65,6 +73,8 @@ export const CODERS: Record<CoderId, Known> = {
     // OpenCode runs commands without asking unless told otherwise.
     env: { OPENCODE_PERMISSION: JSON.stringify({ bash: 'ask', external_directory: 'ask' }) },
     asks: ['build'],
+    asksAnyway: true,
+    may: 'It may change files there. It asks before it runs commands or leaves the folder.',
     signIn: 'Open a terminal, run "opencode auth login" and pick a provider.',
     site: 'https://opencode.ai'
   },
@@ -73,14 +83,16 @@ export const CODERS: Record<CoderId, Known> = {
     commands: ['hermes'],
     also: (h, e) => (e.LOCALAPPDATA ? [join(e.LOCALAPPDATA, 'hermes', 'bin', 'hermes')] : []).concat(join(h, '.local', 'bin', 'hermes')),
     args: ['acp'],
-    asks: ['default', 'ask'],
+    // Its modes are about files only. Whether it asks about commands is a setting of its own.
+    asks: ['default'],
+    asksSetting: { args: ['config', 'get', 'approvals.mode'], ok: /^['"]?manual['"]?$/i, fix: 'Run "hermes config set approvals.mode manual" first.' },
+    may: 'It may run harmless commands there. It asks before it changes files and before commands it finds dangerous.',
     signIn: 'Open a terminal, run "hermes setup" and follow it.',
     site: 'https://hermes-agent.nousresearch.com'
   }
 };
 
 const SIGN_IN = /auth.?required|not (logged|signed) in|please (log|sign|run \/login)|\/login\b|invalid api key|no (provider|credentials)|unauthori[sz]ed|\b401\b/i;
-const MODES_WITHOUT_ASKING = /bypass|full|yolo|dontask|never|danger|accept/i;
 const LONGEST_MS = 60 * 60000;
 
 export interface CoderInfo {
@@ -109,6 +121,7 @@ export interface CodersDeps {
   setSigned(v: Partial<Record<CoderId, boolean>>): void;
   /** For tests: start this instead of the real thing. */
   spec?: (id: CoderId) => AcpSpec | undefined;
+  setting?: (args: string[]) => string | undefined;
 }
 
 /** Plain words for why an agent did not do its work. */
@@ -205,9 +218,7 @@ export class Coders {
 
   private spec(id: CoderId, path: string): AcpSpec {
     const k = CODERS[id];
-    // Nothing of Jini's own is handed on.
-    const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(this.env).filter(([n]) => !/^JINI_/.test(n)));
-    Object.assign(env, k.env);
+    const env = this.agentEnv(k);
     if (!k.adapter) return { command: path, args: k.args, env };
     env[k.adapter.uses] = path;
     return { command: process.execPath, args: [this.adapterFile(id)!, ...k.args], env };
@@ -222,9 +233,10 @@ export class Coders {
     if (!isAbsolute(o.folder) || !isDir(o.folder)) throw new CoderProblem(`There is no folder ${o.folder}. Ask the user for the full path of the folder to work in.`);
     const folder = resolve(o.folder);
     const actor = o.actor ?? 'jini';
-    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\nIt may read and change files there, and asks before anything else.\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder } }, actor, 'controlled', k.name);
+    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder } }, actor, 'controlled', k.name);
     if (!d.approved) throw new CoderProblem(`${k.name} was not started: ${d.reason}`);
     if (!fake) await this.prepare(o.id, actor);
+    await this.asksAboutCommands(k, path, !!fake);
 
     const log = this.deps.runs.start(`code:${o.id}`, k.name, o.task, o.sessionId);
     o.onRun?.(log);
@@ -281,10 +293,26 @@ export class Coders {
   private async makeAsk(client: AcpClient, s: { sessionId: string; modes?: { currentModeId?: string; availableModes?: { id: string }[] } }, k: Known): Promise<void> {
     const have = (s.modes?.availableModes ?? []).map((m) => m.id);
     const now = s.modes?.currentModeId;
-    if (!have.length || (now && k.asks.includes(now))) return;
+    if (now && k.asks.includes(now)) return;
     const want = k.asks.find((m) => have.includes(m));
-    if (want) await client.setMode(s.sessionId, want);
-    else if (now && MODES_WITHOUT_ASKING.test(now)) throw new CoderProblem(`${k.name} is set up to act without asking, and I could not change that for this task. Change its permission mode first.`);
+    if (want) {
+      await client.setMode(s.sessionId, want);
+      return;
+    }
+    if (k.asksAnyway && !have.length) return;
+    throw new CoderProblem(`I can't tell whether ${k.name} would ask you before it acts${now ? ` (it is in "${now}" mode)` : ''}, so I did not give it the task. Updating ${k.name} or changing its permission mode may help.`);
+  }
+
+  private async asksAboutCommands(k: Known, path: string, fake: boolean): Promise<void> {
+    if (!k.asksSetting || (fake && !this.deps.setting)) return;
+    const said = this.deps.setting ? this.deps.setting(k.asksSetting.args) : await prints(path, k.asksSetting.args, this.agentEnv(k));
+    if (said === undefined) throw new CoderProblem(`I can't tell whether ${k.name} would ask you before it runs commands, so I did not start it.`);
+    if (!k.asksSetting.ok.test(said.trim())) throw new CoderProblem(`${k.name} is set to run commands without asking you, so I did not start it. ${k.asksSetting.fix}`);
+  }
+
+  /** Nothing of Jini's own is handed on, nor a switch that turns questions off. */
+  private agentEnv(k: Known): NodeJS.ProcessEnv {
+    return { ...Object.fromEntries(Object.entries(this.env).filter(([n]) => !/^JINI_|YOLO/i.test(n))), ...k.env };
   }
 
   private async ask(id: CoderId, folder: string, log: Run, call: AcpToolCall, options: AcpOption[]): Promise<string | undefined> {
@@ -396,6 +424,19 @@ function saysYes(path: string, args: string[], env: NodeJS.ProcessEnv): Promise<
     const t = setTimeout(() => (endTree(c), done(false)), 20000);
     c.once('error', () => (clearTimeout(t), done(false)));
     c.once('close', (code) => (clearTimeout(t), done(code === 0)));
+  });
+}
+
+/** The last line an agent's settings command prints, or undefined when it could not be asked. */
+function prints(path: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  return new Promise((done) => {
+    let out = '';
+    const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(path);
+    const c = spawn(shell ? `"${path}"` : path, args, { env, shell, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const t = setTimeout(() => (endTree(c), done(undefined)), 30000);
+    c.stdout!.on('data', (d: Buffer) => (out = (out + d.toString()).slice(-2000)));
+    c.once('error', () => (clearTimeout(t), done(undefined)));
+    c.once('close', (code) => (clearTimeout(t), done(code === 0 ? out.trim().split('\n').at(-1)?.trim() || undefined : undefined)));
   });
 }
 
