@@ -167,13 +167,3 @@ describe('damage', () => {
     expect(j.sessions.list()).toHaveLength(0);
   });
 });
-
-describe('the browser the user named', () => {
-  it('counts even when the model leaves it out', async () => {
-    const t = setup(() => 'ok');
-    t.j.broker.whyFor = () => 'open wikipedia in my Edge browser';
-    expect((await t.call('open_url', { url: 'wikipedia.org' })).message).toContain('Edge is not installed on this PC');
-    t.j.broker.whyFor = () => 'open the edge cases page of the wiki';
-    expect((await t.call('open_url', { url: 'wikipedia.org' })).status).toBe('ok');
-  });
-});

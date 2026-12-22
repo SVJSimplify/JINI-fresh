@@ -226,6 +226,19 @@ describe('videos', () => {
     expect((await t.run('open_url', { url: 'https://www.youtube.com/watch?v=Zi_XLOBDo_Y' })).status).toBe('ok');
   }, 15000);
 
+  it('the browser the user named counts even when the model leaves it out', async () => {
+    const run = (said: string, args: object = {}) => {
+      const picked: unknown[] = [];
+      const deps = { launcher: async () => void picked.push('default'), browser: { status: () => ({ connected: false }) }, browsers: { pick: (b?: string, p?: string) => (picked.push([b, p]), { problem: 'stop here' }) }, asked: () => said } as unknown as BuiltinDeps;
+      const t = builtinTools(deps).find((x) => x.name === 'open_url')!;
+      return Promise.resolve(t.run(t.args.parse({ url: 'wikipedia.org', ...args }) as never, ctx())).then(() => picked[0]);
+    };
+    expect(await run('open wikipedia in my Edge browser')).toEqual(['edge', undefined]);
+    expect(await run('open wikipedia in Edge', { browser: 'chrome' })).toEqual(['chrome', undefined]);
+    expect(await run('open the edge cases page of the wiki')).toBe('default');
+    expect(await run('open it in Edge and then in Chrome')).toBe('default');
+  });
+
   it('says what the window shows after opening a page', async () => {
     const t = tools({ windows: [win('Sign in to your account - Work - Microsoft Edge')] });
     expect(text(await t.run('open_url', { url: 'outlook.com' }))).toContain('The window shows "Sign in to your account"');
