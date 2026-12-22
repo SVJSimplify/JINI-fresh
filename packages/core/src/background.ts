@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { generateText, type LanguageModel } from 'ai';
 import { z as z4 } from 'zod/v4';
 import { ModelGate } from './gate.js';
@@ -86,6 +86,31 @@ export function verdict(text: string, outcomes: ToolOutcome[]): StepOutcome {
   if (failed) return { state: 'failed', text: failed.slice(0, 600) };
   if (!text.trim() || (outcomes.length && outcomes.every((o) => o.status !== 'ok'))) return { state: 'failed', text: text.trim() || fallbackReply(outcomes, false) };
   return { state: 'done', text: guardClaims(text, outcomes).slice(0, 8000) };
+}
+
+/** The model or the line to it was gone. Limits are not in here: the gate waits those out. */
+export const isAway = (e: unknown): boolean => {
+  for (let x = e as { message?: string; statusCode?: number; cause?: unknown; lastError?: unknown } | string | undefined, i = 0; x && i < 5; i++) {
+    if (typeof x === 'string') return AWAY.test(x);
+    if ((x.statusCode ?? 0) >= 500 || AWAY.test(String(x.message ?? ''))) return true;
+    x = (x.lastError ?? x.cause) as typeof x;
+  }
+  return false;
+};
+const AWAY = /stopped responding|cannot connect|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|network error|socket|terminated|No output generated/i;
+
+/** What is really in the files the steps say they saved. Looked at by Jini itself, so nobody has to take it on trust. */
+export function savedFiles(steps: Pick<Step, 'tools'>[]): string {
+  const paths = new Set(steps.flatMap((s) => s.tools.flatMap((t) => (t.tool === 'save_file' && t.status === 'ok' ? [/^(?:Saved|Replaced) (.+)\.$/.exec(t.note ?? '')?.[1] ?? ''] : []))).filter(Boolean));
+  const seen = [...paths].slice(-4).map((p) => {
+    try {
+      const text = readFileSync(p, 'utf8');
+      return `- ${p}: it is there, ${text.length} characters. It begins:\n${text.slice(0, 1500)}`;
+    } catch {
+      return `- ${p}: it is not there.`;
+    }
+  });
+  return seen.length ? `\n\nThe saved files, looked at just now:\n${seen.join('\n')}` : '';
 }
 
 /** A folder the user named. Words after it are cut off until what is left exists. */
@@ -203,18 +228,48 @@ export class Worksite implements JobWork {
   private brief(job: Job, step: Step): string {
     const before = job.steps.filter((s) => s.state === 'done' && !s.check && s.id !== step.id);
     const each = Math.max(600, Math.floor(9000 / Math.max(1, before.length)));
+    const did = step.check ? [] : step.tools.filter((t) => t.status === 'ok' && t.note).slice(-8);
     return [
       `Now: ${nowText()}`,
       `The job: ${job.goal}`,
       `What the user said: ${job.request.slice(0, 3000)}`,
       job.notes.length ? `The user said later, and this counts most:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '',
+      did.length ? `This step was interrupted before. Already done in it, do not do that twice:\n${did.map((t) => `- ${t.note}`).join('\n')}` : '',
       before.length ? `What came out of earlier steps:\n${before.map((s) => `- ${s.text}: ${(s.result ?? '').slice(0, each)}`).join('\n')}` : ''
     ]
       .filter(Boolean)
       .join('\n\n');
   }
 
-  async step(job: Job, step: Step, signal: AbortSignal): Promise<StepOutcome> {
+  /** Free models stall and connections drop. That says nothing about the step, so the work waits and goes on. */
+  private async patiently<T>(job: Job, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+    for (let i = 0; ; i++) {
+      try {
+        return await work();
+      } catch (e) {
+        const ms = this.waits[i];
+        if (signal.aborted || ms === undefined || !isAway(e)) throw e;
+        this.host.jobs().hold(job.id, 'the language model does not answer. I try again in a moment');
+        try {
+          await pause(ms, signal);
+        } finally {
+          this.host.jobs().hold(job.id, undefined);
+        }
+      }
+    }
+  }
+  /** Between the tries, about a quarter of an hour in all. */
+  waits = [15000, 60000, 180000, 600000];
+
+  step(job: Job, step: Step, signal: AbortSignal): Promise<StepOutcome> {
+    return this.patiently(job, signal, () => this.stepOnce(job, step, signal));
+  }
+
+  check(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
+    return this.patiently(job, signal, () => this.checkOnce(job, step, signal));
+  }
+
+  private async stepOnce(job: Job, step: Step, signal: AbortSignal): Promise<StepOutcome> {
     const brief = this.brief(job, step);
     const coder = this.host.coder(step.who);
     if (coder) {
@@ -225,6 +280,7 @@ export class Worksite implements JobWork {
     }
     if (step.who !== 'Jini') {
       const r = await this.host.helper(step.who, `${brief}\n\nYour part: ${step.text}`, job, step, signal);
+      if (r.failed && !r.ok && isAway(r.text)) throw new Error(r.text);
       const v = verdict(r.text, []);
       return r.failed && !r.ok ? { state: 'failed', text: r.text } : v;
     }
@@ -234,10 +290,11 @@ export class Worksite implements JobWork {
     return verdict(r.text, r.outcomes);
   }
 
-  async check(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
+  private async checkOnce(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
     const real = job.steps.filter((s) => !s.check);
     const each = Math.max(700, Math.floor(12000 / Math.max(1, real.length)));
-    const text = `${this.brief({ ...job, steps: [] }, step)}\n\nHow to see it: ${step.text}\n\nThe steps:\n${real.map((s) => `- ${s.text} [${s.state}${s.replaced ? ', done another way' : ''}; ${s.tools.filter((t) => t.status === 'ok').length} actions worked]: ${(s.result ?? '').slice(0, each)}`).join('\n')}`;
+    const files = savedFiles(real);
+    const text = `${this.brief({ ...job, steps: [] }, step)}\n\nHow to see it: ${step.text}\n\nThe steps:\n${real.map((s) => `- ${s.text} [${s.state}${s.replaced ? ', done another way' : ''}; ${s.tools.filter((t) => t.status === 'ok').length} actions worked]: ${(s.result ?? '').slice(0, each)}`).join('\n')}${files}`;
     const read = (t: string) => {
       const j = firstJsonObject(t.slice(Math.max(0, t.lastIndexOf('{"met"'))));
       return j && typeof j.met === 'boolean' && typeof j.answer === 'string' ? { met: j.met, evidence: String(j.evidence ?? '').trim(), answer: j.answer.trim() } : undefined;

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -10,12 +10,34 @@ const { DatabaseSync: Sqlite } = createRequire(import.meta.url)('node:sqlite') a
 
 export class Store {
   readonly db: DatabaseSync;
+  /** Values that could not be read. They count as never set. */
+  readonly damaged = new Set<string>();
+  /** Where a file that was no database any more was put. */
+  setAside?: string;
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     // Wait for another process's write instead of failing at once with "database is locked".
-    this.db = new Sqlite(path, { timeout: 5000 } as ConstructorParameters<typeof Sqlite>[1]);
-    if (path !== ':memory:') this.db.exec('PRAGMA journal_mode = WAL');
+    const open = () => {
+      const db = new Sqlite(path, { timeout: 5000 } as ConstructorParameters<typeof Sqlite>[1]);
+      try {
+        db.exec(path === ':memory:' ? 'SELECT 1' : 'PRAGMA journal_mode = WAL');
+        db.prepare('SELECT count(*) FROM sqlite_master').get();
+        return db;
+      } catch (e) {
+        db.close();
+        throw e;
+      }
+    };
+    try {
+      this.db = open();
+    } catch (e) {
+      if (!/not a database|malformed/i.test((e as Error).message)) throw e;
+      // A broken file must not keep Jini from starting. It is kept, never deleted.
+      this.setAside = `${path}.damaged-${Date.now()}`;
+      for (const end of ['', '-wal', '-shm']) if (existsSync(path + end)) renameSync(path + end, this.setAside + end);
+      this.db = open();
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS employees (id TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL);
@@ -31,12 +53,19 @@ export class Store {
     this.db
       .prepare(`INSERT INTO ${t} (${col}, data, updated) VALUES (?, ?, ?) ON CONFLICT(${col}) DO UPDATE SET data=excluded.data, updated=excluded.updated`)
       .run(key, JSON.stringify(v), Date.now());
+    this.damaged.delete(key);
   }
 
   private get<T>(t: Table | 'memory' | 'settings', key: string): T | undefined {
     const col = t === 'memory' || t === 'settings' ? 'key' : 'id';
     const r = this.db.prepare(`SELECT data FROM ${t} WHERE ${col}=?`).get(key) as unknown as { data: string } | undefined;
-    return r ? (JSON.parse(r.data) as T) : undefined;
+    if (!r) return undefined;
+    try {
+      return JSON.parse(r.data) as T;
+    } catch {
+      this.damaged.add(key);
+      return undefined;
+    }
   }
 
   private list<T>(t: Table): T[] {
@@ -76,7 +105,10 @@ export class Store {
   deleteMemory(key: string): boolean { return this.del('memory', key); }
   listMemory(prefix = ''): { key: string; value: unknown }[] {
     const rows = this.db.prepare('SELECT key, data FROM memory WHERE key LIKE ? ORDER BY key').all(prefix.replace(/[%_]/g, '') + '%') as unknown as { key: string; data: string }[];
-    return rows.map((r) => ({ key: r.key, value: JSON.parse(r.data) }));
+    return rows.flatMap((r) => {
+      const value = this.getMemory(r.key);
+      return value === undefined ? [] : [{ key: r.key, value }];
+    });
   }
 
   setSetting(key: string, v: unknown): void { this.put('settings', key, v); }
@@ -93,7 +125,13 @@ export class Store {
   listAudit(limit = 100): AuditEvent[] {
     const n = Math.max(1, Math.floor(Number(limit) || 100));
     const rows = this.db.prepare(`SELECT id, data FROM audit ORDER BY id DESC LIMIT ${n}`).all() as unknown as { id: number; data: string }[];
-    return rows.map((r) => ({ ...(JSON.parse(r.data) as AuditEvent), id: r.id }));
+    return rows.flatMap((r) => {
+      try {
+        return [{ ...(JSON.parse(r.data) as AuditEvent), id: r.id }];
+      } catch {
+        return [];
+      }
+    });
   }
 
   close(): void { this.db.close(); }

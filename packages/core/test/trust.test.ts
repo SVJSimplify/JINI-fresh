@@ -122,3 +122,32 @@ describe('stop everything', () => {
     expect((await t.j.handle('hi', { sessionId: other })).reply).toBe('Hello again.');
   });
 });
+
+describe('damage', () => {
+  it('starts with settings that cannot be read, and then asks more, not less', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'jini-dm-')), 'jini.db');
+    const a = new Jini({ dbPath, env: {} });
+    a.setCallMe('Asha');
+    a.memory.remember('Meera', 'lives in', 'Pune');
+    a.store.setSetting('permissions.rules', [{ id: 'r', tool: 'open_url', effect: 'deny' }]);
+    a.store.setSetting('approvals.more', false);
+    a.store.db.exec("UPDATE settings SET data = '{broken'");
+    a.close();
+    const b = new Jini({ dbPath, env: {} });
+    open.push(b);
+    expect(b.callMe()).toBe('');
+    expect(b.memory.list()).toHaveLength(1);
+    expect(b.asksMore()).toBe(true);
+    b.setCallMe('Asha');
+    expect(b.callMe()).toBe('Asha');
+  });
+
+  it('puts a file that is no database aside and starts fresh', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jini-dm-'));
+    writeFileSync(join(dir, 'jini.db'), 'this is not a database at all, '.repeat(200));
+    const j = new Jini({ dbPath: join(dir, 'jini.db'), env: {} });
+    open.push(j);
+    expect(j.store.setAside && readFileSync(j.store.setAside, 'utf8')).toContain('not a database');
+    expect(j.sessions.list()).toHaveLength(0);
+  });
+});
