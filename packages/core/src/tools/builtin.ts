@@ -35,6 +35,8 @@ export interface BuiltinDeps {
   /** Whether a video link came from the user or a search, rather than out of the model's head. */
   videoKnown?(id: string, sessionId?: string): boolean;
   mayPress?(): boolean;
+  /** What the user had asked for, word for word, when that is known. */
+  asked?(actor: string): string | undefined;
   onScheduled?(id: string, ctx: { actor: string; sessionId?: string }): void;
   onAgentCreated?(e: unknown): void;
   onAgentRemoved?(id: string, agent?: import('../contracts.js').Employee): void;
@@ -147,6 +149,12 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
     if ('problem' in o) return notPossible(o.problem);
     return ok(`${o.said}${o.window ? ` The window shows "${o.window.title.slice(0, 160)}".` : o.seen ? ' I could not see the page come up yet, so do not say what it shows.' : ''}`, { url });
   };
+  /** The user named a browser and the model left it out. The user's words count. */
+  const meant = <W extends { browser?: BrowserName; profile?: string }>(w: W, actor: string): W => {
+    if (w.browser || w.profile) return w;
+    const said = new Set([...(deps.asked?.(actor) ?? '').matchAll(/\b(?:in|on|with|using|use)\s+(?:(?:my|the|microsoft|google)\s+)*(edge|chrome|brave|firefox)\b/gi)].map((m) => m[1]!.toLowerCase() as BrowserName));
+    return said.size === 1 ? { ...w, browser: [...said][0] } : w;
+  };
   const inBrowser = {
     browser: z.enum(['edge', 'chrome', 'brave', 'firefox']).optional().describe('Only when the user names a browser'),
     profile: z.string().min(1).max(80).optional().describe('Name of the browser profile, only when the user asks for one')
@@ -171,7 +179,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
           const name = await videoName(id, deps.webFetch, ctx.signal).catch(() => undefined);
           return notPossible(`I did not open that. The link did not come from the user or from a search, and ${name ? `it is really "${name}"` : 'YouTube has no such video'}. Use play_video with the name of what the user wants.`);
         }
-        return openUrl(target, { browser, profile }, ctx.signal);
+        return openUrl(target, meant({ browser, profile }, ctx.actor), ctx.signal);
       }
     }),
     defineTool({
@@ -190,7 +198,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
       risk: 'automatic',
       timeoutMs: 45000,
       async run({ query, site, browser, profile }, ctx) {
-        return openUrl(SEARCH_SITES[site](encodeURIComponent(query)), { browser, profile }, ctx.signal);
+        return openUrl(SEARCH_SITES[site](encodeURIComponent(query)), meant({ browser, profile }, ctx.actor), ctx.signal);
       }
     }),
     defineTool({
@@ -226,7 +234,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         if (!v) return notPossible(`Nothing on YouTube clearly matches "${query}". The closest are: ${found.slice(0, 5).map((x) => `"${x.title}"`).join(', ')}. Ask the user, then call play_video with the exact title.`);
         const what = `"${v.title}"${v.channel ? ` by ${v.channel}` : ''}`;
         const url = `https://www.youtube.com/watch?v=${v.id}`;
-        const o = await show(url, { browser, profile }, ctx.signal, (t) => sameTitle(t, v.title));
+        const o = await show(url, meant({ browser, profile }, ctx.actor), ctx.signal, (t) => sameTitle(t, v.title));
         if ('problem' in o) return notPossible(o.problem);
         const data = { url, title: v.title, channel: v.channel };
         if (!o.seen || !deps.page) return ok(`Opened ${what} on YouTube in ${o.where}. I cannot see the page from here, so I do not know whether it is playing.`, data);

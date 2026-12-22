@@ -240,15 +240,22 @@ const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused
 /** A tool call written out as words. It looks like a result, but nothing ran. */
 const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]+)+ \{.*\}: (?:ok|failed|denied|not_possible).*)\s*$/gm;
 
+/** "What did I ask you to play earlier?" is answered from the past, so nothing has to run for it. */
+const ASKS = /\?\s*$|^\s*(what|which|when|where|who|why|how|did|have|has|was|were|remind me (what|which|when|where|who))\b/i;
+const WANTS = /^\s*(please|can|could|would|will|open|play|send|save|do)\b/i;
+const BACK = /\b(did|have|has|was|were|earlier|before|yesterday|ago|already|previous(ly)?|last (time|week|night|month|chat|thing)|other chat)\b/i;
+const looksBack = (asked: string) => ASKS.test(asked) && BACK.test(asked) && !WANTS.test(asked);
+
 /**
  * Last line of defence against claimed-but-not-done actions: if the reply says something
  * was done but no tool succeeded this turn, say so instead of passing the claim on.
  */
-export function guardClaims(said: string, outcomes: ToolOutcome[]): string {
+export function guardClaims(said: string, outcomes: ToolOutcome[], asked = ''): string {
   const reply = said.replace(FAKE_CALL, '').trim();
   if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
+  if (!outcomes.length && looksBack(asked)) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;
   return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }
