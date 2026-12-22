@@ -666,7 +666,8 @@ export class DesktopController {
     } catch (e) {
       return fail('SPAWN_FAILED', `cannot write helper script: ${(e as Error).message}`);
     }
-    const limit = payload.cmd === 'launch' ? Math.max(this.timeoutMs, LAUNCH_TIMEOUT_MS) : this.timeoutMs;
+    // The first look at the Start menu after a restart reads hundreds of shortcuts from a cold disk.
+    const limit = payload.cmd === 'launch' ? Math.max(this.timeoutMs, LAUNCH_TIMEOUT_MS) : payload.cmd === 'apps' ? Math.max(this.timeoutMs, 60000) : this.timeoutMs;
     return new Promise<DesktopResult>((resolve) => {
       let done = false;
       let timer: NodeJS.Timeout | undefined;

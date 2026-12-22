@@ -68,7 +68,13 @@ export class AppIndex {
 
   /** Read once shortly after start, then follow the Start menu, with a slow re-read for what cannot be watched. */
   start(env: NodeJS.ProcessEnv = process.env, startDelayMs = 3000): void {
-    this.timers.push(setTimeout(() => void this.refresh().catch(() => undefined), startDelayMs), setInterval(() => void this.refresh().catch(() => undefined), APP_REFRESH_MS));
+    const first = (tries: number, ms: number): void => {
+      const t = setTimeout(() => void this.refresh().catch(() => tries > 1 && first(tries - 1, 20000)), ms);
+      t.unref?.();
+      this.timers.push(t);
+    };
+    first(4, startDelayMs);
+    this.timers.push(setInterval(() => void this.refresh().catch(() => undefined), APP_REFRESH_MS));
     for (const t of this.timers) t.unref?.();
     for (const base of [env.ProgramData, env.APPDATA]) if (base) this.watch(join(base, 'Microsoft', 'Windows', 'Start Menu', 'Programs'));
   }

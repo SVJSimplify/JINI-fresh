@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { z } from 'zod/v4';
-import { AcpClient, AcpError, type AcpInit, type AcpOption, type AcpSpec, type AcpToolCall, type AcpUpdate } from './acp.js';
+import { AcpClient, AcpError, endTree, type AcpInit, type AcpOption, type AcpSpec, type AcpToolCall, type AcpUpdate } from './acp.js';
 import type { PermissionBroker } from './permissions.js';
 import type { Run, RunLog } from './runs.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
@@ -29,6 +29,8 @@ interface Known {
   asks: string[];
   signIn: string;
   site: string;
+  /** The agent's own question "am I signed in?". Only its yes or no is looked at. */
+  signedInArgs?: string[];
 }
 
 export const CODERS: Record<CoderId, Known> = {
@@ -40,6 +42,7 @@ export const CODERS: Record<CoderId, Known> = {
     args: [],
     asks: ['default'],
     signIn: 'Open a terminal, run "claude" and sign in once.',
+    signedInArgs: ['auth', 'status'],
     site: 'https://claude.com/product/claude-code'
   },
   codex: {
@@ -51,6 +54,7 @@ export const CODERS: Record<CoderId, Known> = {
     env: { INITIAL_AGENT_MODE: 'workspace-write' },
     asks: ['workspace-write', 'read-only'],
     signIn: 'Open a terminal, run "codex login" and sign in once.',
+    signedInArgs: ['login', 'status'],
     site: 'https://developers.openai.com/codex'
   },
   opencode: {
@@ -75,6 +79,7 @@ export const CODERS: Record<CoderId, Known> = {
   }
 };
 
+const SIGN_IN = /auth.?required|not (logged|signed) in|please (log|sign|run \/login)|\/login\b|invalid api key|no (provider|credentials)|unauthori[sz]ed|\b401\b/i;
 const MODES_WITHOUT_ASKING = /bypass|full|yolo|dontask|never|danger|accept/i;
 const LONGEST_MS = 60 * 60000;
 
@@ -248,13 +253,15 @@ export class Coders {
     try {
       await client.initialize();
       const s = await client.newSession(folder);
-      this.signed(o.id, true);
       mine.sessionId = s.sessionId;
       await this.makeAsk(client, s, k);
       const r = await client.prompt(s.sessionId, o.task);
       if (mine.stopped || r.stopReason === 'cancelled') return this.deps.runs.end(log.id, 'stopped', lastPart(said) || 'Stopped.')!;
       const refused = log.steps.filter((s) => s.status === 'denied').at(-1);
       if (refused && !lastPart(said)) return this.deps.runs.end(log.id, 'stopped', `It stopped there. ${refused.what}.`)!;
+      const wants = SIGN_IN.test(said) && !log.steps.length;
+      if (wants) throw new AcpError(lastPart(said), -32000);
+      this.signed(o.id, true);
       const text = lastPart(said) || (r.stopReason === 'refusal' ? 'It refused to do this.' : 'It finished without saying anything.');
       return this.deps.runs.end(log.id, r.stopReason === 'refusal' ? 'failed' : 'done', text)!;
     } catch (e) {
@@ -307,7 +314,7 @@ export class Coders {
   private explain(id: CoderId, e: unknown): string {
     const k = CODERS[id];
     const m = [(e as Error).message, e instanceof AcpError && e.data ? JSON.stringify(e.data) : ''].join(' ').trim();
-    if ((e instanceof AcpError && e.code === -32000) || /auth.?required|not (logged|signed) in|please (log|sign) ?in|\/login|invalid api key|no (provider|credentials)|unauthori[sz]ed|\b401\b/i.test(m)) {
+    if ((e instanceof AcpError && e.code === -32000) || SIGN_IN.test(m)) {
       this.signed(id, false);
       return `${k.name} is not signed in. ${k.signIn}`;
     }
@@ -342,6 +349,8 @@ export class Coders {
       client = new AcpClient(fake ?? this.spec(id, path), this.deps.dataDir, { update: () => undefined, permission: async () => undefined });
       init = await client.initialize();
       await client.newSession(this.deps.dataDir);
+      // Some start a session without an account and only fail at the first task.
+      if (!fake && k.signedInArgs && !(await saysYes(path, k.signedInArgs, this.env))) throw new AcpError('not signed in', -32000);
       this.signed(id, true);
       return { ok: true, say: `${k.name} is ready.`, init };
     } catch (e) {
@@ -377,6 +386,17 @@ function isDir(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Runs the agent's own status command. What it prints is thrown away; only its yes or no counts. */
+function saysYes(path: string, args: string[], env: NodeJS.ProcessEnv): Promise<boolean> {
+  return new Promise((done) => {
+    const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(path);
+    const c = spawn(shell ? `"${path}"` : path, args, { env, shell, windowsHide: true, stdio: 'ignore' });
+    const t = setTimeout(() => (endTree(c), done(false)), 20000);
+    c.once('error', () => (clearTimeout(t), done(false)));
+    c.once('close', (code) => (clearTimeout(t), done(code === 0)));
+  });
 }
 
 function run(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, ms: number): Promise<string | undefined> {
