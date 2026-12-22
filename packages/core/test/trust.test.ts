@@ -117,6 +117,10 @@ describe('stop everything', () => {
     expect(t.j.stopEverything()).toEqual({ turns: 1, jobs: 1 });
     expect((await slow).reply).toContain('Stopped');
     expect(t.j.jobs.open()).toEqual([]);
+    const job = t.j.jobs.list().find((x) => x.state === 'stopped')!;
+    const last = t.j.sessions.messages(job.sessionId!).at(-1)!;
+    expect(last.role).toBe('assistant');
+    expect(JSON.stringify(last.parts)).toContain('Stopped: ');
     expect(t.j.broker.waiting()).toEqual([]);
     stopped = true;
     expect((await t.j.handle('hi', { sessionId: other })).reply).toBe('Hello again.');

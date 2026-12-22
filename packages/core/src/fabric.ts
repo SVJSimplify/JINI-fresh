@@ -278,9 +278,23 @@ export class Fabric {
       .all(limit) as unknown as { id: string; kind: Kind; name: string; uses: number; ties: number }[];
     const ids = new Set(rows.map((r) => r.id));
     const ties = (this.db.prepare('SELECT a, rel, b, weight FROM ties').all() as unknown as Tie[]).filter((t) => ids.has(t.a) && ids.has(t.b));
-    // What nothing else holds on to belongs to you.
-    const held = new Set(ties.flatMap((t) => [t.a, t.b]));
-    const loose = rows.filter((r) => r.id !== YOU && !held.has(r.id)).map((r) => ({ a: YOU, rel: 'has', b: r.id, weight: 1 }));
+    // Everything belongs to you in the end: a group that nothing links to you hangs on by its best connected part.
+    const next = new Map<string, string[]>(rows.map((r) => [r.id, []]));
+    for (const t of ties) (next.get(t.a)!.push(t.b), next.get(t.b)!.push(t.a));
+    const seen = new Set<string>();
+    const reach = (from: string) => {
+      for (const todo = [from]; todo.length; ) {
+        const id = todo.pop()!;
+        if (!seen.has(id)) (seen.add(id), todo.push(...next.get(id)!));
+      }
+    };
+    reach(YOU);
+    const loose: Tie[] = [];
+    for (const r of [...rows].sort((x, y) => next.get(y.id)!.length - next.get(x.id)!.length)) {
+      if (seen.has(r.id)) continue;
+      loose.push({ a: YOU, rel: 'has', b: r.id, weight: 1 });
+      reach(r.id);
+    }
     return { things: rows.map(({ id, kind, name, uses, ties: n }) => ({ id, kind, name, uses, ties: n })), ties: [...ties, ...loose] };
   }
 

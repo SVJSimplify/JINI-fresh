@@ -61,6 +61,19 @@ describe('one memory', () => {
     expect(fabric.map().things.map((t) => t.name).sort()).toEqual(['Sara', 'You']);
   });
 
+  it('leaves no island on the map', () => {
+    const { fabric } = world();
+    fabric.put('app', 'app:n', 'Notepad');
+    fabric.put('chat', 'chat:1', 'A chat');
+    fabric.tie('chat:1', 'used', 'app:n');
+    fabric.put('person', 'topic:x', 'Ravi');
+    const { things, ties } = fabric.map();
+    const seen = new Set(['you']);
+    for (let i = 0; i < things.length; i++) for (const t of ties) if (seen.has(t.a) || seen.has(t.b)) (seen.add(t.a), seen.add(t.b));
+    expect([...seen].sort()).toEqual(things.map((t) => t.id).sort());
+    expect(ties.filter((t) => t.a === 'you')).toHaveLength(2);
+  });
+
   it('does not delete by a related word', () => {
     const { facts } = world();
     facts.remember('user', 'sister', 'Priya', 'core', true, 'family, sibling');
