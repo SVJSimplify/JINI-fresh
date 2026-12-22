@@ -414,6 +414,7 @@ export class Jini extends EventEmitter {
         onAppUsed: (app, sessionId) => this.appUsed(app.id, sessionId),
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
+        asked: (actor) => this.broker.whyFor?.(actor),
         onScheduled: (id, ctx) => {
           const automation = this.scheduler.list().find((a) => a.id === id);
           if (automation) this.undo.add('schedule', `Set "${automation.name}"`, { automation, added: true });
@@ -1403,7 +1404,7 @@ export class Jini extends EventEmitter {
       outcomes = r.outcomes;
       const silent = !r.text && !r.outcomes.length && !r.hitStepLimit;
       if (silent) throw new EmptyReply();
-      reply = r.text ? guardClaims(r.text, r.outcomes) : fallbackReply(r.outcomes, r.hitStepLimit);
+      reply = r.text ? guardClaims(r.text, r.outcomes, said) : fallbackReply(r.outcomes, r.hitStepLimit);
       if (r.text && r.hitStepLimit) reply += '\n\nI stopped after too many steps without finishing. Say "continue" to keep going.';
       const bad = outcomes.filter((o) => o.status !== 'ok');
       goal.status = signal.aborted ? 'cancelled' : outcomes.length && bad.length === outcomes.length ? 'failed' : 'completed';

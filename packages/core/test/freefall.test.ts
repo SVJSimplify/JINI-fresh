@@ -195,5 +195,8 @@ describe('claim guard', () => {
     expect(guardClaims('Done, I clicked play.', [{ tool: 'use_app', status: 'failed', message: 'no window' }])).toMatch(/didn't happen/);
     expect(guardClaims('I clicked play.', [{ tool: 'use_app', status: 'ok', message: 'done' }])).toBe('I clicked play.');
     expect(guardClaims('The capital of France is Paris.', [])).toBe('The capital of France is Paris.');
+    const past = 'You asked for Billie Jean. I opened it on YouTube and it was not played because of a sign-in.';
+    expect(guardClaims(past, [], 'What did I ask you to play earlier, in my other chat?')).toBe(past);
+    for (const q of ['Play Billie Jean', 'Can you play what I asked for before?', 'Play that song from yesterday']) expect(guardClaims('Done, I played it.', [], q)).toMatch(/haven't actually done anything/);
   });
 });
