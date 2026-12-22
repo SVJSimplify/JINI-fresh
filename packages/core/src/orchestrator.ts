@@ -1149,7 +1149,9 @@ export class Jini extends EventEmitter {
 
   /** Everyday things go ahead by themselves unless the user wants to be asked more. */
   asksMore(): boolean {
-    return this.store.getSetting<boolean>('approvals.more') === true;
+    // When what the user had decided cannot be read any more, asking more is the safe side.
+    const more = this.store.getSetting<boolean>('approvals.more') === true;
+    return more || this.broker.rulesUnreadable() || this.store.damaged.has('approvals.more');
   }
 
   setAsksMore(on: boolean): boolean {

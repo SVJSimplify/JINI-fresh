@@ -53,6 +53,9 @@ describe('choosing a language model', () => {
 
   it('says what is wrong in plain words', () => {
     expect(whyNot(new Error('429 Too Many Requests'), 'X')).toContain('too many requests');
+    expect(whyNot(new Error('Cannot connect to API: '), 'X')).toContain('online');
+    expect(whyNot(Object.assign(new Error('Paid model'), { statusCode: 401 }), 'The free service')).toContain('does not give that model away');
+    expect(whyNot(new Error('Sign up for free to continue. Or come back later.'), 'The free service')).toContain('counts by the hour');
     expect(whyNot(new Error('insufficient_quota'), 'X')).toContain('no credit');
     expect(whyNot(new Error('model not found'), 'X')).toContain('does not know that model');
     expect(whyNot(new Error('connect ECONNREFUSED'), 'On this PC')).toContain('No Ollama or LM Studio');

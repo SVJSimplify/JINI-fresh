@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { z } from 'zod/v4';
-import { folderIn, savedFiles, Turnstile, verdict } from '../src/background.js';
+import { folderIn, isAway, savedFiles, Turnstile, verdict } from '../src/background.js';
 import { ModelGate } from '../src/gate.js';
 import { Jini, newsText, type JiniOptions } from '../src/orchestrator.js';
 import { goesOn, mayNeedPlan, readPlan, ready } from '../src/plan.js';
@@ -322,6 +322,26 @@ describe('several models', () => {
     const bad = ModelGate.chain([m(async () => Promise.reject(new Error('a'))), m(async () => Promise.reject(new Error('b')))], 40) as MockLanguageModelV4;
     await expect(bad.doGenerate({ prompt: [] } as never)).rejects.toThrow('b');
   });
+});
+
+describe('a model that goes away', () => {
+  it('is waited for, and what the step did already is not done twice', async () => {
+    let gone = 0;
+    const t = setup((who, a, n) => {
+      if (who !== 'step') return normal(who, a, n);
+      if (n === 1) return { tool: 'save_file', args: { name: 'Flights.md', text: 'AirX' } };
+      if (gone++ < 1) throw Object.assign(new Error('the language model stopped responding'), { stalled: true });
+      return 'AirX 6 am 3,100';
+    });
+    (t.j as unknown as { site: { waits: number[] } }).site.waits = [300, 300];
+    await t.j.handle(BIG);
+    await expect.poll(() => t.j.jobs.list()[0]!.waits ?? '', { timeout: 15000, interval: 20 }).toContain('does not answer');
+    await expect.poll(() => t.j.jobs.list()[0]!.state, { timeout: 15000 }).toBe('done');
+    const again = t.asked.filter((x) => x.who === 'step').find((x) => x.a.all.includes('was interrupted before'));
+    expect(again?.a.all).toContain('Flights.md');
+    expect(isAway(new Error('x', { cause: new Error('ECONNRESET') }))).toBe(true);
+    expect(isAway(new Error('invalid api key'))).toBe(false);
+  }, 30000);
 });
 
 describe('proof', () => {

@@ -139,6 +139,11 @@ export class PermissionBroker {
     return said ? 'yes' : 'no';
   }
 
+  rulesUnreadable(): boolean {
+    this.store.getSetting('permissions.rules');
+    return this.store.damaged.has('permissions.rules');
+  }
+
   rules(): PermissionRule[] {
     return this.store.getSetting<PermissionRule[]>('permissions.rules') ?? [];
   }
