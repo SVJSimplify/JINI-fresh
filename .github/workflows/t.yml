@@ -1,21 +1,22 @@
 name: control-test
 on: push
 jobs:
-  win:
-    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  live:
+    strategy: { fail-fast: false, matrix: { model: ['kilo-auto/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'] } }
+    runs-on: windows-2025
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: python -m unittest discover tests
-        working-directory: packages/freefall-control
-      - run: ./build.ps1
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: ./packages/freefall-control/build.ps1
         shell: pwsh
-        working-directory: packages/freefall-control
+      - run: npm install -w @jini/core && npm run build -w @jini/core
+        shell: pwsh
       - run: |
-          $d = 'dist\freefall-control'; '{0:n0} MB' -f ((Get-ChildItem $d -Recurse | Measure-Object Length -Sum).Sum / 1MB)
-          $env:PYTHONIOENCODING = 'utf-8'; python tests/windows_test.py "$pwd\$d\freefall-control.exe"
+          $env:JINI_FREEFALL_EXE = "$pwd\packages\freefall-control\dist\freefall-control\freefall-control.exe"
+          node live.mjs
         shell: pwsh
-        working-directory: packages/freefall-control
+        env: { MODEL: '${{ matrix.model }}' }

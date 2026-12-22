@@ -30,7 +30,7 @@ import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
-import { FreefallBridge, useAppTool, type ScreenMode } from './freefall.js';
+import { appTools, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -45,6 +45,9 @@ import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 export type WebFetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
+/** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */
+const MAX_STEPS = 40;
+
 export interface JiniOptions {
   /** Stream reply text to the UI as it is written (message.delta events). */
   streamReplies?: boolean;
@@ -55,6 +58,8 @@ export interface JiniOptions {
   approver?: Approver;
   webFetch?: WebFetch;
   launcher?: Launcher;
+  /** For tests: where the app control helper is. */
+  freefall?: FreefallOptions;
   concurrency?: number;
   env?: NodeJS.ProcessEnv;
   approvalTimeoutMs?: number;
@@ -171,6 +176,7 @@ export class Jini extends EventEmitter {
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
   readonly freefall: FreefallBridge;
+  private oldWindowTools: ToolDef[] = [];
   private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
   private cachedModel?: Promise<LanguageModel>;
@@ -232,15 +238,13 @@ export class Jini extends EventEmitter {
     this.modelOverride = opts.model;
     this.sessions = new SessionStore(this.store.db);
     if (this.ownsStore) this.tidyAfterRestart();
-    this.freefall = new FreefallBridge(this.mcp, {
-      mode: () => this.screenMode(),
+    this.freefall = new FreefallBridge({
+      ...opts.freefall,
       onStatus: (status) => {
-        if (status.state === 'ready' && this.tools && !this.tools.get('use_app')) this.tools.register(useAppTool(this.mcp, () => this.screenMode()));
-        if (status.state !== 'ready') this.tools?.unregisterWhere((n) => n === 'use_app');
+        this.offerAppTools();
         this.emitEvent({ type: 'freefall.status', status });
       }
     });
-    if (!opts.model && this.store.getSetting<boolean>('freefall.enabled') !== false) void this.freefall.start(loadProviderConfig(this.store, this.env));
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
@@ -250,8 +254,7 @@ export class Jini extends EventEmitter {
     this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), this.skillTool()]);
     this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
     this.tools.register(this.routineTool());
-    this.tools.registerAll(
-      builtinTools({
+    const builtins = builtinTools({
         launcher: this.launcher,
         customLauncher: this.customLauncher,
         desktop: this.desktop,
@@ -264,8 +267,11 @@ export class Jini extends EventEmitter {
         htmlToText,
         onAgentCreated: (e) => this.emitEvent({ type: 'employee.created', employee: e as Employee }),
         onAgentRemoved: (id) => this.emitEvent({ type: 'employee.removed', id })
-      })
-    );
+      });
+    this.tools.registerAll(builtins);
+    this.oldWindowTools = builtins.filter((t) => OLD_WINDOW_TOOLS.has(t.name));
+    this.offerAppTools();
+    if ((!opts.model || opts.freefall) && this.screenControlOn()) void this.freefall.start();
   }
 
   /** Work cut off by a crash or shutdown is closed, so nothing looks like it is still running. */
@@ -342,10 +348,6 @@ export class Jini extends EventEmitter {
     this.provider = new ConfigurableProvider(saved);
     this.router.setProvider(this.provider);
     this.cachedModel = undefined;
-    if (this.store.getSetting<boolean>('freefall.enabled') !== false) {
-      this.freefall.stop();
-      void this.freefall.start(saved);
-    }
     return maskConfig(saved);
   }
 
@@ -516,19 +518,31 @@ export class Jini extends EventEmitter {
 
   screenMode(): ScreenMode {
     const m = this.store.getSetting<string>('freefall.mode');
-    return m === 'guide' || m === 'background' ? m : 'drive';
+    // 'guide' is what "only show me" was called before.
+    return m === 'guide' || m === 'look' ? 'look' : m === 'background' ? 'background' : 'drive';
+  }
+
+  screenControlOn(): boolean {
+    return this.store.getSetting<boolean>('freefall.enabled') !== false;
+  }
+
+  /** The model gets one way to use apps: app control when it runs, the older window tools when it cannot, none when switched off. */
+  private offerAppTools(): void {
+    if (!this.tools) return;
+    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || OLD_WINDOW_TOOLS.has(n));
+    if (!this.screenControlOn()) return;
+    const state = this.freefall.getStatus().state;
+    this.tools.registerAll(state === 'ready' || state === 'starting' ? appTools(this.freefall, this.broker, () => this.screenMode()) : this.oldWindowTools);
   }
 
   async setScreenControl(enabled: boolean, mode?: ScreenMode): Promise<unknown> {
-    const modeChanged = mode !== undefined && mode !== this.screenMode();
     if (mode) this.store.setSetting('freefall.mode', mode);
     this.store.setSetting('freefall.enabled', enabled);
-    if (modeChanged) this.freefall.stop();
     if (!enabled) {
       this.freefall.stop();
       return this.freefall.getStatus();
     }
-    return this.freefall.start(loadProviderConfig(this.store, this.env));
+    return this.freefall.start();
   }
 
   /** What is connected right now, so the model never guesses (re-read every turn). */
@@ -537,7 +551,7 @@ export class Jini extends EventEmitter {
     const ff = this.freefall.getStatus();
     const lines = [
       `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : 'not connected (use open_url / open_search instead)'}`,
-      `- Screen control (use_app): ${ff.state === 'ready' ? `ready, ${this.screenMode()} mode` : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : ff.state}`,
+      `- App control (look_at_app, use_app): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
     ];
     const can = this.tools.catalog().map((t) => `- ${t.name}: ${t.summary}`);
     return `\n\nCurrent state (live):\n${lines.join('\n')}\n\nWhat you can do (live list of your tools):\n${can.join('\n')}`;
@@ -666,6 +680,7 @@ export class Jini extends EventEmitter {
         registry: this.tools,
         history,
         text,
+        maxSteps: MAX_STEPS,
         system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${this.todoContext(session?.id)}${this.memory.contextFor(text)}${await this.skillContext(text)}${this.helperContext()}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onDelta: this.streamReplies

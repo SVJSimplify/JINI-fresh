@@ -259,13 +259,16 @@ class Reader:
     def check(self, it: Item) -> None:
         """The control must still be there, usable, and not a password."""
         try:
-            password, enabled = it.el.CurrentIsPassword, it.el.CurrentIsEnabled
+            password, enabled, name = it.el.CurrentIsPassword, it.el.CurrentIsEnabled, short(tidy(it.el.CurrentName), MAX_NAME)
         except Exception:
             raise Problem(f"{it.line()} is gone, the app has changed")
         if password or it.secret:
             raise Problem("that is a password field. Only the user may fill it in")
         if not enabled:
             raise Problem(f"{it.line()} is disabled right now")
+        if it.role not in TEXT_ROLES and name and name != it.name:
+            # The user said yes to what it was called then.
+            raise Problem(f'{it.line()} is now called "{name}"')
         try:
             r = it.el.CurrentBoundingRectangle
             if r.right > r.left and r.bottom > r.top:

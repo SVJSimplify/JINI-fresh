@@ -30,10 +30,10 @@ export function ruleFor(rules: PermissionRule[], tool: string, params: unknown):
 }
 
 /**
- * Actions that bring new code onto the machine. Each one is a separate decision, so a
- * standing "always allow" is never kept or honoured for them.
+ * Actions that bring new code onto the machine, and steps in an app that may not be undone.
+ * Each one is a separate decision, so a standing "always allow" is never kept or honoured for them.
  */
-export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start']);
+export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start', 'app.careful']);
 
 export interface Decision {
   approved: boolean;

@@ -134,7 +134,8 @@ export class ToolRegistry {
     try {
       const r = await withTimeout(def.run(args, ctx), def.timeoutMs ?? 60000, ctx.signal);
       if (r.status === 'ok') {
-        this.broker.audit(ctx.actor, name, 'automatic', 'executed', r.say);
+        // The first line says what happened. The rest can be the contents of an app, which does not belong in a log.
+        this.broker.audit(ctx.actor, name, 'automatic', 'executed', r.say.split('\n')[0]!);
         return finish({ tool: name, status: 'ok', message: r.say, data: r.data });
       }
       return finish({ tool: name, status: r.status, message: r.reason });
