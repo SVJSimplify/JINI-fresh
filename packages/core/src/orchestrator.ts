@@ -349,7 +349,7 @@ export class Jini extends EventEmitter {
     this.fabric.onChange = () => this.emitEvent({ type: 'memory.changed' });
     this.experience = new Experience(this.fabric, () => this.learningOn());
     this.experience.trim();
-    this.files = new Files({ dataDir: this.dataDir, broker: this.broker, env: this.env, onWrite: (n, sid, actor) => {
+    this.files = new Files({ dataDir: this.dataDir, broker: this.broker, env: this.env, asked: (actor) => this.broker.whyFor?.(actor), onWrite: (n, sid, actor) => {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });

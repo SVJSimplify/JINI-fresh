@@ -43,6 +43,18 @@ describe('undo', () => {
     expect(readFileSync(t.at('b.md'), 'utf8')).toBe('my own work');
   });
 
+  it('files: a place the model made up is not asked about, one the user named is', async () => {
+    let asks = 0;
+    const t = setup(() => 'ok', async () => (asks++, false));
+    const made = join(t.home, 'Desktop', 'Rainbows.md');
+    t.j.broker.whyFor = () => 'write a short explanation of rainbows and save it as a file';
+    expect((await t.call('save_file', { name: made, text: 'x' })).status).toBe('ok');
+    expect([asks, existsSync(made), existsSync(t.at('Rainbows.md'))]).toEqual([0, false, true]);
+    t.j.broker.whyFor = () => 'save it on my desktop';
+    expect((await t.call('save_file', { name: made, text: 'x' })).status).toBe('denied');
+    expect(asks).toBe(1);
+  });
+
   it('memory: a replaced fact, a forgotten one, and everything at once', async () => {
     const t = setup(() => 'ok');
     const facts = () => t.j.memory.list().map((f) => `${f.predicate} ${f.object}`).sort();
