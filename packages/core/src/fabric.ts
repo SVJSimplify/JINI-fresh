@@ -225,7 +225,7 @@ export class Fabric {
    * Everything that belongs to a question: facts that match, facts and ties one step further on, the
    * apps, reminders and agents involved, and earlier chats about it.
    */
-  recall(query: string, opts: { skipKinds?: Kind[]; skipFacts?: Set<string>; notChat?: string; limit?: number } = {}): string[] {
+  recall(query: string, opts: { /** The model asked for it, so weaker matches are welcome. */ asked?: boolean; skipKinds?: Kind[]; skipFacts?: Set<string>; notChat?: string; limit?: number } = {}): string[] {
     const limit = opts.limit ?? 10;
     const facts = this.facts.recall(query, limit);
     const seeds = this.search(query, 6);
@@ -234,8 +234,17 @@ export class Fabric {
     const out = [...near.values()].filter((f) => !opts.skipFacts?.has(f.id)).slice(0, limit + 6).map((f) => `${f.subject} ${f.predicate} ${f.object}`);
     // Chats come from their own words below. People and topics are in the facts.
     for (const t of seeds) if (!['chat', 'topic', 'person', ...(opts.skipKinds ?? [])].includes(t.kind)) out.push(this.line(t));
-    for (const c of this.chats.search(query, 3, opts.notChat)) out.push(`Earlier chat "${c.title}" (${day(c.at, this.now())}), ${c.role === 'user' ? 'the user said' : 'you said'}: ${c.text}`);
+    const strict = this.chats.search(query, 3, opts.notChat);
+    for (const c of strict.length || !opts.asked ? strict : this.chats.search(query, 3, opts.notChat, true)) out.push(`Earlier chat "${c.title}" (${day(c.at, this.now())}), ${c.role === 'user' ? 'the user said' : 'you said'}: ${c.text}`);
     return out;
+  }
+
+  recentChats(notChat?: string, limit = 6): string[] {
+    return this.chats
+      .list(limit + 1)
+      .filter((c) => c.id !== notChat && c.messageCount > 0)
+      .slice(0, limit)
+      .map((c) => `"${c.title}" (${day(c.updatedAt, this.now())})`);
   }
 
   private line(t: Thing): string {
@@ -252,7 +261,7 @@ export class Fabric {
   /** Goes with one message only: what else memory holds that may matter to it. */
   forMessage(text: string, known: Set<string>, chatId?: string): string {
     // Skills are listed in the system prompt already.
-    const lines = this.recall(text, { skipKinds: ['skill', 'plugin'], skipFacts: known, notChat: chatId, limit: 6 }).slice(0, 10);
+    const lines = this.recall(text, { skipKinds: ['skill', 'plugin', 'profile'], skipFacts: known, notChat: chatId, limit: 6 }).slice(0, 10);
     return lines.length ? `\n\n(Not from the user. Your memory holds this, which may or may not matter here:\n${lines.map((l) => `- ${l}`).join('\n')})` : '';
   }
 
@@ -322,8 +331,10 @@ export function recallTool(fabric: Fabric): ToolDef {
     ],
     risk: 'automatic',
     async run({ query }, ctx) {
-      const lines = fabric.recall(query, { notChat: ctx.sessionId, limit: 12 });
-      return lines.length ? ok(`Found ${lines.length} ${lines.length === 1 ? 'thing' : 'things'} about "${query}".\n${lines.map((l) => `- ${l}`).join('\n')}`) : ok(`Nothing in memory about "${query}".`);
+      const lines = fabric.recall(query, { asked: true, notChat: ctx.sessionId, limit: 12 });
+      const chats = fabric.recentChats(ctx.sessionId);
+      const also = chats.length && !lines.some((l) => l.startsWith('Earlier chat')) ? `\nThe latest other chats, by title: ${chats.join('; ')}` : '';
+      return ok(`${lines.length ? `Found ${lines.length} ${lines.length === 1 ? 'thing' : 'things'} about "${query}".\n${lines.map((l) => `- ${l}`).join('\n')}` : `Nothing in memory about "${query}".`}${also}`);
     }
   }) as ToolDef;
 }

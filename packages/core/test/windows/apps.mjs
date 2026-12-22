@@ -86,8 +86,9 @@ if (process.env.JINI_NET) {
   console.log(`   media: ${JSON.stringify(await jini.page.media().catch((e) => e.message))}`);
   const w = await jini.page.windows();
   console.log(`   windows: ${JSON.stringify(w)}`);
-  if (w[0]) console.log((await jini.freefall.call('look', { pid: w[0].pid, find: 'play' }).catch((e) => ({ text: e.message }))).text.slice(0, 1500));
+  if (w[0]) console.log((await jini.freefall.call('look', { pid: w[0].pid, }).catch((e) => ({ text: e.message }))).text.slice(0, 5000));
   ck('finds the right video', o.status === 'ok' && /Billie Jean/.test(o.message), o);
+  ck('sees its window', /Billie Jean/.test(w.map((x) => x.title).join()) , w);
   o = await call('open_url', { url: 'https://www.youtube.com/watch?v=9bZkp7q19f0' });
   ck('does not open a made-up video link', o.status === 'not_possible' && /GANGNAM/i.test(o.message), o);
 }

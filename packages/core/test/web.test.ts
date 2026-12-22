@@ -8,7 +8,7 @@ import { Fabric } from '../src/fabric.js';
 import { AppProblem, cameraTool } from '../src/freefall.js';
 import { MemoryGraph } from '../src/memory.js';
 import { NEVER_REMEMBER, PermissionBroker } from '../src/permissions.js';
-import { hitList, readHits, SearchRefused, WebSearch } from '../src/search.js';
+import { hitList, pageText, readHits, SearchRefused, WebSearch } from '../src/search.js';
 import { SessionStore } from '../src/sessions.js';
 import { Store } from '../src/store.js';
 import { builtinTools, type BuiltinDeps } from '../src/tools/builtin.js';
@@ -126,6 +126,13 @@ describe('web search', () => {
     const n = seen.length;
     await s.search('tea');
     expect(seen.length).toBe(n);
+  });
+
+  it('starts a page with what it says, not with its menus', () => {
+    const menu = '<ul>' + ['Deutsch', 'English', 'Suomi'].map((x) => `<li><a href="/x">${x}</a></li>`).join('') + '</ul>';
+    const t = pageText(`<main>${menu.repeat(30)}<p>Billie Jean is a song by <a href="/mj">Michael Jackson</a>. ${'It was released in 1983. '.repeat(30)}</p></main>`);
+    expect(t.startsWith('Billie Jean is a song by Michael Jackson')).toBe(true);
+    expect(t).not.toContain('Suomi');
   });
 
   it('never sends an address on this PC to a service', async () => {

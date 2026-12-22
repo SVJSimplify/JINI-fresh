@@ -56,7 +56,7 @@ export class SessionStore {
    * Earlier chats that spoke of something, the best line of each. Two of the words asked about must be
    * there (or the only one), so one common word does not drag in chats that have nothing to do with it.
    */
-  search(query: string, limit = 5, notChat?: string): { sessionId: string; title: string; at: number; role: ChatMessage['role']; text: string }[] {
+  search(query: string, limit = 5, notChat?: string, loose = false): { sessionId: string; title: string; at: number; role: ChatMessage['role']; text: string }[] {
     const terms = searchTerms(query);
     if (!terms) return [];
     const rows = this.db
@@ -67,7 +67,7 @@ export class SessionStore {
       )
       .all(terms) as { sid: string; title: string; created: number; role: ChatMessage['role']; text: string; part: string }[];
     const words = searchWords(query).map((w) => (w.length > 5 ? w.slice(0, 5) : w));
-    const need = Math.min(2, words.length);
+    const need = loose ? 1 : Math.min(2, words.length);
     const seen = new Set(notChat ? [notChat] : []);
     const out = [];
     for (const r of rows) {
@@ -201,7 +201,8 @@ export class SessionStore {
   }
 }
 
-const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n').slice(0, 8000);
+/** What a message is found by: its words, and one line for each thing that was done. */
+const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
 
 function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
   const args = JSON.stringify(p.args ?? {});

@@ -161,12 +161,15 @@ export class PageCheck {
   async shows(before: OpenWindow[], signal?: AbortSignal, ms = 7000, fits?: (title: string) => boolean): Promise<OpenWindow | undefined> {
     if (!this.ready()) return undefined;
     const old = new Set(before.map((w) => `${w.pid}|${w.title}`));
-    const end = Date.now() + ms;
+    let end = Date.now() + ms;
+    // A browser that was closed, or never used before, takes its time to come up.
+    const patient = before.length ? 0 : Date.now() + this.pause * 75;
     let last = '';
     let best: OpenWindow | undefined;
     while (Date.now() < end && !signal?.aborted) {
       await wait(this.pause, signal);
       const now = await this.windows(signal);
+      if (!now.length && Date.now() >= end - this.pause && Date.now() < patient) end += this.pause * 2;
       const fresh = now.filter((w) => !old.has(`${w.pid}|${w.title}`) && !NOT_YET.test(pageTitle(w.title)));
       const hit = fits ? now.find((w) => fits(pageTitle(w.title))) : (fresh.find((w) => w.front) ?? fresh[0]);
       if (hit && (fits || hit.title === last)) return { ...hit, title: pageTitle(hit.title) };

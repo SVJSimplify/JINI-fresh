@@ -209,11 +209,22 @@ export function htmlToText(html: string): string {
 }
 
 /** Like htmlToText, without the menus and footers that would fill the first part a model reads. */
-function pageText(html: string): string {
-  const main = /<(main|article)\b[^>]*>([\s\S]*?)<\/\1>/i.exec(html)?.[2] ?? '';
-  const whole = htmlToText(html.replace(/<(nav|header|footer|aside|svg|form)\b[\s\S]*?<\/\1>/gi, ' '));
-  const core = htmlToText(main);
-  return core.length > 400 ? core : whole || htmlToText(html);
+export function pageText(html: string): string {
+  const main = /<(main|article)\b[^>]*>([\s\S]*)<\/\1>/i.exec(html)?.[2] ?? '';
+  for (const part of [main, html]) {
+    const text = part
+      .replace(/<(script|style|noscript|nav|header|footer|aside|svg|form|button)\b[\s\S]*?<\/\1>/gi, ' ')
+      .split(/<\/?(?:p|div|li|ul|ol|table|tr|h[1-6]|section|br|dd|dt|blockquote|pre)\b[^>]*>/i)
+      .flatMap((b) => {
+        const all = htmlToText(b);
+        const links = [...b.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)].reduce((n, m) => n + htmlToText(m[1]!).length, 0);
+        // A line that is nothing but a link is a menu.
+        return all && links < all.length * 0.8 ? [all] : [];
+      })
+      .join('\n');
+    if (text.length > 400) return text;
+  }
+  return htmlToText(html);
 }
 
 export function parseSearchResults(html: string): SearchHit[] {

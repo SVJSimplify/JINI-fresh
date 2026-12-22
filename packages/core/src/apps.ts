@@ -195,7 +195,7 @@ export function findAppTool(index: AppIndex, fabric: Fabric): ToolDef {
       const hit = await index.find(query);
       const total = index.list().length;
       if (!total) return notPossible('The list of installed apps is not ready yet. Try open_app with the name.');
-      const list = [...new Map(['app' in hit ? [hit.app] : hit.close, fabric.search(query, 12, ['app'])].flat().map((a) => [a.id, a])).values()].slice(0, 15);
+      const list = [...new Map(['app' in hit ? [hit.app] : hit.close, fabric.search(query.replace(/\b(windows|microsoft|app|apps|application|program|software)\b/gi, ' '), 12, ['app'])].flat().map((a) => [a.id, a])).values()].slice(0, 15);
       if (!list.length) return ok(`None of the ${total} apps on this PC match "${query}".`);
       return ok(`${list.length} of ${total} apps match "${query}".\n${list.map((a) => `- ${a.name}${a.note ? ` (you have tips for it)` : ''}`).join('\n')}`);
     }
