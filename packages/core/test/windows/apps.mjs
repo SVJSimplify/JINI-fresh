@@ -110,9 +110,7 @@ if (process.env.JINI_NET) {
   const wins = (await jini.page.windows()).length;
   o = await call('web_open', { url: 'https://en.wikipedia.org/wiki/Tea' });
   ck('reads a page in its own Edge', o.status === 'ok' && /Camellia sinensis/.test(o.message), o);
-  o = await call('web_open', { find: 'Search' });
-  const box = /\[(\d+)\] (?:searchbox|textbox|combobox)/i.exec(o.message)?.[1];
-  o = await call('web_use', { steps: [{ do: 'type', on: Number(box), text: 'Billie Jean' }, { do: 'keys', keys: 'enter' }] });
+  o = await call('web_use', { steps: [{ do: 'type', on: 'Search Wikipedia', text: 'Billie Jean' }, { do: 'keys', keys: 'enter' }] });
   ck('types and searches there', o.status === 'ok' && /Michael Jackson/.test(o.message), o);
   ck('and shows no window for it', (await jini.page.windows()).length === wins, await jini.page.windows());
 }
