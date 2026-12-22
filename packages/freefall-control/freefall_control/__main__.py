@@ -55,6 +55,10 @@ def main() -> None:
                 r = control.check(**p)
             elif op == "act":
                 r = control.act(**p)
+            elif op == "idle":
+                from .win32 import idle_seconds
+
+                r = dict(seconds=round(idle_seconds(), 1))
             elif op == "camera":
                 from .camera import cameras
 

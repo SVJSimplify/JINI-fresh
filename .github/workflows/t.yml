@@ -31,16 +31,22 @@ jobs:
         run: |
           $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\packages\freefall-control\dist\freefall-control\freefall-control.exe"
           node packages/core/test/windows/apps.mjs
-  coders:
+  live:
+    strategy: { fail-fast: false, matrix: { model: ['kilo-auto/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'] } }
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - shell: pwsh
+        env: { MODEL: '${{ matrix.model }}' }
         run: |
+          & packages/freefall-control/build.ps1
+          Set-Location $env:GITHUB_WORKSPACE
           npm install -w @jini/core --no-audit --no-fund
           npm run build -w @jini/core
-          npm i -g @anthropic-ai/claude-code @openai/codex opencode-ai
-          node packages/core/test/windows/coders.mjs
+          $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\packages\freefall-control\dist\freefall-control\freefall-control.exe"
+          node live.mjs

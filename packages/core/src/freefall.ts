@@ -136,7 +136,7 @@ export class FreefallBridge {
   }
 
   /** One request. Cancelling tells the helper to let go at once, and ends it if it does not. */
-  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
+  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
     if (signal?.aborted) throw new Error('cancelled');
     if (this.status.state !== 'ready') await this.start();
     const child = this.child;
@@ -186,14 +186,25 @@ const TERMINAL = /^(cmd|powershell|powershell_ise|pwsh|windowsterminal|wt|conhos
 const CHAT_EXE = /slack|discord|whatsapp|telegram|teams|outlook|^olk$|signal|messenger|thunderbird|skype|zoom/;
 const CHAT_TITLE = /\b(whatsapp|gmail|outlook|messenger|slack|discord|telegram|instagram|linkedin|twitter|reddit|teams|inbox|mail|chat|compose)\b/i;
 const WEIGHTY =
-  /\b(send|post|publish|tweet|reply|share|submit|delete|remove|discard|erase|empty|clear all|format|reset|buy|pay|purchase|order|checkout|check out|subscribe|unsubscribe|donate|transfer|confirm|approve|accept|agree|allow|grant|authori[sz]e|install|uninstall|replace|overwrite|don'?t save|sign out|log ?out|sign up|deactivate|close account|book|reserve|call|block|unfriend|leave|shut ?down|restart|turn off)\b/i;
+  /\b(send|post|publish|tweet|reply|share|submit|delete|remove|discard|erase|empty|clear all|format|reset|buy|pay|purchase|order|checkout|check out|subscribe|unsubscribe|donate|transfer|confirm|approve|accept|agree|allow|grant|authori[sz]e|install|uninstall|replace|overwrite|don'?t save|sign out|log ?out|sign up|deactivate|close account|book|reserve|call|block|unfriend|leave|shut ?down|restart|turn off|upload|attach|register|join|apply|cancel (order|booking|subscription)|save changes)\b/i;
+/** Pages where a wrong click costs money. Everything there gets its own question. */
+const MONEY_TITLE = /\b(checkout|check out|payments?|billing|net ?banking|internet banking|online banking|paypal|razorpay|stripe|paytm|phonepe|google pay|upi)\b/i;
+const ACCOUNT_TITLE = /\b(security|password|passkeys?|two.factor|2.?step|privacy|account settings|permissions|recovery)\b/i;
+const BROWSER_EXE = /^(msedge|chrome|brave|firefox|opera|vivaldi|arc|zen|librewolf)$/;
+const MOVES = /^(link|tab|menu|menu item|item|list item|tree item|heading|text|image|group)$/;
+/** An e-mail address, a phone number or another long number. */
+const PERSONAL = /[^\s@]+@[^\s@]+\.[a-z]{2,}|(?:\+?\d[\s().-]?){9,}\d/i;
 const PROGRAM = /\.(exe|msi|bat|cmd|ps1|vbs|js|jse|wsf|scr|reg|com|hta|msix|appx)$/i;
 
 /** Why a step gets its own question every time, or undefined when the yes for the app covers it. */
-export function weighty(s: Checked['steps'][number], at: Pick<Checked, 'exe' | 'title'>): string | undefined {
+export function weighty(s: Checked['steps'][number], at: Pick<Checked, 'exe' | 'title'>, personal: (text: string) => boolean = () => false): string | undefined {
   if (s.do === 'scroll' || s.do === 'wait') return undefined;
+  const web = BROWSER_EXE.test(at.exe);
   if (TERMINAL.test(at.exe) || (at.exe === 'explorer' && at.title === 'Run')) return 'it can run commands on this PC';
   const chat = CHAT_EXE.test(at.exe) || CHAT_TITLE.test(at.title);
+  if (web && MONEY_TITLE.test(at.title)) return 'this is a payment page';
+  if ((at.exe === 'systemsettings' || ACCOUNT_TITLE.test(at.title)) && s.do !== 'keys' && !MOVES.test(s.role)) return 'it may change settings or an account';
+  if (s.do === 'type' && (web || chat) && (PERSONAL.test(s.text) || personal(s.text))) return 'it gives out personal details';
   if (s.do === 'keys') {
     const keys = s.keys.toLowerCase().split('+').map((k) => k.trim());
     const enters = keys.some((k) => /^(enter|return|ret)$/.test(k));
@@ -295,7 +306,7 @@ export function cameraTool(ff: Pick<FreefallBridge, 'call'>, broker: Pick<Permis
   }) as ToolDef;
 }
 
-export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode: () => ScreenMode, memory?: AppMemory): ToolDef[] {
+export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode: () => ScreenMode, memory?: AppMemory, how: { more(): boolean; personal(text: string): boolean } = { more: () => true, personal: () => false }): ToolDef[] {
   const yes = new Map<string, number>();
   return [
     defineTool({
@@ -362,13 +373,13 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
         if (c instanceof AppProblem) return notPossible(c.message);
 
         const list = c.steps.filter((s) => s.do !== 'wait' && (s.do !== 'scroll' || c.steps.length === 1)).map(stepWords);
-        const why = c.steps.map((s) => weighty(s, c)).find(Boolean);
+        const why = c.steps.map((s) => weighty(s, c, how.personal)).find(Boolean);
         const key = `${ctx.sessionId ?? ctx.origin}|${c.pid}`;
         const names = c.steps.map((s) => s.name).join(' ');
         if (why) {
           const d = await broker.request({ type: 'app.careful', description: `In ${c.app}: ${list.join(', then ')}\nI ask about this one because ${why}. Window: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list } }, ctx.actor, 'controlled', names);
           if (!d.approved) return deniedBy(`Not allowed: ${d.reason}`);
-        } else if (rule?.effect === 'ask' || (rule?.effect !== 'allow' && Date.now() - (yes.get(key) ?? 0) > YES_LASTS_MS)) {
+        } else if (rule?.effect === 'ask' || (rule?.effect !== 'allow' && how.more() && Date.now() - (yes.get(key) ?? 0) > YES_LASTS_MS)) {
           const d = await broker.request({ type: `using ${c.app}`, description: `Use ${c.app} for this\nFirst: ${list.join(', then ')}\nWindow: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list } }, ctx.actor, 'controlled', names);
           if (!d.approved) return deniedBy(`Not allowed: ${d.reason}`);
         }

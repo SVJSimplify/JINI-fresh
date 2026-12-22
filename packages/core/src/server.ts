@@ -49,7 +49,7 @@ interface Rpc {
  * rules, screen control, pairing) changes what can run on the PC and stays on the PC.
  */
 export const PHONE_METHODS = new Set([
-  'handle', 'turn.cancel', 'turns.active', 'tools.list', 'sessions.list', 'sessions.get', 'sessions.new',
+  'handle', 'jobs.list', 'jobs.stop', 'talk.state', 'turn.cancel', 'turns.active', 'tools.list', 'sessions.list', 'sessions.get', 'sessions.new',
   'goals.list', 'goals.get', 'goals.mindmap', 'mindmap', 'employees.list', 'todos.get',
   'automations.list', 'automations.pause', 'automations.resume', 'automations.cancel',
   'audit.list', 'provider.get', 'provider.set', 'permission.respond', 'browser.status', 'system.stats'
@@ -95,7 +95,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const broadcast = (m: unknown) => clients.forEach((c) => send(c, m));
 
   jini.setApprover((req: PermissionRequest) => {
-    if (!clients.size && !pairing?.hasPeers()) return Promise.resolve({ approved: false, reason: 'Jini was not open to ask you' });
+    // Work in the background can wait for a window to open. A reply in a chat cannot.
+    if (!clients.size && !pairing?.hasPeers() && !req.actor.startsWith('job:')) return Promise.resolve({ approved: false, reason: 'Jini was not open to ask you' });
     return new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => {
       pending.set(req.id, { req, answer });
     });
@@ -132,6 +133,15 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
 
   const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone') => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
+    // Work in the background and its plans.
+    'jobs.list': (p) => jini.jobs.list(typeof p.sessionId === 'string' ? p.sessionId : undefined).filter((j) => j.state !== 'stopped' || j.steps.length > 0),
+    'jobs.stop': (p) => jini.jobs.stop(need(p.id, 'id')),
+    'jobs.tell': (p) => jini.tellJob(need(p.id, 'id'), need(p.text, 'text')),
+    // Set while the person types or speaks, so news waits for a pause.
+    'talk.state': (p) => jini.setTalking(p.busy === true),
+    // A yes or no in words, for a voice. It never reaches the model.
+    'approvals.say': (p) => ({ answer: jini.broker.answerInWords(need(p.text, 'text')) ?? null }),
+    'approvals.style': (p) => ({ more: typeof p.more === 'boolean' ? jini.setAsksMore(p.more) : jini.asksMore() }),
     'turn.cancel': (p) => jini.cancelTurn(typeof p.sessionId === 'string' ? p.sessionId : undefined),
     'turns.active': () => jini.activeTurns(),
     'tools.list': () => jini.tools.catalog(),

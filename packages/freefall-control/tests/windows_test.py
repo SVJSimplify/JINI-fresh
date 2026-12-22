@@ -193,6 +193,9 @@ def camera(h: Helper) -> None:
         ck("takes a photo", p["ok"] and Path(p["result"]["path"]).stat().st_size > 1000, p)
     m = h("media")
     ck("can be asked what is playing", m["ok"] and isinstance(m["result"], list), m)
+    time.sleep(2)
+    a = h("idle")
+    ck("knows how long nobody has touched the PC", a["ok"] and a["result"]["seconds"] >= 1.5, a)
 
 
 def picture(h: Helper) -> None:

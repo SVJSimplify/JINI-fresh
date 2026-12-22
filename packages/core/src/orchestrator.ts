@@ -36,7 +36,7 @@ import { learn } from './learn.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
 import { Browsers, LABEL, PageCheck, videoIdsIn } from './web.js';
 import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
-import { defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
+import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
 import { AutomationScheduler, describeSchedule } from './scheduler.js';
@@ -46,6 +46,12 @@ import { Compactor, contextSize, historyBudget, tooLong } from './compact.js';
 import { helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
 import { z } from 'zod/v4';
 import { RunLog, type Run } from './runs.js';
+import { describeJobs, Jobs, type Job } from './jobs.js';
+import { ModelGate } from './gate.js';
+import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step } from './plan.js';
+import { jobTool, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
+import { spoken } from './voice.js';
+import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
 import { CancelledError, TaskQueue, Workforce } from './workforce.js';
@@ -75,6 +81,8 @@ export interface JiniOptions {
   /** For tests: stand-ins for the coding agents. */
   coders?: Partial<ConstructorParameters<typeof Coders>[0]>;
   concurrency?: number;
+  /** Longer work goes on in the background while the chat stays free. Off for a plain library call, which waits for the answer. */
+  background?: boolean | { detachMs?: number; quietMs?: number; planMs?: number };
   /** How long a chat must be quiet before Jini learns from it. */
   learnAfterMs?: number;
   env?: NodeJS.ProcessEnv;
@@ -95,6 +103,8 @@ export interface HandleOptions {
 export interface HandleResult {
   goalId: string;
   reply: string;
+  /** Set when the work goes on in the background. */
+  job?: number;
   intent: IntentResult;
   goal: Goal;
   sessionId?: string;
@@ -145,6 +155,22 @@ export function shortList(items: { name: string; about: string }[], room: number
 
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
+const ON_IT = 'On it.';
+/** Facts that are nobody's business but the user's. */
+const PRIVATE_FACT = /address|phone|mobile|e-?mail|birth|born|allerg|diagnos|illness|condition|medic|doctor|salary|earns|debt|insurance|weigh|pregnan|religio|votes/i;
+
+/** Results of background work, told together in one message. */
+export function newsText(jobs: Job[]): string {
+  const head = (j: Job) => (j.asks ? `About "${j.goal}":` : j.state === 'done' ? `Done: ${j.goal}` : j.state === 'partly' ? `Partly done: ${j.goal}` : j.state === 'stopped' ? `Stopped: ${j.goal}` : `That didn't work: ${j.goal}`);
+  const body = (j: Job) => (j.asks ? (j.waits ?? '') : [j.answer, j.state === 'done' ? '' : j.evidence && !j.answer.includes(j.evidence) ? j.evidence : ''].filter(Boolean).join('\n\n'));
+  if (jobs.length === 1) {
+    const j = jobs[0]!;
+    // Short work needs no heading: the answer says it.
+    return j.loose && j.state === 'done' ? j.answer : `${j.asks ? head(j) : `**${head(j)}**`}\n\n${body(j)}`.trim();
+  }
+  return jobs.map((j) => `- **${head(j)}** ${body(j).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n');
+}
+
 class EmptyReply extends Error {}
 
 export class Jini extends EventEmitter {
@@ -171,6 +197,17 @@ export class Jini extends EventEmitter {
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
   private readonly compactor: Compactor;
+  /** Work that goes on while the conversation stays free. */
+  readonly jobs: Jobs;
+  private readonly site: Worksite;
+  private readonly gate = new ModelGate();
+  private readonly bg?: { detachMs: number; quietMs: number; planMs: number };
+  private readonly newsTimers = new Map<string, NodeJS.Timeout>();
+  /** Until when the user counts as typing or speaking. */
+  private talkingUntil = 0;
+  private lastTalk = 0;
+  /** Which step of which job a run belongs to. */
+  private readonly runsOfJobs = new Map<string, { job: string; step: string }>();
   /** Work done by agents and helpers, kept across restarts. */
   readonly runs: RunLog;
   /** Claude Code, Codex, OpenCode and Hermes, where they are installed. */
@@ -209,7 +246,10 @@ export class Jini extends EventEmitter {
     this.streamReplies = opts.streamReplies ?? false;
     this.router = new IntentRouter(this.provider);
     this.broker = new PermissionBroker(this.store, opts.approver, opts.approvalTimeoutMs);
-    this.broker.onEvent = (e) => this.emitEvent(e);
+    this.broker.onEvent = (e) => {
+      this.emitEvent(e);
+      this.jobAsks(e.request.actor);
+    };
     this.dataDir = opts.dataDir ?? this.env.JINI_DATA_DIR ?? (opts.dbPath && opts.dbPath !== ':memory:' ? dirname(opts.dbPath) : join(tmpdir(), `jini-${randomUUID()}`));
     this.mcp = new McpManager();
     this.capabilities = new CapabilityManager({ store: this.store, broker: this.broker, mcp: this.mcp, dataDir: this.dataDir });
@@ -256,8 +296,22 @@ export class Jini extends EventEmitter {
     this.sessions = new SessionStore(this.store.db);
     this.compactor = new Compactor(this.sessions);
     this.runs = new RunLog(this.store.db);
-    this.runs.onChange = (run) => this.emitEvent({ type: 'run.updated', run });
+    this.runs.onChange = (run) => {
+      this.emitEvent({ type: 'run.updated', run });
+      const at = this.runsOfJobs.get(run.id);
+      if (at) run.steps.forEach((s, i) => this.jobs.tool(at.job, at.step, { key: `${run.id}:${i}`, tool: s.tool ?? s.what, args: s.args, status: s.status, note: s.what === s.tool ? s.note : [s.what, s.note].filter(Boolean).join('. ') }));
+    };
     if (this.ownsStore) this.tidyAfterRestart();
+    if (opts.background) this.bg = { detachMs: 8000, quietMs: 1500, planMs: 4000, ...(typeof opts.background === 'object' ? opts.background : {}) };
+    this.site = new Worksite(this.host());
+    this.jobs = new Jobs(this.store.db, this.site, (t) => planFilter()(t) && !ON_SCREEN.has(t));
+    this.jobs.onChange = (job) => this.emitEvent({ type: 'job.updated', job });
+    this.jobs.onNews = (job) => this.newsSoon(job.sessionId);
+    this.jobs.onUnplanned = (job) => void this.planJob(job.id, job.request, job.sessionId);
+    this.gate.onWait = (until) => {
+      const why = until ? `the AI service has had enough requests for now. It goes on around ${new Date(until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : undefined;
+      for (const j of this.jobs.open()) this.jobs.hold(j.id, why);
+    };
     this.freefall = new FreefallBridge({
       ...opts.freefall,
       onStatus: (status) => {
@@ -290,7 +344,9 @@ export class Jini extends EventEmitter {
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
     this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), recallTool(this.fabric), this.skillTool()]);
-    this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
+    // With jobs there is one kind of plan. The to-do list is for when everything happens in the chat itself.
+    if (this.bg) this.tools.register(jobTool({ jobs: () => this.jobs, begin: (goal, sid) => this.beginJob(goal, sid), goAhead: (id) => this.site.goAhead(id) }));
+    else this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
     this.tools.register(this.routineTool());
     const builtins = builtinTools({
         launcher: this.launcher,
@@ -325,6 +381,8 @@ export class Jini extends EventEmitter {
     this.offerAppTools();
     this.offerBrowserTools(this.browser.status().connected);
     this.syncFabric();
+    // Work that was cut off goes on where it can.
+    if (this.bg) this.jobs.resume();
     if ((!opts.model || opts.freefall) && this.screenControlOn()) void this.freefall.start();
   }
 
@@ -363,6 +421,7 @@ export class Jini extends EventEmitter {
     f.sync('reminder', this.scheduler.list().map((a) => ({ id: a.id, name: a.name, words: a.action.type === 'notify' ? a.action.message : a.action.text, data: { when: describeSchedule(a.schedule), on: a.enabled } })));
     f.sync('skill', this.skills.list().map((k) => ({ id: k.name, name: k.name, words: k.description.slice(0, 200) })));
     f.sync('plugin', this.plugins.list().map((p) => ({ id: p.name, name: p.name, words: (p.description ?? '').slice(0, 200) })));
+    f.sync('job', this.jobs.list(undefined, 60).filter((j) => !j.draft && j.steps.length).map((j) => ({ id: j.id, name: j.goal, words: `${j.request.slice(0, 200)} ${j.answer.replace(/\s+/g, ' ').slice(0, 400)}`, data: { when: `${j.state}, ${new Date(j.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` } })));
     f.sync('routine', this.routines().map((r) => ({ id: r.id, name: r.title, words: (r.description ?? r.instructions).slice(0, 200) })));
     f.sync('chat', this.sessions.list(1000).filter((s) => s.messageCount > 0).map((s) => ({ id: s.id, name: s.title, data: { at: s.updatedAt } })));
     if (this.onWindows()) f.sync('profile', this.browsers.profiles().map((p) => ({ id: `${p.browser}/${p.dir}`, name: `${LABEL[p.browser]} ${p.name}`, words: p.also.join(', ') })));
@@ -446,6 +505,9 @@ export class Jini extends EventEmitter {
     clearTimeout(this.learning.get(id));
     this.learning.delete(id);
     this.compactor.forget(id);
+    clearTimeout(this.newsTimers.get(id));
+    this.newsTimers.delete(id);
+    this.jobs.removeSession(id);
     this.fabric.drop(`chat:${id}`);
     return this.sessions.delete(id);
   }
@@ -520,6 +582,9 @@ export class Jini extends EventEmitter {
     for (const t of this.learning.values()) clearTimeout(t);
     this.learning.clear();
     this.apps.stop();
+    this.jobs.stopAll();
+    for (const t of this.newsTimers.values()) clearTimeout(t);
+    this.newsTimers.clear();
     this.coders.stopAll();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
@@ -638,7 +703,7 @@ export class Jini extends EventEmitter {
     const base = this.synthesizeReply(goal);
     const reply = intent.fallbackReason ? `(The language model failed: ${intent.fallbackReason}. I used offline rules.)\n${base}` : base;
     this.save(goal);
-    this.emitEvent({ type: 'message', goalId: goal.id, text: reply });
+    this.emitEvent({ type: 'message', goalId: goal.id, text: reply, spoken: spoken(reply) });
     return { goalId: goal.id, reply, intent, goal };
   }
 
@@ -694,7 +759,7 @@ export class Jini extends EventEmitter {
         if (t) this.appUsed(t.id, sessionId);
       }
     };
-    this.tools.registerAll([...appTools(this.freefall, this.broker, () => this.screenMode(), memory), cameraTool(this.freefall, this.broker)]);
+    this.tools.registerAll([...appTools(this.freefall, this.broker, () => this.screenMode(), memory, { more: () => this.asksMore(), personal: (t) => this.isPersonal(t) }), cameraTool(this.freefall, this.broker)]);
   }
 
   /** Tools for browser tabs exist for the model only while the extension that carries them out is there. */
@@ -715,14 +780,14 @@ export class Jini extends EventEmitter {
   }
 
   /** What is connected right now, so the model never guesses (re-read every turn). */
-  private runtimeContext(): string {
+  private runtimeContext(allow: (tool: string) => boolean = () => true): string {
     const b = this.browser.status();
     const ff = this.freefall.getStatus();
     const lines = [
       `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : `not connected. To use a page that is open in a browser, use ${this.tools.get('use_app') ? 'look_at_app and use_app on the browser window' : 'open_url and open_search'}`}`,
       `- App control (look_at_app, use_app): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
     ];
-    const can = this.tools.catalog().map((t) => `- ${t.name}: ${t.summary}`);
+    const can = this.tools.catalog().filter((t) => allow(t.name)).map((t) => `- ${t.name}: ${t.summary}`);
     return `\n\nCurrent state (live):\n${lines.join('\n')}\n\nWhat you can do (live list of your tools):\n${can.join('\n')}`;
   }
 
@@ -757,6 +822,10 @@ export class Jini extends EventEmitter {
   private async handleWithAgent(text: string, model: LanguageModel, opts: HandleOptions): Promise<HandleResult> {
     const session = opts.origin === 'automation' ? undefined : opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession();
     if (!session) return this.runTurn(text, model, opts, undefined);
+    this.lastTalk = Date.now();
+    // A plain yes or no belongs to the question that is on the screen, if there is one.
+    const answered = this.broker.answerInWords(text);
+    if (answered) return this.say(session, text, { yes: 'OK, going ahead.', no: 'OK, I left it.', 'on screen': 'For this one I need you to press the button on the card itself.', which: 'More than one question is open. Please answer on the cards.' }[answered]);
     const prev = this.queues.get(session.id) ?? Promise.resolve();
     const mine = prev.catch(() => undefined).then(() => this.runTurn(text, model, opts, this.sessions.get(session.id) ?? session));
     this.queues.set(session.id, mine);
@@ -765,6 +834,184 @@ export class Jini extends EventEmitter {
     } finally {
       if (this.queues.get(session.id) === mine) this.queues.delete(session.id);
     }
+  }
+
+  // ---- Work in the background ----
+
+  /** A message Jini writes without asking a model. */
+  private tell(sessionId: string, text: string, goalId: string = randomUUID(), news = false): HandleResult {
+    this.sessions.append(sessionId, 'assistant', [{ type: 'text', text }], goalId);
+    this.emitEvent({ type: 'session.updated', sessionId });
+    this.emitEvent({ type: 'message', goalId, sessionId, text, spoken: spoken(text), ...(news ? { news } : {}) });
+    return { goalId, reply: text, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal: this.newGoal(text), sessionId };
+  }
+
+  private say(session: SessionInfo, said: string, reply: string): HandleResult {
+    this.sessions.append(session.id, 'user', [{ type: 'text', text: said }]);
+    return this.tell(session.id, reply);
+  }
+
+  /** Bigger requests become a job with a plan. The answer is one short line, and the chat is free again. */
+  private async takeOn(text: string, session: SessionInfo, model: LanguageModel, goal: Goal, signal: AbortSignal): Promise<HandleResult | undefined> {
+    const drafts = this.jobs.list(session.id, 5).filter((j) => j.draft && j.state === 'waiting');
+    if (drafts.length === 1) {
+      const yes = yesOrNo(text) ?? (goesOn(text) ? true : undefined);
+      if (yes) return this.jobs.go(drafts[0]!.id) && { ...this.tell(session.id, ON_IT, goal.id), goal, job: drafts[0]!.no };
+      if (yes === false) return this.jobs.stop(drafts[0]!.id) ? { ...this.tell(session.id, 'OK, I left it.', goal.id), goal } : undefined;
+    }
+    const blocked = this.jobs.open().filter((j) => j.waits?.includes(NEEDS_SCREEN));
+    if (blocked.length === 1 && /^\W*(yes|ok(ay)?|sure)?\W*(go ahead|go on|you can use (it|my mouse|the screen))\W*$/i.test(text)) {
+      this.site.goAhead(blocked[0]!.id);
+      return { ...this.tell(session.id, 'OK, I go on.', goal.id), goal, job: blocked[0]!.no };
+    }
+    if (!mayNeedPlan(text)) return undefined;
+    const planning = makePlan(model, text, this.planContext(signal, session.id));
+    if (this.agentMode() === 'plan') {
+      const draft = await planning.catch(() => null);
+      if (!draft || signal.aborted) return undefined;
+      const job = this.jobs.propose(draft, text, session.id);
+      return { ...this.tell(session.id, `${draft.goal}\n\n${draft.steps.map((s, i) => `${i + 1}. ${s.text}${s.who === 'Jini' ? '' : ` (${s.who})`}`).join('\n')}\n\nShould I start?`, goal.id), goal, job: job.no };
+    }
+    // Quick planners decide before anything is said. A slow one does not keep the user waiting.
+    const early = await Promise.race([planning.catch(() => null), new Promise<'slow'>((r) => setTimeout(() => r('slow'), this.bg!.planMs).unref?.())]);
+    if (early === null || signal.aborted) return undefined;
+    const job = early === 'slow' ? this.jobs.begin(text, session.id) : this.jobs.start(early, text, session.id);
+    if (early === 'slow') void planning.catch(() => null).then((draft) => this.jobs.give(job.id, draft));
+    return { ...this.tell(session.id, ON_IT, goal.id), goal, job: job.no };
+  }
+
+  /** A job the model itself asked for. */
+  private async beginJob(goal: string, sessionId?: string): Promise<Job> {
+    const job = this.jobs.begin(goal, sessionId);
+    void this.planJob(job.id, goal, sessionId);
+    return job;
+  }
+
+  /** The person said something about one job, on its card or on the plan map. */
+  tellJob(id: string, text: string): Job | undefined {
+    const j = this.jobs.get(id);
+    if (j?.draft) return yesOrNo(text) || goesOn(text) ? this.jobs.go(id) : this.jobs.change(id, text);
+    if (j?.waits?.includes(NEEDS_SCREEN) && (yesOrNo(text) || goesOn(text))) {
+      this.site.goAhead(id);
+      return this.jobs.get(id);
+    }
+    return this.jobs.change(id, text);
+  }
+
+  private async planJob(id: string, request: string, sessionId?: string): Promise<void> {
+    const signal = this.jobs.signal(id) ?? this.closed.signal;
+    const model = await this.agentModel();
+    const draft: Draft | null = model ? await makePlan(this.gate.wrap(model), request, this.planContext(signal, sessionId)).catch(() => null) : null;
+    this.jobs.give(id, draft);
+  }
+
+  private planContext(signal?: AbortSignal, sessionId?: string): PlanContext {
+    const running = this.jobs.open().filter((j) => !j.draft && (!sessionId || j.sessionId === sessionId));
+    return {
+      workers: workersOf(this.workforce.list().filter((e) => e.status !== 'disabled'), this.coders.list()),
+      now: new Date().toString().replace(/ GMT.*/, ''),
+      running: running.length ? running.map((j) => `#${j.no} ${j.goal}`).join('\n') : undefined,
+      signal
+    };
+  }
+
+  private jobContext(sessionId?: string): string {
+    if (!this.bg || !sessionId) return '';
+    const open = this.jobs.open();
+    const past = this.jobs.list(sessionId, 4).filter((j) => !['working', 'waiting'].includes(j.state) && Date.now() - j.updatedAt < 86400000);
+    if (!open.length && !past.length) return '';
+    return `\n\nWork in the background. You are the one doing it, and it goes on by itself while you talk:\n${describeJobs([...open, ...past])}\n- If the user asks how it is going, answer from this list.\n- If they change, answer or stop one of these, pass it on with background_job. If it is not clear which one they mean, ask.\n- Anything else they say has nothing to do with it: answer normally, and do not bring the jobs up.\n- Never do the work of a running job again yourself.`;
+  }
+
+  /** The user is typing or speaking, or has stopped. Without news it runs out by itself, so a closed window cannot keep Jini quiet. */
+  setTalking(on: boolean): void {
+    this.talkingUntil = on ? Date.now() + 20000 : 0;
+    this.lastTalk = Date.now();
+  }
+
+  private newsSoon(sessionId?: string): void {
+    if (!sessionId || this.newsTimers.has(sessionId) || this.closed.signal.aborted) return;
+    const quiet = this.bg?.quietMs ?? 1500;
+    const t = setTimeout(() => {
+      this.newsTimers.delete(sessionId);
+      if (this.closed.signal.aborted || !this.sessions.get(sessionId)) return;
+      // Never into the middle of an answer or of what the user is saying.
+      if (this.turns.has(sessionId) || this.queues.has(sessionId) || Date.now() < this.talkingUntil || Date.now() - this.lastTalk < quiet) return this.newsSoon(sessionId);
+      const news = this.jobs.untold(sessionId);
+      if (!news.length) return;
+      this.jobs.tell(news.map((j) => j.id));
+      this.tell(sessionId, newsText(news), undefined, true);
+      this.syncFabric();
+      for (const j of news) if (!j.asks) this.fabric.tie(`chat:${sessionId}`, 'led to', `job:${j.id}`);
+    }, Math.min(quiet, 700));
+    t.unref?.();
+    this.newsTimers.set(sessionId, t);
+  }
+
+  /** A job that asks for permission waits for the answer, and says so. */
+  private jobAsks(actor: string): void {
+    const no = /^job:(\d+)/.exec(actor)?.[1];
+    const job = no && this.jobs?.open().find((j) => j.no === Number(no));
+    if (job) this.jobs.hold(job.id, this.broker.waiting(`job:${no}`).length ? 'it needs your OK, on the card' : undefined);
+  }
+
+  /** Everyday things go ahead by themselves unless the user wants to be asked more. */
+  asksMore(): boolean {
+    return this.store.getSetting<boolean>('approvals.more') === true;
+  }
+
+  setAsksMore(on: boolean): boolean {
+    this.store.setSetting('approvals.more', on);
+    this.emitEvent({ type: 'approvals.style', more: on });
+    return on;
+  }
+
+  /** Something private Jini knows about the user, about to be typed into a page or a chat. */
+  private isPersonal(text: string): boolean {
+    const low = text.toLowerCase();
+    return this.memory.list().some((f) => PRIVATE_FACT.test(f.predicate) && f.object.length > 3 && low.includes(f.object.toLowerCase()));
+  }
+
+  private host(): ConstructorParameters<typeof Worksite>[0] {
+    return {
+      tools: () => this.tools,
+      jobs: () => this.jobs,
+      model: async () => {
+        const m = await this.agentModel();
+        return m && this.gate.wrap(m);
+      },
+      roomForTurn: async (m) => Math.round((await this.contextOf(m)) * 0.5),
+      context: (allow) => `${this.runtimeContext(allow)}`,
+      memory: (text) => {
+        const page = this.fabric.page();
+        return `${page.text}${this.fabric.forMessage(text, page.ids)}`;
+      },
+      helper: async (name, task, job, step, signal) => {
+        const profile = this.helperProfiles().find((p) => p.name === name);
+        const model = await this.agentModel();
+        if (!model) throw new Error('no language model is set up');
+        return this.runHelper(this.gate.wrap(model), task, profile, 1, { signal, actor: `job:${job.no} ${name}`, origin: 'user', sessionId: job.sessionId }, { job: job.id, step: step.id });
+      },
+      coder: (name) => {
+        const c = this.coders.list().find((x) => x.name === name);
+        return c && { id: c.id, name: c.name };
+      },
+      code: async (id, folder, task, job, step, signal) => {
+        const r = await this.coders.work({ id: id as CoderId, folder, task, sessionId: job.sessionId, actor: `job:${job.no}`, signal, onRun: (run) => this.runsOfJobs.set(run.id, { job: job.id, step: step.id }) });
+        this.runsOfJobs.delete(r.id);
+        return { status: r.status, result: r.result };
+      },
+      hooks: (sessionId) => ({
+        beforeCall: (n, a) => this.preToolHook(n, a, sessionId),
+        onFinish: (o) => {
+          for (const v of videoIdsIn(`${o.message}\n${o.data === undefined ? '' : JSON.stringify(o.data)}`)) this.videos.add(v);
+          this.postToolHook(o, sessionId);
+        }
+      }),
+      planContext: (signal) => this.planContext(signal),
+      looksOnly: (t) => planFilter()(t) && !ON_SCREEN.has(t),
+      idle: async () => (this.freefall.getStatus().state === 'ready' ? (await this.freefall.call<{ seconds: number }>('idle', {}, undefined, 5000)).seconds : undefined)
+    };
   }
 
   private sessionOrThrow(id: string): SessionInfo {
@@ -803,7 +1050,36 @@ export class Jini extends EventEmitter {
       this.emitEvent({ type: 'turn.started', goalId: goal.id, sessionId, text: said });
     }
     try {
-      return await this.runTurnBody({ text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation });
+      const talking = this.gate.talk();
+      const free = () => {
+        talking();
+        this.lastTalk = Date.now();
+      };
+      try {
+        if (this.bg && session && !fromAutomation && !expanded.command) {
+          const taken = await this.takeOn(text, session, model, goal, signal);
+          if (taken) return taken;
+        }
+        const late: { job?: ReturnType<Jobs['adopt']> } = {};
+        const body = this.runTurnBody({ text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation, late });
+        if (!this.bg || !session || fromAutomation) return await body;
+        // Work that takes long goes on by itself, and the chat is free again.
+        const t = { timer: undefined as NodeJS.Timeout | undefined };
+        const since = Date.now();
+        const long = new Promise<'long'>((yes) => {
+          t.timer = setInterval(() => {
+            if (Date.now() - since >= this.bg!.detachMs && parts.length && !turn.reply.trim() && !signal.aborted) yes('long');
+          }, Math.min(500, this.bg!.detachMs));
+        });
+        const first = await Promise.race([body, long]).finally(() => clearInterval(t.timer));
+        if (first !== 'long') return first;
+        late.job = this.jobs.adopt(said.replace(/\s+/g, ' ').slice(0, 120), session.id, ac, parts.flatMap((p) => (p.type === 'tool' ? [{ key: p.callId, tool: p.tool, args: p.args, status: p.status, note: p.message?.split('\n')[0]?.slice(0, 300) }] : [])));
+        void body.catch(() => undefined);
+        const r = this.tell(session.id, ON_IT, goal.id);
+        return { ...r, goal, job: late.job.no };
+      } finally {
+        free();
+      }
     } finally {
       if (sessionId) {
         if (this.turns.get(sessionId) === turn) this.turns.delete(sessionId);
@@ -824,8 +1100,10 @@ export class Jini extends EventEmitter {
     signal: AbortSignal;
     turn: { reply: string };
     fromAutomation: boolean;
+    /** Filled in when the turn has moved to the background. */
+    late?: { job?: ReturnType<Jobs['adopt']> };
   }): Promise<HandleResult> {
-    const { text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation } = t;
+    const { text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation, late } = t;
     /** The chat may have been deleted while Jini was working. */
     const keep = (p: MessagePart[]) => {
       if (session && this.sessions.get(session.id)) this.sessions.append(session.id, 'assistant', p, goal.id);
@@ -834,6 +1112,8 @@ export class Jini extends EventEmitter {
 
     let reply: string;
     let outcomes: ToolOutcome[] = [];
+    /** Set while this turn uses the screen, so work in the background waits for it. */
+    const screens: (() => void)[] = [];
     const mode = this.agentMode();
     const prompt = await this.plugins.runHooks('UserPromptSubmit', { prompt: text, session_id: session?.id });
     if (prompt.blocked) {
@@ -858,27 +1138,35 @@ export class Jini extends EventEmitter {
         text: `${text}${this.fabric.forMessage(text, page.ids, session?.id)}`,
         maxSteps: MAX_STEPS,
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
-        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onDelta: this.streamReplies
           ? (piece) => {
               turn.reply += piece;
+              if (late?.job) return;
               this.emitEvent({ type: 'message.delta', goalId: goal.id, sessionId: session?.id, text: piece });
             }
           : undefined,
         ctx: { signal, actor: 'jini', origin: fromAutomation ? 'automation' : 'user', sessionId: session?.id },
         hooks: {
-          beforeCall: (name, args) => this.preToolHook(name, args, session?.id),
+          beforeCall: async (name, args) => {
+            const no = await this.preToolHook(name, args, session?.id);
+            if (!no && this.bg && ON_SCREEN.has(name)) screens.push(await this.site.screen.enter(signal));
+            return no;
+          },
           onStart: (name, args, id) => {
+            late?.job?.tool({ key: id, tool: name, args, status: 'running' });
             const step = this.mk(goal, goal.plan, name, name, `Tool ${name}`, (args ?? {}) as Record<string, unknown>);
             step.status = 'running';
             steps.set(id ?? step.id, step);
             parts.push({ type: 'tool', callId: id ?? step.id, tool: name, args, status: 'running' });
             goal.activeWorkers = [...goal.activeWorkers, name];
-            this.emitEvent({ type: 'step.started', goalId: goal.id, sessionId: session?.id, step: { ...step } });
+            if (!late?.job) this.emitEvent({ type: 'step.started', goalId: goal.id, sessionId: session?.id, step: { ...step } });
             this.save(goal);
           },
           onFinish: (o, id) => {
+            if (ON_SCREEN.has(o.tool)) screens.shift()?.();
+            late?.job?.tool({ key: id, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300) });
             outcomes.push(o);
             for (const v of videoIdsIn(`${o.message}\n${o.data === undefined ? '' : JSON.stringify(o.data)}`)) this.videos.add(v);
             const key = id ?? [...steps.keys()].at(-1) ?? '';
@@ -893,7 +1181,7 @@ export class Jini extends EventEmitter {
               goal.completed.push(step.title);
             } else step.error = `${o.status.replace('_', ' ')}: ${o.message.split('\n')[0]}`;
             goal.activeWorkers = goal.activeWorkers.filter((w) => w !== step.title);
-            this.emitEvent({ type: 'step.finished', goalId: goal.id, sessionId: session?.id, step: { ...step } });
+            if (!late?.job) this.emitEvent({ type: 'step.finished', goalId: goal.id, sessionId: session?.id, step: { ...step } });
             this.save(goal);
             this.postToolHook(o, session?.id);
           }
@@ -919,6 +1207,8 @@ export class Jini extends EventEmitter {
       const bad = outcomes.filter((o) => o.status !== 'ok');
       goal.status = signal.aborted ? 'cancelled' : outcomes.length && bad.length === outcomes.length ? 'failed' : 'completed';
     } catch (err) {
+      for (const leave of screens.splice(0)) leave();
+      this.gate.refused(err);
       const msg = (err as Error).message || String(err);
       goal.status = signal.aborted ? 'cancelled' : 'failed';
       goal.decisions.push(`language model error: ${msg}`);
@@ -932,9 +1222,12 @@ export class Jini extends EventEmitter {
     goal.decisions.push(`tools: ${outcomes.map((o) => `${o.tool}=${o.status}`).join(', ') || 'none'}`);
     this.save(goal);
     parts.push({ type: 'text', text: reply });
-    keep(parts);
-    if (session) this.emitEvent({ type: 'session.updated', sessionId: session.id });
-    this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply });
+    if (late?.job) late.job.end(signal.aborted ? 'stopped' : goal.status === 'failed' ? 'failed' : 'done', reply);
+    else {
+      keep(parts);
+      if (session) this.emitEvent({ type: 'session.updated', sessionId: session.id });
+      this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply, spoken: spoken(reply) });
+    }
     if (session && !signal.aborted) this.learnLater(session.id, model);
     // Fold older turns into a summary once the chat gets long, after the reply is out.
     if (session && !signal.aborted) void this.historyBudget(model).then((budget) => this.makeRoom(session.id, model, budget, { at: 0.7 })).catch(() => undefined);
@@ -1066,9 +1359,15 @@ export class Jini extends EventEmitter {
     return helperTool({
       profiles: () => this.helperProfiles(),
       depth,
-      run: async ({ task, profile, depth: d, ctx }) => {
+      run: ({ task, profile, depth: d, ctx }) => this.runHelper(model, task, profile, d, ctx)
+    });
+  }
+
+  /** Lets one of the user's agents, or a plain helper, do a piece of work. */
+  private async runHelper(model: LanguageModel, task: string, profile: HelperProfile | undefined, d: number, ctx: ToolCtx, of?: { job: string; step: string }): Promise<{ text: string; ok: number; failed: number }> {
         const allowed = profile?.tools?.length ? new Set(profile.tools) : undefined;
         const log = this.runs.start(profile?.id ?? 'helper', profile?.name ?? 'Helper', task, ctx.sessionId);
+        if (of) this.runsOfJobs.set(log.id, of);
         const work = async (signal: AbortSignal) => {
           const sub = await runAgent({
           model,
@@ -1078,7 +1377,7 @@ export class Jini extends EventEmitter {
           system: `${AGENT_SYSTEM}\n\nYou are a helper working on one sub-job for Jini. Do the job, then reply with the result only.${profile ? `\n\n${profile.prompt}` : ''}${this.runtimeContext()}`,
           maxSteps: 20,
           allowTools: (n) => n !== 'delegate' && (!allowed || allowed.has(n)) && (this.agentMode() !== 'plan' || planFilter(this.tools)(n)),
-          ctx: { signal, actor: `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
+          ctx: { signal, actor: of ? ctx.actor : `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
           // Helpers answer to the same plugin hooks as Jini itself.
           hooks: {
             beforeCall: (n, a) => this.preToolHook(n, a, ctx.sessionId),
@@ -1115,9 +1414,9 @@ export class Jini extends EventEmitter {
         } catch (e) {
           this.runs.end(log.id, ctx.signal.aborted || e instanceof CancelledError ? 'stopped' : 'failed', (e as Error).message);
           throw e;
+        } finally {
+          this.runsOfJobs.delete(log.id);
         }
-      }
-    });
   }
 
   /** An agent's work joins the rest of memory: which chat it was for, and what came out. */
