@@ -130,6 +130,8 @@ export type JiniEvent =
   | { type: 'message.delta'; goalId: string; sessionId?: string; text: string }
   | { type: 'turn.started'; goalId: string; sessionId: string; text: string }
   | { type: 'turn.finished'; goalId: string; sessionId: string }
+  | { type: 'memory.changed' }
+  | { type: 'apps.changed'; added: number }
   | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
   | { type: 'plugins.changed' }
   | { type: 'reminder'; id: string; text: string }

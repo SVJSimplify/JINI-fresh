@@ -221,7 +221,9 @@ class Control:
             texts = [i.line() for i in after if i.role == "text" and i.name not in old_text]
             gone = [v for n, v in old.items() if n not in new]
             changed = bool(lines or texts or gone)
-            if changed or self.stop.is_set():
+            # A dialog on its way can leave the app unreadable for a moment. That is not the answer yet.
+            between = len(gone) > 5 and len(gone) > len(old) * 0.6 and not any(i.role not in ("text", "words") for i in after)
+            if (changed and not between) or self.stop.is_set():
                 break
         if len(lines) + len(texts) > 45:
             text = "The app now shows:\n" + self._show(wins, after)

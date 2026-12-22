@@ -20,11 +20,12 @@ import { Devices } from "./screens/Devices";
 import { Extensions, ExtensionPage } from "./screens/Extensions";
 import { Home } from "./screens/Home";
 import { Integrations } from "./screens/Integrations";
+import { Memory } from "./screens/Memory";
 import { Settings } from "./screens/Settings";
 import { Tasks } from "./screens/Tasks";
 import { Visual } from "./screens/Visual";
 
-const SCREENS: Record<string, () => React.JSX.Element> = { tasks: Tasks, agents: Agents, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
+const SCREENS: Record<string, () => React.JSX.Element> = { tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
 
 /** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
 function useCoreLink() {

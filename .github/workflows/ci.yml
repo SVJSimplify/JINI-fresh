@@ -101,6 +101,12 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python packages/freefall-control/tests/windows_test.py "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\resources\freefall\freefall-control.exe"
+      - name: App index, browsers and playing, on the real Start menu
+        shell: pwsh
+        run: |
+          npm run build -w @jini/core
+          $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\resources\freefall\freefall-control.exe"
+          node packages/core/test/windows/apps.mjs
       - name: Fetch pinned cloudflared and verify checksum
         shell: pwsh
         env:

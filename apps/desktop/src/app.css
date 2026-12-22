@@ -172,6 +172,51 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 .outline .outline { margin: 8px 0 4px 10px; padding-left: 18px; border-left: 1px solid var(--color-border-emphasized); }
 .outline span { display: inline-flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 
+/* ---------- memory ---------- */
+.memory { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.memory-open { grid-template-columns: minmax(0, 1fr) 340px; }
+.memory-map { height: calc(100vh - 300px); }
+.memory-list { display: grid; gap: 16px; }
+.memory-card { max-height: calc(100vh - 300px); overflow-y: auto; }
+.memory-card .row { align-items: flex-start; }
+.memory-card .stack > * { width: 100%; }
+.memory-name { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.memory-name svg { flex: none; color: var(--flame); }
+.memory-count { flex: none; font-variant-numeric: tabular-nums; }
+.memory .react-flow__node { cursor: pointer; }
+.thing { display: inline-flex; align-items: center; gap: 7px; max-width: 190px; height: 28px; padding: 0 10px; border: 1px solid var(--color-border-emphasized); border-radius: 8px; background: #1a1d1c; color: var(--color-text-secondary); font: 400 12.5px/1 var(--font-family-body); transition: opacity 240ms var(--ease), border-color 240ms var(--ease), color 240ms var(--ease); }
+.thing svg { flex: none; color: var(--color-text-disabled); }
+.thing span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.thing:hover { color: var(--color-text-primary); border-color: #5d6660; }
+.thing-person { color: var(--color-text-primary); }
+.thing-you { height: 40px; padding: 0 18px; border-radius: 12px; border-color: #ecefec; background: #ecefec; color: #0c0d0d; font-size: 14px; font-weight: 600; }
+.thing-you svg, .thing-you:hover { color: #0c0d0d; }
+.thing.is-on:not(.thing-you) { border-color: var(--flame); color: var(--color-text-primary); }
+.thing.is-on:not(.thing-you) svg { color: var(--flame); }
+.thing.is-near { color: var(--color-text-primary); border-color: #5d6660; }
+.thing-you.is-near { color: #0c0d0d; }
+.thing.is-far { opacity: 0.32; }
+.memory-map .react-flow__handle { inset: 50% auto auto 50%; min-width: 0; min-height: 0; width: 1px; height: 1px; }
+.memory-map .react-flow__edge-path { stroke: #2f3532; transition: stroke 240ms var(--ease), opacity 240ms var(--ease); }
+.memory-map .tie-on .react-flow__edge-path { stroke: var(--flame); stroke-opacity: 0.55; }
+.memory-map .tie-far .react-flow__edge-path { opacity: 0.35; }
+.memory-map .react-flow__edge-textbg { fill: #0f1111; }
+.memory-map .react-flow__edge-text { fill: var(--color-text-secondary); font-size: 11px; }
+.ties { display: grid; gap: 2px; width: 100%; }
+.ties button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--color-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background-color var(--quick) var(--ease); }
+.ties button:hover { background: var(--color-overlay-hover); }
+.ties svg { flex: none; color: var(--color-text-disabled); }
+.ties span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ties small { margin-left: auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-disabled); font-size: 12px; }
+.ties p { padding: 8px 10px; font-size: 13px; }
+.tips { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; background: #151817; font-size: 13px; color: var(--color-text-secondary); }
+.tips > svg { flex: none; margin-top: 3px; color: var(--flame); }
+.tips ul { flex: 1; min-width: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
+@media (max-width: 980px) {
+  .memory-open { grid-template-columns: minmax(0, 1fr); }
+  .memory-open .memory-map { height: 46vh; }
+}
+
 /* ---------- chat ---------- */
 .home { position: relative; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .smoke { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

@@ -28,3 +28,8 @@ export * from './freefall.js';
 export * from './plugins.js';
 export * from './agentkit.js';
 export * from './cline-engine.js';
+export * from './fabric.js';
+export * from './apps.js';
+export { learn, personal } from './learn.js';
+export { WebSearch, SearchRefused, type SearchAnswer, type SearchHit, type SearchKeys } from './search.js';
+export { Browsers, PageCheck, type BrowserName, type MediaState, type Profile } from './web.js';

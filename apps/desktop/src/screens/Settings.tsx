@@ -17,6 +17,7 @@ export function Settings() {
       {!online && <Connection />}
       {online && <Model />}
       <You />
+      <Search />
       <ScreenControl />
       <Rules />
       <Engine />
@@ -143,6 +144,29 @@ function You() {
       >
         <TextInput label="What should Jini call you?" value={name} onChange={setName} placeholder="Leave empty for no name" width="100%" />
         <Button label="Save" type="submit" isDisabled={!changed} />
+      </form>
+    </Section>
+  );
+}
+
+function Search() {
+  const online = useOnline();
+  const act = useAct();
+  const r = useRpc(() => client.call<{ exa: string; parallel: string }>("search.get"));
+  const [key, setKey] = useState("");
+  if (!online || !r.data) return null;
+  const save = (k: string) => act(() => client.call("search.set", { service: "exa", key: k }), k ? "Search key saved" : "Search key removed").then((ok) => ok && (setKey(""), r.reload()));
+  return (
+    <Section title="Web search" about="What you ask Jini to look up is sent to Exa, or to Parallel or DuckDuckGo when Exa does not answer. It works without a key, up to a daily limit">
+      <form
+        className="pair-field"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (key.trim()) void save(key.trim());
+        }}
+      >
+        <TextInput label="Exa key" isOptional type="password" value={key} onChange={setKey} placeholder={r.data.exa ? `Saved: ${r.data.exa}. Type to replace it` : "Raises the limit"} width="100%" autoComplete="off" />
+        {r.data.exa && !key ? <Button label="Remove" variant="ghost" onClick={() => void save("")} /> : <Button label="Save" type="submit" isDisabled={!key.trim()} />}
       </form>
     </Section>
   );

@@ -30,7 +30,12 @@ import { mcpToolDefs } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
-import { appTools, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
+import { appNoteTool, Fabric, recallTool } from './fabric.js';
+import { AppIndex, findAppTool } from './apps.js';
+import { learn } from './learn.js';
+import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
+import { Browsers, LABEL, PageCheck, videoIdsIn } from './web.js';
+import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
 import { PermissionBroker, type Approver } from './permissions.js';
@@ -42,11 +47,15 @@ import { z } from 'zod/v4';
 import { Store } from './store.js';
 import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 
+export { htmlToText, parseSearchResults };
+
 export type WebFetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
 /** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */
 const MAX_STEPS = 40;
+/** A chat this quiet is over for now, and worth learning from. */
+const LEARN_AFTER_MS = 90000;
 
 export interface JiniOptions {
   /** Stream reply text to the UI as it is written (message.delta events). */
@@ -61,6 +70,8 @@ export interface JiniOptions {
   /** For tests: where the app control helper is. */
   freefall?: FreefallOptions;
   concurrency?: number;
+  /** How long a chat must be quiet before Jini learns from it. */
+  learnAfterMs?: number;
   env?: NodeJS.ProcessEnv;
   approvalTimeoutMs?: number;
   dataDir?: string;
@@ -119,35 +130,6 @@ export const defaultLauncher: Launcher = (target, kind) =>
     });
   });
 
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-export function parseSearchResults(html: string): { title: string; url: string; snippet: string }[] {
-  const out: { title: string; url: string; snippet: string }[] = [];
-  const re = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>(?:(?:(?!class="result__a")[\s\S])*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>)?/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) && out.length < 8) {
-    let url = m[1]!.replace(/&amp;/g, '&');
-    const u = /[?&]uddg=([^&]+)/.exec(url);
-    if (u) url = decodeURIComponent(u[1]!);
-    if (url.startsWith('//')) url = `https:${url}`;
-    if (!/^https?:\/\//.test(url)) continue;
-    out.push({ title: htmlToText(m[2]!), url, snippet: htmlToText(m[3] ?? '') });
-  }
-  return out;
-}
-
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 class EmptyReply extends Error {}
@@ -175,8 +157,20 @@ export class Jini extends EventEmitter {
   readonly tools: ToolRegistry;
   readonly sessions: SessionStore;
   readonly memory: MemoryGraph;
+  /** Everything Jini knows, tied together. */
+  readonly fabric: Fabric;
+  readonly apps: AppIndex;
+  readonly search: WebSearch;
+  readonly browsers: Browsers;
+  readonly page: PageCheck;
+  /** Video links the user gave or a search found. Any other one came out of the model's head. */
+  private readonly videos = new Set<string>();
+  private readonly learning = new Map<string, NodeJS.Timeout>();
+  private readonly learnAfterMs: number;
+  private readonly closed = new AbortController();
   readonly freefall: FreefallBridge;
   private oldWindowTools: ToolDef[] = [];
+  private browserTools: ToolDef[] = [];
   private memoryTimer?: NodeJS.Timeout;
   private readonly modelOverride?: LanguageModel;
   private cachedModel?: Promise<LanguageModel>;
@@ -224,7 +218,10 @@ export class Jini extends EventEmitter {
     this.browser = new BrowserBridge({
       bridgeToken: this.bridgeToken,
       broker: this.broker,
-      onStatus: (s) => this.emitEvent({ type: 'browser.status', connected: s.connected, tabs: s.tabs })
+      onStatus: (s) => {
+        this.offerBrowserTools(s.connected);
+        this.emitEvent({ type: 'browser.status', connected: s.connected, tabs: s.tabs });
+      }
     });
     this.customLauncher = opts.launcher !== undefined;
     this.workforce = new Workforce(this.store, new TaskQueue({ concurrency: opts.concurrency }));
@@ -247,11 +244,19 @@ export class Jini extends EventEmitter {
     });
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
+    this.fabric = new Fabric(this.store.db, this.memory, this.sessions);
+    this.fabric.onChange = () => this.emitEvent({ type: 'memory.changed' });
+    this.learnAfterMs = opts.learnAfterMs ?? LEARN_AFTER_MS;
+    this.apps = new AppIndex(this.fabric, this.desktop);
+    this.apps.onChange = (added) => this.emitEvent({ type: 'apps.changed', added: added.length });
+    this.browsers = new Browsers(this.env);
+    this.page = new PageCheck(this.freefall);
+    this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
     this.memoryTimer.unref?.();
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
-    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), this.skillTool()]);
+    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), recallTool(this.fabric), this.skillTool()]);
     this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
     this.tools.register(this.routineTool());
     const builtins = builtinTools({
@@ -263,15 +268,115 @@ export class Jini extends EventEmitter {
         workforce: this.workforce,
         scheduler: this.scheduler,
         capabilities: this.capabilities,
-        parseSearchResults,
-        htmlToText,
+        search: this.search,
+        ...(this.onWindows() ? { browsers: this.browsers, page: this.page, apps: this.apps } : {}),
+        onAppUsed: (app, sessionId) => this.appUsed(app.id, sessionId),
+        videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
+        mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
         onAgentCreated: (e) => this.emitEvent({ type: 'employee.created', employee: e as Employee }),
         onAgentRemoved: (id) => this.emitEvent({ type: 'employee.removed', id })
       });
     this.tools.registerAll(builtins);
     this.oldWindowTools = builtins.filter((t) => OLD_WINDOW_TOOLS.has(t.name));
+    this.browserTools = builtins.filter((t) => t.name.startsWith('browser_'));
+    if (this.onWindows()) {
+      this.tools.registerAll([findAppTool(this.apps, this.fabric), appNoteTool((n) => this.apps.known(n), this.fabric)]);
+      this.apps.start(this.env);
+    }
     this.offerAppTools();
+    this.offerBrowserTools(this.browser.status().connected);
+    this.syncFabric();
     if ((!opts.model || opts.freefall) && this.screenControlOn()) void this.freefall.start();
+  }
+
+  /** Windows, and starting things for real (tests bring their own launcher). */
+  private onWindows(): boolean {
+    return process.platform === 'win32' && !this.customLauncher;
+  }
+
+  searchKeys(): SearchKeys {
+    return this.store.getSetting<SearchKeys>('search.keys') ?? {};
+  }
+
+  setSearchKey(service: keyof SearchKeys, key: string): void {
+    const keys = this.searchKeys();
+    if (key.trim()) keys[service] = key.trim();
+    else delete keys[service];
+    this.store.setSetting('search.keys', keys);
+  }
+
+  private appUsed(id: string, sessionId?: string): void {
+    this.fabric.used(id);
+    if (!sessionId) return;
+    this.syncChat(sessionId);
+    this.fabric.tie(`chat:${sessionId}`, 'used', id);
+  }
+
+  private syncChat(id: string): void {
+    const s = this.sessions.get(id);
+    if (s) this.fabric.put('chat', `chat:${id}`, s.title, { data: { at: s.updatedAt } });
+  }
+
+  /** Agents, reminders, skills and the rest live in their own places. Memory only mirrors what is there. */
+  syncFabric(): void {
+    const f = this.fabric;
+    f.sync('agent', this.workforce.list().map((e) => ({ id: e.id, name: e.name, words: e.role })));
+    f.sync('reminder', this.scheduler.list().map((a) => ({ id: a.id, name: a.name, words: a.action.type === 'notify' ? a.action.message : a.action.text, data: { when: describeSchedule(a.schedule), on: a.enabled } })));
+    f.sync('skill', this.skills.list().map((k) => ({ id: k.name, name: k.name, words: k.description.slice(0, 200) })));
+    f.sync('plugin', this.plugins.list().map((p) => ({ id: p.name, name: p.name, words: (p.description ?? '').slice(0, 200) })));
+    f.sync('routine', this.routines().map((r) => ({ id: r.id, name: r.title, words: (r.description ?? r.instructions).slice(0, 200) })));
+    f.sync('chat', this.sessions.list(1000).filter((s) => s.messageCount > 0).map((s) => ({ id: s.id, name: s.title, data: { at: s.updatedAt } })));
+    if (this.onWindows()) f.sync('profile', this.browsers.profiles().map((p) => ({ id: `${p.browser}/${p.dir}`, name: `${LABEL[p.browser]} ${p.name}`, words: p.also.join(', ') })));
+  }
+
+  /** For the search box on the Memory screen. */
+  lookUp(query: string): { facts: { id: string; text: string }[]; things: { id: string; kind: string; name: string }[]; chats: { id: string; title: string; text: string; at: number }[] } {
+    return {
+      facts: this.memory.search(query, 20).map((f) => ({ id: f.id, text: `${f.subject} ${f.predicate} ${f.object}` })),
+      things: this.fabric.search(query, 12).filter((t) => t.kind !== 'chat').map(({ id, kind, name }) => ({ id, kind, name })),
+      chats: this.sessions.search(query, 8).map((c) => ({ id: c.sessionId, title: c.title, text: c.text, at: c.at }))
+    };
+  }
+
+  learningOn(): boolean {
+    return this.store.getSetting<boolean>('memory.learn') !== false;
+  }
+
+  setLearning(on: boolean): void {
+    this.store.setSetting('memory.learn', on);
+    if (on) return;
+    for (const t of this.learning.values()) clearTimeout(t);
+    this.learning.clear();
+  }
+
+  /** Once a chat has been quiet for a while, note what the user said about themselves in it. */
+  private learnLater(sessionId: string, model: LanguageModel): void {
+    clearTimeout(this.learning.get(sessionId));
+    if (!this.learningOn()) return;
+    const t = setTimeout(() => {
+      this.learning.delete(sessionId);
+      void this.learnFrom(sessionId, model).catch((e: Error) => this.broker.audit('jini', 'memory.learn', 'automatic', 'failed', e.message.slice(0, 200)));
+    }, this.learnAfterMs);
+    t.unref?.();
+    this.learning.set(sessionId, t);
+  }
+
+  async learnFrom(sessionId: string, model: LanguageModel): Promise<number> {
+    if (!this.learningOn() || this.turns.has(sessionId)) return 0;
+    const key = `learn.upto.${sessionId}`;
+    const upto = this.store.getSetting<number>(key) ?? 0;
+    const news = this.sessions.messages(sessionId).filter((m) => m.role === 'user' && m.createdAt > upto);
+    if (!news.length) return 0;
+    const said = news.map((m) => m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n'));
+    const got = await learn(this.memory, said, model, this.closed.signal);
+    // Moved on only when it worked, so a busy provider does not cost what was said.
+    if (this.sessions.get(sessionId)) this.store.setSetting(key, news.at(-1)!.createdAt);
+    if (got.facts.length) this.broker.audit('jini', 'memory.learn', 'automatic', 'executed', `Learned: ${got.facts.map((f) => `${f.subject} ${f.predicate} ${f.object}`).join('; ')}`.slice(0, 500));
+    for (const f of got.facts) for (const name of [f.subject, f.object]) {
+      const t = this.fabric.named(name);
+      if (t && t.id !== 'you') this.fabric.tie(`chat:${sessionId}`, 'about', t.id);
+    }
+    return got.facts.length;
   }
 
   /** Work cut off by a crash or shutdown is closed, so nothing looks like it is still running. */
@@ -298,6 +403,10 @@ export class Jini extends EventEmitter {
   deleteSession(id: string): boolean {
     this.cancelTurn(id);
     this.store.deleteSetting(`todos.${id}`);
+    this.store.deleteSetting(`learn.upto.${id}`);
+    clearTimeout(this.learning.get(id));
+    this.learning.delete(id);
+    this.fabric.drop(`chat:${id}`);
     return this.sessions.delete(id);
   }
 
@@ -367,6 +476,10 @@ export class Jini extends EventEmitter {
   }
 
   close(): void {
+    this.closed.abort();
+    for (const t of this.learning.values()) clearTimeout(t);
+    this.learning.clear();
+    this.apps.stop();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     this.scheduler.stop();
@@ -529,10 +642,25 @@ export class Jini extends EventEmitter {
   /** The model gets one way to use apps: app control when it runs, the older window tools when it cannot, none when switched off. */
   private offerAppTools(): void {
     if (!this.tools) return;
-    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || OLD_WINDOW_TOOLS.has(n));
+    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || n === 'take_photo' || OLD_WINDOW_TOOLS.has(n));
     if (!this.screenControlOn()) return;
     const state = this.freefall.getStatus().state;
-    this.tools.registerAll(state === 'ready' || state === 'starting' ? appTools(this.freefall, this.broker, () => this.screenMode()) : this.oldWindowTools);
+    if (state !== 'ready' && state !== 'starting') return this.tools.registerAll(this.oldWindowTools);
+    const memory = {
+      tips: (app: string, title: string) => this.apps.known(app, title)?.note ?? '',
+      used: (app: string, title: string, sessionId?: string) => {
+        const t = this.apps.known(app, title);
+        if (t) this.appUsed(t.id, sessionId);
+      }
+    };
+    this.tools.registerAll([...appTools(this.freefall, this.broker, () => this.screenMode(), memory), cameraTool(this.freefall, this.broker)]);
+  }
+
+  /** Tools for browser tabs exist for the model only while the extension that carries them out is there. */
+  private offerBrowserTools(connected: boolean): void {
+    if (!this.tools) return;
+    this.tools.unregisterWhere((n) => n.startsWith('browser_'));
+    if (connected) this.tools.registerAll(this.browserTools);
   }
 
   async setScreenControl(enabled: boolean, mode?: ScreenMode): Promise<unknown> {
@@ -550,7 +678,7 @@ export class Jini extends EventEmitter {
     const b = this.browser.status();
     const ff = this.freefall.getStatus();
     const lines = [
-      `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : 'not connected (use open_url / open_search instead)'}`,
+      `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : `not connected. To use a page that is open in a browser, use ${this.tools.get('use_app') ? 'look_at_app and use_app on the browser window' : 'open_url and open_search'}`}`,
       `- App control (look_at_app, use_app): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
     ];
     const can = this.tools.catalog().map((t) => `- ${t.name}: ${t.summary}`);
@@ -615,6 +743,7 @@ export class Jini extends EventEmitter {
     if (expanded.command) goal.decisions.push(`command: ${expanded.command}`);
     goal.decisions.push('mode: agent');
     this.save(goal);
+    for (const id of videoIdsIn(`${said}\n${text}`)) this.videos.add(id);
     if (session) {
       this.sessions.append(session.id, 'user', [{ type: 'text', text: said }], goal.id);
       if (session.messageCount === 0) this.sessions.rename(session.id, said.slice(0, 60));
@@ -653,7 +782,7 @@ export class Jini extends EventEmitter {
     turn: { reply: string };
     fromAutomation: boolean;
   }): Promise<HandleResult> {
-    const { text, model, session, history, goal, parts, steps, signal, turn, fromAutomation } = t;
+    const { text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation } = t;
     /** The chat may have been deleted while Jini was working. */
     const keep = (p: MessagePart[]) => {
       if (session && this.sessions.get(session.id)) this.sessions.append(session.id, 'assistant', p, goal.id);
@@ -671,6 +800,9 @@ export class Jini extends EventEmitter {
       keep([{ type: 'text', text: reply }]);
       return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
     }
+    this.syncFabric();
+    const page = this.fabric.page();
+    if (session) this.fabric.mention(`chat:${session.id}`, said);
     this.tools.unregisterWhere((n) => n === 'delegate');
     this.tools.register(this.delegateTool(model, 0));
     try {
@@ -679,9 +811,10 @@ export class Jini extends EventEmitter {
         fallbacks: await this.fallbackModels(),
         registry: this.tools,
         history,
-        text,
+        // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
+        text: `${text}${this.fabric.forMessage(text, page.ids, session?.id)}`,
         maxSteps: MAX_STEPS,
-        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${this.todoContext(session?.id)}${this.memory.contextFor(text)}${await this.skillContext(text)}${this.helperContext()}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onDelta: this.streamReplies
           ? (piece) => {
@@ -703,6 +836,7 @@ export class Jini extends EventEmitter {
           },
           onFinish: (o, id) => {
             outcomes.push(o);
+            for (const v of videoIdsIn(`${o.message}\n${o.data === undefined ? '' : JSON.stringify(o.data)}`)) this.videos.add(v);
             const key = id ?? [...steps.keys()].at(-1) ?? '';
             const step = steps.get(key);
             const part = parts.find((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && p.callId === key);
@@ -750,6 +884,7 @@ export class Jini extends EventEmitter {
     keep(parts);
     if (session) this.emitEvent({ type: 'session.updated', sessionId: session.id });
     this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply });
+    if (session && !signal.aborted) this.learnLater(session.id, model);
     // Fold older turns into a summary once the chat gets long, after the reply is out.
     if (session && !signal.aborted) void compactSession(this.sessions, session.id, model).catch(() => undefined);
     return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
@@ -1089,9 +1224,7 @@ export class Jini extends EventEmitter {
     switch (step.action.type) {
       case 'web.search': {
         const q = String(p.query);
-        const res = await this.webFetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; Jini/0.1)' }, signal });
-        if (!res.ok) throw new Error(`search failed with HTTP ${res.status}`);
-        data.search = parseSearchResults(await res.text());
+        data.search = (await this.search.search(q, 8, signal)).results;
         if (!data.search.length) throw new Error('search returned no results');
         return data.search.map((r, i) => `${i + 1}. ${r.title} - ${r.url}`).join('\n');
       }
@@ -1099,8 +1232,7 @@ export class Jini extends EventEmitter {
         const pages: { url: string; text: string }[] = [];
         for (const r of (data.search ?? []).slice(0, 3)) {
           try {
-            const res = await this.webFetch(r.url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; Jini/0.1)' }, signal });
-            if (res.ok) pages.push({ url: r.url, text: htmlToText(await res.text()).slice(0, 3000) });
+            pages.push({ url: r.url, text: (await this.search.read(r.url, false, signal)).text.slice(0, 3000) });
           } catch (err) {
             if (signal.aborted) throw err;
           }
@@ -1119,8 +1251,11 @@ export class Jini extends EventEmitter {
         return `Sources found for "${p.query}":\n${list}`;
       }
       case 'app.open': {
-        if (!this.customLauncher && process.platform === 'win32') {
-          const r = await this.desktop.run({ cmd: 'launch', name: String(p.app) }, 'jini');
+        if (this.onWindows()) {
+          const hit = await this.apps.find(String(p.app));
+          if ('close' in hit && hit.close.length) throw new Error(`it is not clear which app "${String(p.app)}" is. On this PC there is: ${hit.close.map((a) => a.name).join(', ')}`);
+          const launch = 'app' in hit && typeof hit.app.data.launch === 'string' ? hit.app.data.launch : undefined;
+          const r = await this.desktop.run(launch ? { cmd: 'launch', path: launch } : { cmd: 'launch', name: String(p.app) }, 'jini');
           if (r.ok) return `Opened ${String(p.app)}.`;
           if (r.error.code === 'NOT_FOUND') throw new Error(`there is no app called ${String(p.app)} on this PC`);
         }

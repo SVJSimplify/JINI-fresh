@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { searchTerms, searchWords } from './memory.js';
 import type { ToolStatus } from './tools/types.js';
 
 // Session -> message -> parts layout follows the design used by sst/opencode (MIT).
@@ -32,7 +33,51 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, created INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id, created);
       CREATE TABLE IF NOT EXISTS summaries (session_id TEXT PRIMARY KEY, upto TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE VIRTUAL TABLE IF NOT EXISTS messages_find USING fts5(id UNINDEXED, session_id UNINDEXED, text, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
+    // Chats from before they could be searched.
+    if (!db.prepare('SELECT 1 FROM messages_find LIMIT 1').get() && db.prepare('SELECT 1 FROM messages LIMIT 1').get()) {
+      db.exec('BEGIN');
+      try {
+        for (const r of db.prepare('SELECT id, session_id, data FROM messages').all() as { id: string; session_id: string; data: string }[]) this.index(r.id, r.session_id, (JSON.parse(r.data) as { parts: MessagePart[] }).parts);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  }
+
+  private index(id: string, sessionId: string, parts: MessagePart[]): void {
+    this.db.prepare('INSERT INTO messages_find (id, session_id, text) VALUES (?, ?, ?)').run(id, sessionId, plain(parts));
+  }
+
+  /**
+   * Earlier chats that spoke of something, the best line of each. Two of the words asked about must be
+   * there (or the only one), so one common word does not drag in chats that have nothing to do with it.
+   */
+  search(query: string, limit = 5, notChat?: string, loose = false): { sessionId: string; title: string; at: number; role: ChatMessage['role']; text: string }[] {
+    const terms = searchTerms(query);
+    if (!terms) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT f.session_id AS sid, s.title, m.created, m.role, f.text, snippet(messages_find, 2, '', '', '…', 28) AS part
+         FROM messages_find f JOIN messages m ON m.id = f.id JOIN sessions s ON s.id = f.session_id
+         WHERE messages_find MATCH ? ORDER BY bm25(messages_find) LIMIT 60`
+      )
+      .all(terms) as { sid: string; title: string; created: number; role: ChatMessage['role']; text: string; part: string }[];
+    const words = searchWords(query).map((w) => (w.length > 5 ? w.slice(0, 5) : w));
+    const need = loose ? 1 : Math.min(2, words.length);
+    const seen = new Set(notChat ? [notChat] : []);
+    const out = [];
+    for (const r of rows) {
+      const low = r.text.toLowerCase();
+      if (seen.has(r.sid) || words.filter((w) => low.includes(w)).length < need) continue;
+      seen.add(r.sid);
+      out.push({ sessionId: r.sid, title: r.title, at: r.created, role: r.role, text: r.part.replace(/\s+/g, ' ').trim() });
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   create(title = 'New chat'): SessionInfo {
@@ -62,6 +107,7 @@ export class SessionStore {
 
   delete(id: string): boolean {
     this.db.prepare('DELETE FROM messages WHERE session_id = ?').run(id);
+    this.db.prepare('DELETE FROM messages_find WHERE session_id = ?').run(id);
     this.db.prepare('DELETE FROM summaries WHERE session_id = ?').run(id);
     return this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes > 0;
   }
@@ -79,6 +125,7 @@ export class SessionStore {
     if (!this.get(sessionId)) throw new Error(`no session ${sessionId}`);
     const msg: ChatMessage = { id: randomUUID(), sessionId, role, createdAt: Date.now(), parts, goalId };
     this.db.prepare('INSERT INTO messages (id, session_id, role, created, data) VALUES (?, ?, ?, ?, ?)').run(msg.id, sessionId, role, msg.createdAt, JSON.stringify({ parts, goalId }));
+    this.index(msg.id, sessionId, parts);
     this.db.prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(msg.createdAt, sessionId);
     return msg;
   }
@@ -153,6 +200,9 @@ export class SessionStore {
     return fit.slice(start);
   }
 }
+
+/** What a message is found by: its words, and one line for each thing that was done. */
+const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
 
 function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
   const args = JSON.stringify(p.args ?? {});

@@ -136,7 +136,7 @@ export class FreefallBridge {
   }
 
   /** One request. Cancelling tells the helper to let go at once, and ends it if it does not. */
-  async call<T>(op: 'windows' | 'look' | 'check' | 'act', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
+  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
     if (signal?.aborted) throw new Error('cancelled');
     if (this.status.state !== 'ready') await this.start();
     const child = this.child;
@@ -264,7 +264,38 @@ async function plainly<T>(p: Promise<T>): Promise<T | AppProblem> {
   }
 }
 
-export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode: () => ScreenMode): ToolDef[] {
+/** What the rest of Jini knows about an app, and wants to hear about it. */
+export interface AppMemory {
+  tips(app: string, title: string): string;
+  used(app: string, title: string, sessionId?: string): void;
+}
+
+/** The camera. Every photo is its own question, and the question comes only when a camera could answer it. */
+export function cameraTool(ff: Pick<FreefallBridge, 'call'>, broker: Pick<PermissionBroker, 'request'>): ToolDef {
+  return defineTool({
+    name: 'take_photo',
+    summary: "Take one photo with this PC's camera and save it.",
+    doc: 'Use when the user asks for a photo, selfie or picture of themselves or the room. No need to open the Camera app. The user is asked every time. The photo is saved in Pictures, in the Jini folder, and opened. You cannot see the photo yourself.',
+    args: z.object({}).strict(),
+    examples: [
+      { say: 'take a photo of me', call: {} },
+      { say: 'use the webcam and take a picture', call: {} }
+    ],
+    risk: 'self',
+    timeoutMs: 330000,
+    async run(_a, ctx) {
+      const c = await plainly(ff.call<{ cameras: string[] }>('camera', {}, ctx.signal, 45000));
+      if (c instanceof AppProblem) return notPossible(c.message);
+      const d = await broker.request({ type: 'camera.photo', description: `Take one photo with ${quote(c.cameras[0] ?? 'the camera', 80)}\nIt is saved in your Pictures, in the Jini folder.`, params: { camera: c.cameras[0] } }, ctx.actor, 'controlled');
+      if (!d.approved) return deniedBy(`No photo was taken: ${d.reason}`);
+      const p = await plainly(ff.call<{ path: string; shown: boolean }>('photo', {}, ctx.signal, 60000));
+      if (p instanceof AppProblem) return notPossible(p.message);
+      return ok(`Took a photo and saved it as ${p.path}.${p.shown ? ' It is open on the screen.' : ''}`, { path: p.path });
+    }
+  }) as ToolDef;
+}
+
+export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode: () => ScreenMode, memory?: AppMemory): ToolDef[] {
   const yes = new Map<string, number>();
   return [
     defineTool({
@@ -286,7 +317,8 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
         }
         const r = await plainly(ff.call<{ app: string; title: string; count: number; text: string }>('look', { app, ...(find ? { find } : {}), ...(read ? { read } : {}) }, ctx.signal));
         if (r instanceof AppProblem) return notPossible(r.message);
-        return ok(`Looked at ${r.app}, "${r.title}".\n${CONTENT}\n${r.text}`);
+        const tips = memory?.tips(r.app, r.title);
+        return ok(`Looked at ${r.app}, "${r.title}".\n${tips ? `What you learned about this app before:\n${tips}\n` : ''}${CONTENT}\n${r.text}`);
       }
     }),
     defineTool({
@@ -347,6 +379,7 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
         if (r instanceof AppProblem) return notPossible(r.message);
         const did = r.done.join('; ');
         if (r.problem) return notPossible(`${r.problem}.${did ? ` Before that: ${did}.` : ''}\n${CONTENT}\n${r.text}`);
+        memory?.used(c.app, c.title, ctx.sessionId);
         return ok(`In ${c.app}: ${did}.\n${CONTENT}\n${r.text}`);
       }
     })

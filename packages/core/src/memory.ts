@@ -27,6 +27,8 @@ export interface Fact {
   createdAt: number;
   lastUsed: number;
   invalidAt?: number;
+  /** Other words people may use when this matters, so "sibling" finds a sister. */
+  words: string;
 }
 
 const DAY = 86400000;
@@ -35,7 +37,7 @@ const PROMOTE_HITS = 3;
 const HALF_LIFE_DAYS = 30;
 const LAYER_WEIGHT: Record<Layer, number> = { core: 3, episodic: 1.5, working: 1 };
 
-type Row = { id: string; subject: string; predicate: string; object: string; layer: Layer; strength: number; hits: number; created: number; last_used: number; invalid_at: number | null };
+type Row = { id: string; subject: string; predicate: string; object: string; layer: Layer; strength: number; hits: number; created: number; last_used: number; invalid_at: number | null; words: string };
 
 const toFact = (r: Row): Fact => ({
   id: r.id,
@@ -47,8 +49,14 @@ const toFact = (r: Row): Fact => ({
   hits: r.hits,
   createdAt: r.created,
   lastUsed: r.last_used,
-  invalidAt: r.invalid_at ?? undefined
+  invalidAt: r.invalid_at ?? undefined,
+  words: r.words ?? ''
 });
+
+/** The page about the user that goes with every message. About 1,500 tokens at most. */
+const PAGE_CHARS = 6000;
+
+const isUser = (s: string) => /^(user|me|i)$/i.test(s);
 
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ');
 
@@ -64,12 +72,38 @@ export class MemoryGraph {
         created INTEGER NOT NULL, last_used INTEGER NOT NULL, invalid_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS facts_sp ON facts(subject COLLATE NOCASE, predicate COLLATE NOCASE) WHERE invalid_at IS NULL;
-      CREATE VIRTUAL TABLE IF NOT EXISTS facts_fts USING fts5(id UNINDEXED, text);
+      CREATE VIRTUAL TABLE IF NOT EXISTS facts_find USING fts5(id UNINDEXED, text, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
+    // Databases from before facts had related words.
+    if (!(db.prepare('PRAGMA table_info(facts)').all() as { name: string }[]).some((c) => c.name === 'words')) {
+      db.exec("ALTER TABLE facts ADD COLUMN words TEXT NOT NULL DEFAULT ''; DROP TABLE IF EXISTS facts_fts;");
+      for (const r of db.prepare('SELECT * FROM facts WHERE invalid_at IS NULL').all() as Row[]) this.index(r);
+    }
+  }
+
+  /** Told about every fact that starts or stops being true, so other parts of memory stay in step. */
+  onChange?: (f: Fact, gone: boolean) => void;
+
+  private index(r: Pick<Row, 'id' | 'subject' | 'predicate' | 'object' | 'words'>): void {
+    this.db.prepare('DELETE FROM facts_find WHERE id = ?').run(r.id);
+    this.db.prepare('INSERT INTO facts_find (id, text) VALUES (?, ?)').run(r.id, `${r.subject} ${r.predicate} ${r.object} ${r.words}`);
+  }
+
+  setWords(id: string, words: string): void {
+    const r = this.db.prepare('SELECT * FROM facts WHERE id = ? AND invalid_at IS NULL').get(id) as Row | undefined;
+    if (!r) return;
+    const w = norm(words).slice(0, 300);
+    this.db.prepare('UPDATE facts SET words = ? WHERE id = ?').run(w, id);
+    this.index({ ...r, words: w });
+  }
+
+  /** Facts nobody has given related words yet. */
+  bare(limit = 20): Fact[] {
+    return (this.db.prepare("SELECT * FROM facts WHERE invalid_at IS NULL AND words = '' ORDER BY created DESC LIMIT ?").all(limit) as Row[]).map(toFact);
   }
 
   /** Store a fact. A new object for the same subject+predicate replaces the old one unless `additive`. */
-  remember(subject: string, predicate: string, object: string, layer: Layer = 'episodic', additive = false): Fact {
+  remember(subject: string, predicate: string, object: string, layer: Layer = 'episodic', additive = false, words = ''): Fact {
     const [s, p, o] = [norm(subject), norm(predicate).toLowerCase(), norm(object)];
     const t = this.now();
     const same = this.db
@@ -79,40 +113,52 @@ export class MemoryGraph {
     if (exact) {
       const newLayer = rank(layer) > rank(exact.layer) ? layer : exact.layer;
       this.db.prepare('UPDATE facts SET layer = ?, strength = strength + 1, last_used = ? WHERE id = ?').run(newLayer, t, exact.id);
+      if (words && !exact.words) this.setWords(exact.id, words);
       return toFact({ ...exact, layer: newLayer, strength: exact.strength + 1, last_used: t });
     }
     if (!additive) for (const r of same) this.invalidate(r.id, t);
-    const f: Row = { id: randomUUID(), subject: s, predicate: p, object: o, layer, strength: layer === 'core' ? 5 : 1, hits: 0, created: t, last_used: t, invalid_at: null };
+    const f: Row = { id: randomUUID(), subject: s, predicate: p, object: o, layer, strength: layer === 'core' ? 5 : 1, hits: 0, created: t, last_used: t, invalid_at: null, words: norm(words).slice(0, 300) };
     this.db
-      .prepare('INSERT INTO facts (id, subject, predicate, object, layer, strength, hits, created, last_used, invalid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)')
-      .run(f.id, f.subject, f.predicate, f.object, f.layer, f.strength, f.hits, f.created, f.last_used);
-    this.db.prepare('INSERT INTO facts_fts (id, text) VALUES (?, ?)').run(f.id, `${s} ${p} ${o}`);
+      .prepare('INSERT INTO facts (id, subject, predicate, object, layer, strength, hits, created, last_used, invalid_at, words) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)')
+      .run(f.id, f.subject, f.predicate, f.object, f.layer, f.strength, f.hits, f.created, f.last_used, f.words);
+    this.index(f);
+    this.onChange?.(toFact(f), false);
     return toFact(f);
   }
 
   /** Search valid facts, ranked by text match, layer and strength; adds 1-hop neighbours. Recalled facts get stronger. */
   recall(query: string, limit = 8): Fact[] {
-    const terms = query.match(/[\p{L}\p{N}_]{2,}/gu)?.map((x) => `"${x}"`).join(' OR ');
-    if (!terms) return [];
-    const rows = this.db
-      .prepare(`SELECT f.*, bm25(facts_fts) AS score FROM facts_fts JOIN facts f ON f.id = facts_fts.id WHERE facts_fts MATCH ? AND f.invalid_at IS NULL ORDER BY score LIMIT 40`)
-      .all(terms) as (Row & { score: number })[];
-    const t = this.now();
-    const ranked = rows
-      .map((r) => ({ r, w: -r.score * LAYER_WEIGHT[r.layer] * Math.log2(2 + this.effective(r, t)) }))
-      .sort((a, b) => b.w - a.w)
-      .slice(0, limit)
-      .map((x) => x.r);
+    const ranked = this.match(query, limit);
     const seen = new Set(ranked.map((r) => r.id));
-    const nodes = [...new Set(ranked.flatMap((r) => [r.subject, r.object]))].slice(0, 6);
+    const nodes = [...new Set(ranked.flatMap((r) => [r.subject, r.object]))].filter((n) => !isUser(n)).slice(0, 6);
     const hop = nodes.length
       ? (this.db
           .prepare(`SELECT * FROM facts WHERE invalid_at IS NULL AND (subject IN (${nodes.map(() => '?').join(',')}) COLLATE NOCASE) ORDER BY strength DESC LIMIT ?`)
           .all(...nodes, limit) as Row[])
       : [];
     const all = [...ranked, ...hop.filter((r) => !seen.has(r.id))].slice(0, limit + 4);
+    const t = this.now();
     for (const r of ranked) this.touch(r, t);
     return all.map(toFact);
+  }
+
+  /** The same search for a person browsing: nothing is strengthened by looking. */
+  search(query: string, limit = 20): Fact[] {
+    return this.match(query, limit).map(toFact);
+  }
+
+  private match(query: string, limit: number): Row[] {
+    const terms = searchTerms(query);
+    if (!terms) return [];
+    const t = this.now();
+    const rows = this.db
+      .prepare('SELECT f.*, bm25(facts_find) AS score FROM facts_find JOIN facts f ON f.id = facts_find.id WHERE facts_find MATCH ? AND f.invalid_at IS NULL ORDER BY score LIMIT 60')
+      .all(terms) as (Row & { score: number })[];
+    return rows
+      .map((r) => ({ r, w: -r.score * (isUser(r.subject) ? 2 : 1) * LAYER_WEIGHT[r.layer] * Math.log2(2 + this.effective(r, t)) }))
+      .sort((a, b) => b.w - a.w)
+      .slice(0, limit)
+      .map((x) => x.r);
   }
 
   /** The bedrock layer: always given to the model. */
@@ -148,12 +194,39 @@ export class MemoryGraph {
     return { expired: working.length, faded };
   }
 
-  /** Text block for the system prompt. */
-  contextFor(text: string): string {
-    const facts = [...this.core(), ...this.recall(text)];
-    const uniq = [...new Map(facts.map((f) => [f.id, f])).values()];
-    if (!uniq.length) return '';
-    return `\n\nWhat you know about the user (from memory; trust newer user statements over these):\n${uniq.map((f) => `- ${f.subject} ${f.predicate} ${f.object}`).join('\n')}`;
+  /**
+   * The page about the user that goes with every message: lasting facts first, then the newest. The order never depends on the question,
+   * so the text stays the same from message to message and providers can charge the cached price.
+   */
+  page(): { text: string; ids: Set<string> } {
+    // When it does not all fit: what the user asked to keep, then the user, then the people and things in the user's life, then the rest.
+    const all = this.db
+      .prepare(
+        `SELECT f.* FROM facts f WHERE f.invalid_at IS NULL AND f.layer != 'working'
+         ORDER BY (f.layer = 'core') DESC, (f.subject = 'user' COLLATE NOCASE) DESC,
+           EXISTS (SELECT 1 FROM facts u WHERE u.invalid_at IS NULL AND u.subject = 'user' COLLATE NOCASE AND u.object = f.subject COLLATE NOCASE) DESC, f.created DESC, f.rowid DESC`
+      )
+      .all() as Row[];
+    const pick: Row[] = [];
+    let used = 0;
+    for (const r of all) {
+      const n = r.subject.length + r.predicate.length + r.object.length + 5;
+      if (used + n > PAGE_CHARS) break;
+      used += n;
+      pick.push(r);
+    }
+    pick.sort((a, b) => a.created - b.created);
+    return { text: pick.map((f) => `- ${f.subject} ${f.predicate} ${f.object}`).join('\n'), ids: new Set(pick.map((f) => f.id)) };
+  }
+
+  about(name: string): Fact[] {
+    return (this.db.prepare('SELECT * FROM facts WHERE invalid_at IS NULL AND (subject = ? COLLATE NOCASE OR object = ? COLLATE NOCASE) ORDER BY created').all(name, name) as Row[]).map(toFact);
+  }
+
+  forgetOne(id: string): boolean {
+    const r = this.db.prepare('SELECT id FROM facts WHERE id = ? AND invalid_at IS NULL').get(id);
+    if (r) this.invalidate(id, this.now());
+    return !!r;
   }
 
   private effective(r: Row, t: number): number {
@@ -169,7 +242,9 @@ export class MemoryGraph {
 
   private invalidate(id: string, t: number): void {
     this.db.prepare('UPDATE facts SET invalid_at = ? WHERE id = ?').run(t, id);
-    this.db.prepare('DELETE FROM facts_fts WHERE id = ?').run(id);
+    this.db.prepare('DELETE FROM facts_find WHERE id = ?').run(id);
+    const r = this.db.prepare('SELECT * FROM facts WHERE id = ?').get(id) as Row | undefined;
+    if (r) this.onChange?.(toFact(r), true);
   }
 
   private recallRaw(query: string): Row[] {
@@ -181,9 +256,40 @@ export class MemoryGraph {
       .map((x) => `"${x.length > 4 ? x.replace(/(ing|es|s)$/, '') : x}"*`)
       .join(' AND ');
     if (!terms) return [];
-    return this.db.prepare('SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.id WHERE facts_fts MATCH ? AND f.invalid_at IS NULL').all(terms) as Row[];
+    const hits = this.db.prepare('SELECT f.* FROM facts_find JOIN facts f ON f.id = facts_find.id WHERE facts_find MATCH ? AND f.invalid_at IS NULL').all(terms) as Row[];
+    // Related words help finding, never deleting: "forget my family" must not remove a sister because "family" is one of her words.
+    const stems = [...terms.matchAll(/"([^"]+)"/g)].map((m) => m[1]!.slice(0, Math.max(4, m[1]!.length - 2)));
+    return hits.filter((r) => {
+      const said = `${r.subject} ${r.predicate} ${r.object}`.toLowerCase();
+      return stems.every((x) => said.includes(x));
+    });
   }
 }
+
+/**
+ * What to search for. Words that say nothing are dropped, and a few everyday groups are widened, so a
+ * question need not use the words the fact was saved with. Most of that work is done by each fact's own `words`.
+ */
+export function searchTerms(query: string): string {
+  const kept = searchWords(query);
+  const wide = new Set(kept);
+  for (const w of kept) for (const g of ALIKE) if (g.includes(w.replace(/s$/, ''))) g.forEach((x) => wide.add(x));
+  return [...wide].slice(0, 40).map((x) => `"${x}"`).join(' OR ');
+}
+
+/** The words of a question that say what it is about. */
+export function searchWords(query: string): string[] {
+  const all = query.toLowerCase().match(/[\p{L}\p{M}\p{N}_]{2,}/gu) ?? [];
+  return [...new Set(all.filter((x) => !FILLER.has(x) && !ASKING.has(x)))];
+}
+
+const ASKING = new Set('say talk talked discuss discussed decide decided mention mentioned chat earlier before last time what when where who whom whose which why how can could should would will shall may might any some there here now then today tonight tomorrow tell show give get let make please with from by as if so just also too not no yes ok okay he she his her him they them their'.split(' '));
+const ALIKE = [
+  'sibling brother sister', 'parent mother father mom mum dad', 'partner wife husband girlfriend boyfriend spouse', 'child kid son daughter', 'pet dog cat puppy kitten',
+  'car vehicle drive drives', 'job work works company office shift', 'home house flat apartment live lives', 'doctor hospital clinic medicine health allergic allergy',
+  'food eat eats meal lunch dinner breakfast restaurant cuisine snack', 'exam test study studies class college school', 'exercise gym run running workout', 'computer laptop pc machine',
+  'money pay rent bill owe salary', 'birthday born gift present', 'sleep bed wake', 'meeting call calls', 'trip travel flight holiday vacation', 'music song songs guitar band'
+].map((g) => g.split(' '));
 
 const FILLER = new Set('user users me my mine myself we our us you your the an and or of to in on at for is are was were be been am do does did have has had that this these those it its about anything everything fact facts thing things please forget remember like likes liked love loves prefer prefers want wants said told know'.split(' '));
 
@@ -191,44 +297,50 @@ function rank(l: Layer): number {
   return l === 'core' ? 2 : l === 'episodic' ? 1 : 0;
 }
 
+/** Things that must never be written down, whoever asks. */
+export function isSecret(s: string): boolean {
+  if (/\b(pass ?word|passcode|passphrase|otp|cvv|cvc|api[ _-]?key|secret key|private key|seed phrase|recovery (code|phrase))\b/i.test(s)) return true;
+  // "PIN code 500081" is an address in India; four digits after "PIN" are not.
+  if (/\bpin\b[^\d]{0,30}\d{4,6}\b/i.test(s) && !/\bpin ?code\b[^\d]{0,30}\d{6}\b/i.test(s)) return true;
+  if (/\b(sk|ghp|xox[bp]|AKIA)[-_A-Za-z0-9]{12,}/.test(s)) return true;
+  return (s.match(/\d(?:[ -]?\d){12,18}/g) ?? []).some(luhn);
+}
+
+/** The check digit every payment card has. Phone and order numbers rarely pass it. */
+function luhn(s: string): boolean {
+  const d = s.replace(/\D/g, '').split('').reverse().map(Number);
+  return d.reduce((n, x, i) => n + (i % 2 ? (x * 2 > 9 ? x * 2 - 9 : x * 2) : x), 0) % 10 === 0;
+}
+
+/** What a person can have several of. A new one is added next to the others instead of replacing them. */
+const SEVERAL = /^((also |really )?(likes?|loves?|enjoys?|dislikes?|hates?|prefers?|avoids?|speaks?|plays?|uses?|owns?|has|wants?|knows?|allergic( to)?|is allergic( to)?|interested in)|(has )?(a )?(friend|brother|sister|child|son|daughter|cousin|colleague|pet|dog|cat|hobby|skill)s?)$/i;
+export const severalOf = (predicate: string) => SEVERAL.test(predicate.trim());
+
 export function memoryTools(mem: MemoryGraph): ToolDef[] {
   return [
     defineTool({
       name: 'remember',
       summary: 'Save a fact about the user or their world to long-term memory.',
-      doc: 'Store one fact as subject, predicate, object, e.g. ("user", "prefers", "aisle seats"). Use layer "core" only when the user asks you to remember something or states a lasting fact about themselves; "working" for facts only needed for the current task; otherwise "episodic". A new value for the same subject and predicate replaces the old one; set additive for lists (e.g. several friends).',
+      doc: 'Store one fact as subject, predicate, object, e.g. ("user", "prefers", "aisle seats"). Use layer "core" only when the user asks you to remember something or states a lasting fact about themselves; "working" for facts only needed for the current task; otherwise "episodic". A new value for the same subject and predicate replaces the old one; set additive for lists (e.g. several friends). In words, add 4 to 8 other words someone might use when this matters, e.g. for a sister: sibling, family, gift. Never save passwords, PINs or card numbers.',
       args: z
         .object({
           subject: z.string().min(1).max(120),
           predicate: z.string().min(1).max(60),
           object: z.string().min(1).max(500),
           layer: z.enum(['working', 'episodic', 'core']).default('episodic'),
-          additive: z.boolean().default(false)
+          additive: z.boolean().default(false),
+          words: z.string().max(300).default('')
         })
         .strict(),
       examples: [
         { say: 'remember that I hate early flights', call: { subject: 'user', predicate: 'dislikes', object: 'flights before 9 AM', layer: 'core' } },
-        { say: 'my sister Priya lives in Pune', call: { subject: 'Priya', predicate: 'lives in', object: 'Pune' } }
+        { say: 'my sister Priya lives in Pune', call: { subject: 'Priya', predicate: 'lives in', object: 'Pune', words: 'sister, sibling, family, city, visit' } }
       ],
       risk: 'automatic',
       async run(a) {
-        const f = mem.remember(a.subject, a.predicate, a.object, a.layer, a.additive);
+        if (isSecret(`${a.subject} ${a.predicate} ${a.object} ${a.words}`)) return notPossible('Passwords, PINs and card numbers are never saved. Use a password manager for those.');
+        const f = mem.remember(a.subject, a.predicate, a.object, a.layer, a.additive || severalOf(a.predicate), a.words);
         return ok(`Remembered: ${f.subject} ${f.predicate} ${f.object} (${f.layer}).`, { id: f.id });
-      }
-    }),
-    defineTool({
-      name: 'recall',
-      summary: 'Search long-term memory for facts.',
-      doc: 'Relevant facts are already given to you at the start of each turn; call this only to look for something more specific.',
-      args: z.object({ query: z.string().min(1).max(200), limit: z.number().int().min(1).max(20).default(8) }).strict(),
-      examples: [
-        { say: 'what do you know about my sister', call: { query: 'sister' } },
-        { say: 'which seat do I like', call: { query: 'seat preference', limit: 3 } }
-      ],
-      risk: 'automatic',
-      async run({ query, limit }) {
-        const facts = mem.recall(query, limit);
-        return facts.length ? ok(`Found ${facts.length} facts.`, facts.map((f) => ({ fact: `${f.subject} ${f.predicate} ${f.object}`, layer: f.layer }))) : ok(`Nothing in memory about "${query}".`, []);
       }
     }),
     defineTool({

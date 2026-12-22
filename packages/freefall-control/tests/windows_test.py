@@ -153,11 +153,18 @@ def form(h: Helper) -> None:
         p.kill()
 
 
-def browser(h: Helper) -> None:
-    print("\n===== Browser page")
-    exe = next((e for e in (r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe") if Path(e).exists()), None)
-    if not exe:
-        return print("no browser here")
+def chrome(h: Helper) -> None:
+    page(h, r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+
+
+def edge(h: Helper) -> None:
+    page(h, r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+
+
+def page(h: Helper, exe: str) -> None:
+    print(f"\n===== Page in {Path(exe).stem}")
+    if not Path(exe).exists():
+        return print("not installed here")
     prof = tempfile.mkdtemp()
     p = subprocess.Popen([exe, f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", (HERE / "page.html").as_uri()])
     try:
@@ -171,6 +178,21 @@ def browser(h: Helper) -> None:
     finally:
         p.kill()
         subprocess.run(["taskkill", "/f", "/im", Path(exe).name], capture_output=True)
+
+
+def camera(h: Helper) -> None:
+    print("\n===== Camera and what is playing")
+    c = h("camera")
+    if not c["ok"]:
+        # The test machine has no camera. What counts is a plain sentence and no crash.
+        ck("says plainly that there is no camera", c["kind"] == "problem" and "no camera" in c["error"], c)
+        p = h("photo", show=False)
+        ck("takes no photo without one", not p["ok"] and p["kind"] == "problem", p)
+    else:
+        p = h("photo", show=False)
+        ck("takes a photo", p["ok"] and Path(p["result"]["path"]).stat().st_size > 1000, p)
+    m = h("media")
+    ck("can be asked what is playing", m["ok"] and isinstance(m["result"], list), m)
 
 
 def picture(h: Helper) -> None:
@@ -194,7 +216,7 @@ def picture(h: Helper) -> None:
 
 def main() -> None:
     h = Helper()
-    for part in (form, notepad, browser, picture):
+    for part in (form, notepad, chrome, edge, camera, picture):
         try:
             part(h)
         except Exception as e:

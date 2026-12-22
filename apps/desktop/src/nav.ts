@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Activity, AppWindow, Blocks, Bot, Globe, ListChecks, MessageSquare, Network, Plug, Settings, Smartphone, type LucideIcon } from "lucide-react";
+import { Activity, AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Plug, Settings, Smartphone, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
@@ -14,6 +14,7 @@ export const PLACES: Record<"work" | "reach" | "app", Place[]> = {
     { id: "home", label: "Chat", icon: MessageSquare, also: ["home", "talk", "message"] },
     { id: "tasks", label: "Tasks", icon: ListChecks, also: ["goals", "reminders", "automations", "routines", "schedule"] },
     { id: "agents", label: "Agents", icon: Bot, also: ["employees", "helpers"] },
+    { id: "memory", label: "Memory", icon: Brain, also: ["facts", "remember", "know", "people", "fabric"] },
     { id: "visual", label: "Plan map", icon: Network, also: ["visual", "mind map", "graph"] }
   ],
   reach: [
