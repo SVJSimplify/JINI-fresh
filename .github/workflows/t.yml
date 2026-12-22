@@ -1,22 +1,26 @@
 name: control-test
 on: push
 jobs:
-  live:
-    strategy: { fail-fast: false, matrix: { model: ['kilo-auto/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'] } }
-    runs-on: windows-2025
-    timeout-minutes: 25
+  win:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: ./packages/freefall-control/build.ps1
+      - name: Build app control
         shell: pwsh
-      - run: npm install -w @jini/core && npm run build -w @jini/core
-        shell: pwsh
-      - run: |
-          $env:JINI_FREEFALL_EXE = "$pwd\packages\freefall-control\dist\freefall-control\freefall-control.exe"
-          node live.mjs
-        shell: pwsh
-        env: { MODEL: '${{ matrix.model }}' }
+        run: |
+          python -m unittest discover packages/freefall-control/tests
+          if ($LASTEXITCODE -ne 0) { throw 'unit' }
+          & packages/freefall-control/build.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          $res = 'apps/desktop/src-tauri/resources/freefall'
+          New-Item -ItemType Directory -Force $res | Out-Null
+          Copy-Item packages/freefall-control/dist/freefall-control/* $res -Recurse -Force
+          '{0:n0} MB' -f ((Get-ChildItem $res -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+          Get-ChildItem $res | Select-Object Name
+      - shell: pwsh
+        env: { PYTHONIOENCODING: utf-8 }
+        run: python packages/freefall-control/tests/windows_test.py "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\resources\freefall\freefall-control.exe"
