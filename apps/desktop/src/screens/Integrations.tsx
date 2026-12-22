@@ -31,7 +31,7 @@ interface McpRow {
 
 export function Integrations() {
   return (
-    <Page title="Plugins" about="Teach Jini new skills and connect it to other services">
+    <Page title="Plugins and servers" about="Every way to add something, also by address or command">
       <Finder />
       <Plugins />
       <Mcp />
@@ -190,7 +190,7 @@ function Plugins() {
 }
 
 /** A plugin's server waits until it has the values it asks for. */
-function Keys({ plugin, needs, onDone }: { plugin: string; needs: string[]; onDone: () => void }) {
+export function Keys({ plugin, needs, onDone }: { plugin: string; needs: string[]; onDone: () => void }) {
   const act = useAct();
   const [values, setValues] = useState<Record<string, string>>({});
   const ready = needs.every((n) => values[n]?.trim());

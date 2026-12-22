@@ -1,34 +1,42 @@
 import { useSyncExternalStore } from "react";
-import { Activity, AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Plug, Settings, Smartphone, type LucideIcon } from "lucide-react";
+import { AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
   label: string;
   icon: LucideIcon;
+  /** One line on what it is for, where there is room. */
+  about?: string;
   /** Other words people type for it in the command menu. */
   also: string[];
 }
 
-export const PLACES: Record<"work" | "reach" | "app", Place[]> = {
-  work: [
-    { id: "home", label: "Chat", icon: MessageSquare, also: ["home", "talk", "message"] },
-    { id: "tasks", label: "Tasks", icon: ListChecks, also: ["goals", "reminders", "automations", "routines", "schedule"] },
-    { id: "agents", label: "Agents", icon: Bot, also: ["employees", "helpers"] },
-    { id: "memory", label: "Memory", icon: Brain, also: ["facts", "remember", "know", "people", "fabric"] },
-    { id: "visual", label: "Plan map", icon: Network, also: ["visual", "mind map", "graph"] }
-  ],
-  reach: [
-    { id: "integrations", label: "Plugins", icon: Plug, also: ["integrations", "mcp", "skills", "install"] },
-    { id: "browser", label: "Browser", icon: Globe, also: ["chrome", "tabs", "extension bridge"] },
-    { id: "desktop", label: "Desktop", icon: AppWindow, also: ["windows", "apps", "launch"] },
-    { id: "devices", label: "Phone", icon: Smartphone, also: ["devices", "pair", "qr", "android"] },
-    { id: "extensions", label: "My tabs", icon: Blocks, also: ["extensions", "generate", "custom"] }
-  ],
-  app: [
-    { id: "activity", label: "Activity", icon: Activity, also: ["audit", "log", "history"] },
-    { id: "settings", label: "Settings", icon: Settings, also: ["model", "api key", "permissions", "provider"] }
-  ]
-};
+/** Four screens for every day, Settings, and the rest behind it. */
+export const EVERYDAY: Place[] = [
+  { id: "home", label: "Chat", icon: MessageSquare, also: ["home", "talk", "message"] },
+  { id: "agents", label: "Agents", icon: Bot, also: ["employees", "helpers", "claude code", "codex", "opencode"] },
+  { id: "memory", label: "Memory", icon: Brain, also: ["facts", "remember", "know", "people", "learned", "fabric"] },
+  { id: "reach", label: "What Jini can use", icon: Plug, also: ["connect", "plugins", "apps", "integrations", "browser", "sign in"] }
+];
+export const SETTINGS: Place = { id: "settings", label: "Settings", icon: Settings, also: ["model", "api key", "permissions", "name"] };
+
+export const LOOK_BACK: Place[] = [
+  { id: "activity", label: "What Jini did", icon: ScrollText, about: "Every action with the reason, and what can be put back", also: ["activity", "audit", "log", "history", "undo"] },
+  { id: "tasks", label: "Reminders and routines", icon: ListChecks, about: "What runs by itself, and what you can run again", also: ["tasks", "goals", "automations", "schedule"] },
+  { id: "visual", label: "Plan map", icon: Network, about: "How a bigger job is put together", also: ["visual", "mind map", "graph", "jobs"] },
+  { id: "devices", label: "Phone", icon: Smartphone, about: "Talk to Jini from your Android phone", also: ["devices", "pair", "qr", "android"] }
+];
+export const ADVANCED: Place = { id: "advanced", label: "Advanced", icon: SlidersHorizontal, about: "Your own model address, rules, keys and the engine", also: ["engine", "token", "rules", "search key", "custom model"] };
+export const DEEPER: Place[] = [
+  { id: "integrations", label: "Plugins and servers", icon: Sparkles, about: "Add them by address, from GitHub or by command", also: ["mcp", "skills", "install"] },
+  { id: "browser", label: "Browser extension", icon: Globe, about: "Lets Jini work in the tabs you have open", also: ["chrome", "tabs", "bridge"] },
+  { id: "desktop", label: "Apps and windows", icon: AppWindow, about: "What is open, and what Jini found on this PC", also: ["desktop", "launch"] },
+  { id: "extensions", label: "My tabs", icon: Blocks, about: "Small screens Jini made for you", also: ["extensions", "generate", "custom"] }
+];
+export const ALL: Place[] = [...EVERYDAY, SETTINGS, ...LOOK_BACK, ADVANCED, ...DEEPER];
+
+/** The screen one step up, for the way back. */
+export const above = (id: string): Place | undefined => (LOOK_BACK.some((p) => p.id === id) || id === ADVANCED.id ? SETTINGS : DEEPER.some((p) => p.id === id) || id.startsWith("ext:") ? ADVANCED : undefined);
 
 let at = "home";
 const subs = new Set<() => void>();

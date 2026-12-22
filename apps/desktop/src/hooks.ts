@@ -41,14 +41,22 @@ export interface Loaded<T> {
   reload: () => void;
 }
 
-/** Load from the core. Data on screen stays while it refreshes, so lists do not blink. */
-export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = []): Loaded<T> {
+/** Load from the core, and again when one of the named events comes. Data on screen stays while it refreshes, so lists do not blink. */
+export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = [], on: string[] = []): Loaded<T> {
   const online = useOnline();
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [n, setN] = useState(0);
   const reload = useCallback(() => setN((x) => x + 1), []);
+  // News often comes in bursts. One look afterwards is enough.
+  const soon = useRef(0);
+  useCoreEvent((e) => {
+    if (!on.includes(e.type)) return;
+    window.clearTimeout(soon.current);
+    soon.current = window.setTimeout(reload, 250);
+  });
+  useEffect(() => () => window.clearTimeout(soon.current), []);
   useEffect(() => {
     if (!online) {
       setData(null);

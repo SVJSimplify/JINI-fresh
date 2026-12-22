@@ -6,13 +6,14 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { Ellipsis, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Ellipsis, OctagonX, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import lampUrl from "../assets/brand/jini-mark-dark.svg";
-import { statusLabel, type SessionInfo } from "../api";
+import { client, statusLabel, type SessionInfo } from "../api";
 import * as chats from "../chat";
-import { useRemoteExtensions } from "../ext";
 import { useAct, useStatus } from "../hooks";
-import { go, PLACES, usePlace, type Place } from "../nav";
+import { isOpen, useJobs } from "../jobs";
+import { above, EVERYDAY, go, SETTINGS, usePlace, type Place } from "../nav";
+import { useUpdater } from "../update";
 import { Dot, ease } from "./Page";
 
 function NavRow({ p, on }: { p: Place; on: boolean }) {
@@ -95,7 +96,9 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const status = useStatus();
   const act = useAct();
   const { sessions, current, chats: all } = chats.useChats();
-  const { list: tabs } = useRemoteExtensions();
+  const jobs = useJobs() ?? [];
+  const busy = jobs.some((j) => j.state === "working") || Object.values(all).some((c) => c.live);
+  const { state: update, restart } = useUpdater(jobs.some(isOpen) || busy);
   const { start, dialogs } = useChatDialogs();
   const used = sessions.filter((s) => s.messageCount > 0 || all[s.id]?.live || all[s.id]?.lines.length);
   return (
@@ -116,19 +119,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         }}
       />
       <div className="side-scroll">
-        <div className="side-group">{PLACES.work.map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}</div>
-        <h2>Connections</h2>
-        <div className="side-group">
-          {PLACES.reach.map((p) => (
-            <NavRow key={p.id} p={p} on={at === p.id} />
-          ))}
-          {tabs.map((t) => (
-            <button key={t.id} className={`nav nav-sub${at === `ext:${t.id}` ? " on" : ""}`} onClick={() => go(`ext:${t.id}`)} title={t.description}>
-              {at === `ext:${t.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.28, ease }} />}
-              <span>{t.title}</span>
-            </button>
-          ))}
-        </div>
+        <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}</div>
         {used.length > 0 && <h2>Recent chats</h2>}
         <div className="side-group">
           <AnimatePresence initial={false}>
@@ -138,13 +129,32 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </AnimatePresence>
         </div>
       </div>
+      <AnimatePresence initial={false}>
+        {busy && (
+          <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.2, ease }}>
+            <OctagonX size={16} strokeWidth={1.8} aria-hidden />
+            Stop everything
+          </motion.button>
+        )}
+        {update.kind !== "idle" && (
+          <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+            <p>
+              {update.kind === "ready" && `Jini ${update.version} is here`}
+              {update.kind === "waiting" && "Restarts as soon as the running work is done"}
+              {update.kind === "installing" && "Updating. Jini opens again by itself"}
+              {update.kind === "error" && `The update didn't work. ${update.message}`}
+            </p>
+            {(update.kind === "ready" || update.kind === "error") && <Button label={update.kind === "ready" ? "Restart to update" : "Try again"} size="sm" onClick={restart} />}
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div className="side-group side-foot">
-        {PLACES.app.map((p) => (
-          <NavRow key={p.id} p={p} on={at === p.id} />
-        ))}
-        <button className="side-status" onClick={() => go("settings")} aria-label={`Core: ${statusLabel[status]}`}>
-          <Dot tone={status === "connected" ? "live" : status === "connecting" ? "warn" : "bad"}>{status === "connected" ? "Core running" : statusLabel[status]}</Dot>
-        </button>
+        <NavRow p={SETTINGS} on={at === SETTINGS.id || !!above(at)} />
+        {status !== "connected" && (
+          <button className="side-status" onClick={() => go("advanced")}>
+            <Dot tone={status === "connecting" ? "warn" : "bad"}>{status === "connecting" ? "Starting up" : statusLabel[status]}</Dot>
+          </button>
+        )}
       </div>
       {dialogs}
     </nav>

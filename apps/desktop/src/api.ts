@@ -9,7 +9,7 @@ export type RpcMethod =
   | "jobs.tell"
   | "talk.state"
   | "approvals.say"
-  | "approvals.style"
+  | "setup.services" | "setup.use" | "reach.list" | "reach.get" | "reach.signIn" | "reach.addPlugin" | "activity.list" | "undo.list" | "undo.run" | "stop.everything" | "memory.forgetAll" | "memory.learned" | "memory.ways" | "approvals.style"
   | "turns.active"
   | "sessions.open"
   | "plugins.failures"

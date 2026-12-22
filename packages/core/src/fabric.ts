@@ -11,7 +11,7 @@ import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
  *
  * It lives in the same SQLite file as the rest and needs no model or network to be searched.
  */
-export type Kind = 'you' | 'person' | 'topic' | 'app' | 'profile' | 'chat' | 'reminder' | 'agent' | 'skill' | 'plugin' | 'routine' | 'job';
+export type Kind = 'you' | 'person' | 'topic' | 'app' | 'profile' | 'chat' | 'reminder' | 'agent' | 'skill' | 'plugin' | 'routine' | 'job' | 'howto' | 'file';
 
 export interface Thing {
   id: string;
@@ -248,7 +248,7 @@ export class Fabric {
   }
 
   private line(t: Thing): string {
-    const what = { app: 'app on this PC', profile: 'browser profile', reminder: 'reminder or automation', agent: 'agent', skill: 'skill', plugin: 'plugin', routine: 'routine', job: 'job done in the background', chat: 'chat', you: '', person: 'person', topic: '' }[t.kind];
+    const what = { app: 'app on this PC', profile: 'browser profile', reminder: 'reminder or automation', agent: 'agent', skill: 'skill', plugin: 'plugin', routine: 'routine', job: 'job done in the background', howto: 'way of doing it that worked', file: 'file Jini made', chat: 'chat', you: '', person: 'person', topic: '' }[t.kind];
     return `${t.name} (${what}${typeof t.data.when === 'string' ? `, ${t.data.when}` : ''})${typeof t.data.last === 'string' && t.data.last ? `. Last work: ${t.data.last}` : ''}${t.note ? `. Tips: ${t.note.split('\n').slice(-3).join(' | ')}` : ''}`;
   }
 
@@ -272,7 +272,7 @@ export class Fabric {
     const rows = this.db
       .prepare(
         `SELECT t.id, t.kind, t.name, t.uses, t.created, (SELECT count(*) FROM ties WHERE a = t.id OR b = t.id) AS ties FROM things t
-         WHERE t.kind = 'you' OR t.kind IN ('person', 'topic', 'reminder', 'agent', 'routine') OR (t.kind IN ('app', 'chat', 'job', 'skill', 'plugin', 'profile') AND EXISTS (SELECT 1 FROM ties WHERE a = t.id OR b = t.id))
+         WHERE t.kind = 'you' OR t.kind IN ('person', 'topic', 'reminder', 'agent', 'routine') OR (t.kind IN ('app', 'chat', 'job', 'howto', 'file', 'skill', 'plugin', 'profile') AND EXISTS (SELECT 1 FROM ties WHERE a = t.id OR b = t.id))
          ORDER BY (t.kind = 'you') DESC, (t.kind = 'chat'), ties DESC, t.created DESC LIMIT ?`
       )
       .all(limit) as unknown as { id: string; kind: Kind; name: string; uses: number; ties: number }[];
@@ -301,6 +301,10 @@ export class Fabric {
   /** Forget a person or topic, with every fact about them. Apps, chats and reminders are removed where they live. */
   forget(id: string): number {
     const t = this.get(id);
+    if (t?.kind === 'howto') {
+      this.drop(id);
+      return 0;
+    }
     if (!t || (t.kind !== 'person' && t.kind !== 'topic')) return 0;
     const facts = this.facts.about(t.name);
     for (const f of facts) this.facts.forgetOne(f.id);

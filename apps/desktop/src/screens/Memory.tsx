@@ -6,14 +6,14 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { AlarmClock, AppWindow, Bot, Hash, ListChecks, MessageSquare, PlaySquare, Plug, Sparkles, User, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
+import { AlarmClock, AppWindow, Bot, FileText, Hash, Lightbulb, ListChecks, MessageSquare, PlaySquare, Plug, Sparkles, User, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Blank, count, ease, Offline, Page, Rows, RowText, Sure, Waiting, when } from "../components/Page";
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
 import { go } from "../nav";
 
-type Kind = "you" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job";
+type Kind = "you" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job" | "howto" | "file";
 interface Thing {
   id: string;
   kind: Kind;
@@ -40,9 +40,25 @@ interface Fact {
   object: string;
   layer: "working" | "episodic" | "core";
   createdAt: number;
+  via?: "told" | "chat" | "correction";
+  chat?: string;
+}
+/** A way of doing something that worked, checked at the time. */
+interface HowTo {
+  steps: { text: string; who?: string }[];
+  avoid: string[];
+  worked: number;
+  failed: number;
+  from: string;
+}
+interface Learned {
+  id: string;
+  name: string;
+  usedAt: number;
+  data: HowTo;
 }
 interface About {
-  thing: { id: string; kind: Kind; name: string; note: string; uses: number; usedAt: number; data: { when?: string } };
+  thing: { id: string; kind: Kind; name: string; note: string; uses: number; usedAt: number; data: { when?: string } & Partial<HowTo> };
   facts: Fact[];
   ties: { rel: string; out: boolean; id: string; kind: Kind; name: string }[];
 }
@@ -64,10 +80,14 @@ const KIND: Record<Kind, [LucideIcon, string]> = {
   skill: [Wrench, "Skill"],
   plugin: [Plug, "Plugin"],
   routine: [PlaySquare, "Routine"],
-  job: [ListChecks, "Task"]
+  job: [ListChecks, "Task"],
+  howto: [Lightbulb, "How it did something"],
+  file: [FileText, "File"]
 };
-const ORDER: Kind[] = ["person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "job", "chat"];
+const ORDER: Kind[] = ["person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "howto", "file", "job", "chat"];
 const KEEP: Record<Fact["layer"], string> = { core: "Kept for good", episodic: "Fades if it never comes up", working: "Only for today" };
+
+const FROM: Record<NonNullable<Fact["via"]>, string> = { told: "You told Jini,", chat: "Picked up from a chat,", correction: "From how you corrected Jini," };
 
 type Dotted = Node<{ kind: Kind; name: string; state: "" | "on" | "near" | "far" }, "thing">;
 
@@ -178,6 +198,7 @@ export function Memory() {
   const online = useOnline();
   const r = useRpc(() => client.call<MapData>("fabric.map"));
   const facts = useRpc(() => client.call<Fact[]>("memory.list"));
+  const learned = useRpc(() => client.call<Learned[]>("memory.learned"));
   const [view, setView] = useState("map");
   const [pick, setPick] = useState("");
   const [find, setFind] = useState("");
@@ -185,9 +206,10 @@ export function Memory() {
   const reload = () => {
     r.reload();
     facts.reload();
+    learned.reload();
   };
   useCoreEvent((e) => {
-    if (e.type === "memory.changed") reload();
+    if (e.type === "memory.changed" || e.type === "world.changed" || (e.type === "job.updated" && !["working", "waiting"].includes((e.job as { state: string }).state))) reload();
   });
   const m = r.data;
   const spots = useMemo(() => (m ? place(m) : null), [m]);
@@ -208,7 +230,7 @@ export function Memory() {
   return (
     <Page
       title="Memory"
-      about="Everything Jini knows, and how it hangs together. Kept on this PC, and given to your language model when you chat"
+      about="What Jini knows and what it worked out. Kept on this PC, and given to your language model when you chat"
       wide
       actions={
         online &&
@@ -233,18 +255,28 @@ export function Memory() {
         <>
           <div className="section section-body between">
             <Switch
-              label="Learn from chats"
-              description="When a chat goes quiet, Jini notes lasting things you said about yourself. Passwords, PINs and card numbers are never kept"
+              label="Let Jini learn"
+              description="From what you say, how you correct it and which way of doing a job worked. Never passwords, PINs or card numbers. It never changes what Jini is allowed to do"
               value={m.learning}
               changeAction={async (on) => void (await act(() => client.call("memory.setLearning", { on })).then(r.reload))}
             />
-            <p className="hush memory-count">{[count(m.counts.facts ?? 0, "fact"), count(m.counts.app ?? 0, "app"), count(m.counts.chat ?? 0, "chat")].join(", ")}</p>
+            <div className="memory-count">
+              <p className="hush">{[count(m.counts.facts ?? 0, "fact"), count(learned.data?.length ?? 0, "way that worked", "ways that worked")].join(", ")}</p>
+              <Sure
+                label="Forget everything Jini learned"
+                action="Forget all"
+                title="Forget everything?"
+                description="Every fact and every way of doing things Jini learned goes. Chats, reminders and agents stay. Facts can be put back for a week, under What Jini did."
+                isDisabled={!(m.counts.facts || learned.data?.length)}
+                onYes={() => act(() => client.call("memory.forgetAll"), "Everything learned is forgotten").then(reload)}
+              />
+            </div>
           </div>
           <div className={`memory${pick ? " memory-open" : ""}`}>
             {searching ? (
               <Found query={find.trim()} onPick={setPick} />
             ) : view === "list" ? (
-              <FactList facts={facts.data ?? []} onPick={(name) => setPick(m.things.find((t) => t.name.toLowerCase() === name.toLowerCase())?.id ?? "you")} onGone={reload} />
+              <FactList facts={facts.data ?? []} learned={learned.data ?? []} onPick={(name) => setPick(m.things.find((t) => t.name.toLowerCase() === name.toLowerCase())?.id ?? "you")} onGone={reload} />
             ) : m.things.length < 2 ? (
               <Blank title="Nothing here yet" hint="Tell Jini about yourself, your people and your plans, and they show up here" action={<Button label="Go to chat" size="sm" onClick={() => go("home")} />} />
             ) : (
@@ -331,9 +363,11 @@ function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void
             })}
           </ul>
         )}
-        {!a.facts.length && !a.ties.length && !a.thing.note && <p className="hush">Nothing more is known yet</p>}
+        {a.thing.kind === "howto" && <Way h={a.thing.data as HowTo} />}
+        {!a.facts.length && !a.ties.length && !a.thing.note && a.thing.kind !== "howto" && <p className="hush">Nothing more is known yet</p>}
         <div className="page-acts">
           {a.thing.kind === "chat" && <Button label="Open this chat" size="sm" onClick={() => (void chats.open(id.replace(/^chat:/, "")), go("home"))} />}
+          {a.thing.kind === "howto" && <Sure label={`Forget how ${a.thing.name} was done`} action="Forget" title="Forget this way?" description="Next time Jini works it out from the start." onYes={() => act(() => client.call("fabric.forget", { id }), "Forgotten").then(() => (onPick(""), onGone()))} />}
           {person && <Sure label={`Forget ${a.thing.name}`} action="Forget" title={`Forget ${a.thing.name}?`} description={`${a.facts.length ? `${count(a.facts.length, "fact")} will be gone. ` : ""}This cannot be undone.`} onYes={() => act(() => client.call("fabric.forget", { id }), `Forgot ${a.thing.name}`).then(() => (onPick(""), onGone()))} />}
         </div>
       </div>
@@ -346,13 +380,36 @@ function FactRow({ f, onGone, bare }: { f: Fact; onGone: () => void; bare?: bool
   const text = `${/^(user|me|i)$/i.test(f.subject) ? "You" : f.subject}: ${f.predicate} ${f.object}`;
   return (
     <>
-      <RowText title={bare ? `${f.predicate} ${f.object}` : text} meta={`${KEEP[f.layer]}, noted ${when(f.createdAt)}`} />
+      <RowText title={bare ? `${f.predicate} ${f.object}` : text} meta={`${FROM[f.via ?? "told"]} ${when(f.createdAt)}. ${KEEP[f.layer]}`} />
       <Sure label={`Forget: ${text}`} action="Forget" title="Forget this?" description={text} onYes={() => act(() => client.call("memory.forgetOne", { id: f.id }), "Forgotten").then(onGone)} />
     </>
   );
 }
 
-function FactList({ facts, onPick, onGone }: { facts: Fact[]; onPick: (name: string) => void; onGone: () => void }) {
+/** The steps that worked, and what did not. */
+function Way({ h }: { h: HowTo }) {
+  return (
+    <div className="way">
+      <p className="hush">
+        From “{h.from}”. Worked {h.worked === 1 ? "once" : `${h.worked} times`}
+        {h.failed ? `, didn't work ${h.failed === 1 ? "once" : `${h.failed} times`}` : ""}
+      </p>
+      <ol>
+        {h.steps.map((s, i) => (
+          <li key={i}>
+            <span>
+              {s.text}
+              {s.who && s.who !== "Jini" ? ` (${s.who})` : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {h.avoid.length > 0 && <p className="hush">Did not work: {h.avoid.join("; ")}</p>}
+    </div>
+  );
+}
+
+function FactList({ facts, learned, onPick, onGone }: { facts: Fact[]; learned: Learned[]; onPick: (name: string) => void; onGone: () => void }) {
   const groups = useMemo(() => {
     const by = new Map<string, Fact[]>();
     for (const f of facts) {
@@ -361,7 +418,9 @@ function FactList({ facts, onPick, onGone }: { facts: Fact[]; onPick: (name: str
     }
     return [...by].sort(([a, x], [b, y]) => Number(b === "You") - Number(a === "You") || y.length - x.length || a.localeCompare(b));
   }, [facts]);
-  if (!groups.length) return <Blank title="No facts yet" hint="Things you tell Jini about yourself are listed here" />;
+  const act = useAct();
+  const ways = useRpc(() => client.call<{ on: boolean }>("memory.ways"));
+  if (!groups.length && !learned.length) return <Blank title="No facts yet" hint="Things you tell Jini about yourself are listed here" />;
   return (
     <div className="memory-list">
       {groups.map(([who, list]) => (
@@ -378,6 +437,34 @@ function FactList({ facts, onPick, onGone }: { facts: Fact[]; onPick: (name: str
           </div>
         </section>
       ))}
+      {learned.length > 0 && (
+        <section className="section" aria-label="Ways that worked">
+          <header className="section-head">
+            <div>
+              <h2>Ways that worked</h2>
+              <p>How Jini did jobs that turned out right. In tests, planning with these made jobs neither faster nor better, so that part starts switched off</p>
+            </div>
+          </header>
+          {ways.data && (
+            <div className="section-body">
+              <Switch label="Look here when planning something like it" value={ways.data.on} changeAction={async (on) => void (await act(() => client.call("memory.ways", { on })).then(ways.reload))} />
+            </div>
+          )}
+          <div className="section-body flush">
+            <Rows items={learned} id={(h) => h.id}>
+              {(h) => (
+                <>
+                  <div className="row-text">
+                    <strong>{h.name}</strong>
+                    <Way h={h.data} />
+                  </div>
+                  <Sure label={`Forget how ${h.name} was done`} action="Forget" title="Forget this way?" description="Next time Jini works it out from the start." onYes={() => act(() => client.call("fabric.forget", { id: h.id }), "Forgotten").then(onGone)} />
+                </>
+              )}
+            </Rows>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

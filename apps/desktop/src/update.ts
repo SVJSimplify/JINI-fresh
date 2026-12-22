@@ -1,74 +1,62 @@
-import { useCallback, useEffect, useState } from "react";
-import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { isTauri } from "./hooks";
 
-export type UpdateState =
-  | { kind: "idle" }
-  | { kind: "available"; version: string; notes: string }
-  | { kind: "downloading"; version: string; percent: number | null }
-  | { kind: "installing"; version: string }
-  | { kind: "error"; message: string };
+export type UpdateState = { kind: "idle" } | { kind: "ready"; version: string } | { kind: "waiting"; version: string } | { kind: "installing"; version: string } | { kind: "error"; version: string; message: string };
 
-export interface UpdaterApi {
-  state: UpdateState;
-  install: () => void;
-  dismiss: () => void;
-}
+const EVERY_MS = 4 * 3600_000;
 
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-export function useUpdater(): UpdaterApi {
+/**
+ * Looks for a new Jini at the start and every few hours and fetches it quietly. Putting it in takes
+ * a restart, so that waits for one tap, and for any work that is still running.
+ */
+export function useUpdater(busy: boolean): { state: UpdateState; restart: () => void } {
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
-  const [pending, setPending] = useState<Update | null>(null);
+  const got = useRef<Update | null>(null);
 
-  const runCheck = useCallback(async (): Promise<void> => {
+  useEffect(() => {
     if (!isTauri()) return;
-    try {
-      const found = await check();
-      if (found) {
-        setPending(found);
-        setState({ kind: "available", version: found.version, notes: found.body ?? "" });
+    let live = true;
+    const look = async () => {
+      if (got.current) return;
+      try {
+        const found = await check();
+        if (!found || !live) return;
+        await found.download();
+        if (!live) return;
+        got.current = found;
+        setState({ kind: "ready", version: found.version });
+      } catch (e) {
+        // Being offline is normal. The next look is in a few hours.
+        console.warn(`Update check failed: ${e instanceof Error ? e.message : String(e)}`);
       }
+    };
+    const first = window.setTimeout(() => void look(), 8000);
+    const again = window.setInterval(() => void look(), EVERY_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(first);
+      window.clearInterval(again);
+    };
+  }, []);
+
+  const install = useCallback(async () => {
+    const u = got.current;
+    if (!u) return;
+    setState({ kind: "installing", version: u.version });
+    try {
+      await u.install();
+      await relaunch();
     } catch (e) {
-      // Being offline at launch is normal and not worth a banner. Install errors are shown.
-      console.warn(`Update check failed: ${errText(e)}`);
+      setState({ kind: "error", version: u.version, message: e instanceof Error ? e.message : String(e) });
     }
   }, []);
 
   useEffect(() => {
-    const t = window.setTimeout(() => void runCheck(), 5000);
-    return () => window.clearTimeout(t);
-  }, [runCheck]);
+    if (state.kind === "waiting" && !busy) void install();
+  }, [state.kind, busy, install]);
 
-  const install = useCallback((): void => {
-    if (!pending) {
-      setState({ kind: "error", message: "Update failed: no update is pending, check again" });
-      return;
-    }
-    const version = pending.version;
-    let total: number | null = null;
-    let received = 0;
-    setState({ kind: "downloading", version, percent: null });
-    pending
-      .downloadAndInstall((ev: DownloadEvent) => {
-        if (ev.event === "Started") {
-          total = ev.data.contentLength ?? null;
-        } else if (ev.event === "Progress") {
-          received += ev.data.chunkLength;
-          const percent = total && total > 0 ? Math.min(100, Math.round((received / total) * 100)) : null;
-          setState({ kind: "downloading", version, percent });
-        } else {
-          setState({ kind: "installing", version });
-        }
-      })
-      .then(() => relaunch())
-      .catch((e: unknown) => setState({ kind: "error", message: `Update failed: ${errText(e)}` }));
-  }, [pending]);
-
-  const dismiss = useCallback((): void => setState({ kind: "idle" }), []);
-
-  return { state, install, dismiss };
+  const restart = useCallback(() => (busy ? setState({ kind: "waiting", version: got.current?.version ?? "" }) : void install()), [busy, install]);
+  return { state, restart };
 }

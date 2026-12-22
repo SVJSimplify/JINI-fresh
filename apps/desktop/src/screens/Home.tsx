@@ -8,11 +8,13 @@ import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Minus, Square
 import { client } from "../api";
 import * as chats from "../chat";
 import type { Chat, Line, Live, Mode, Todo, ToolRun } from "../chat";
+import { Beside, useBeside } from "../components/Beside";
+import { Brain } from "../components/Brain";
 import { Echo, SPOUT, type EchoMood } from "../components/Echo";
 import { ease } from "../components/Page";
 import { JobCard } from "../components/Jobs";
 import { Smoke } from "../components/Smoke";
-import { isTauri, plain, useAct, useCoreEvent, useOnline, useStatus } from "../hooks";
+import { isTauri, plain, useAct, useCoreEvent, useOnline, useRpc, useStatus } from "../hooks";
 import { isOpen, useJobs } from "../jobs";
 import { go } from "../nav";
 import { stepWords } from "../words";
@@ -24,7 +26,7 @@ interface SlashCommand {
 }
 
 // Things Jini's own tools can do today.
-const STARTERS = ["Open YouTube and search for lo-fi beats", "What's on the page in my browser?", "Remind me every Friday at 5 to send the report"];
+const STARTERS = ["Open YouTube and search for lo-fi beats", "Compare three good phones under 20,000 rupees", "Remind me every Friday at 5 to send the report"];
 
 export function Home() {
   const online = useOnline();
@@ -32,6 +34,8 @@ export function Home() {
   const live = chat.live;
   const empty = chat.lines.length === 0 && !live;
   const mood: EchoMood = !online ? "offline" : live ? "thinking" : "idle";
+  const beside = useBeside();
+  const side = online && hasModel !== false && beside.any;
   // One puff of smoke each time a reply lands.
   const [puff, setPuff] = useState(0);
   const was = useRef(false);
@@ -41,7 +45,7 @@ export function Home() {
   }, [!!live]);
 
   return (
-    <div className={`home${empty ? " home-empty" : ""}`}>
+    <div className={`home${empty ? " home-empty" : ""}${side ? " home-side" : ""}`}>
       <AnimatePresence mode="popLayout" initial={false}>
         {empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.26, ease }}>
@@ -53,6 +57,7 @@ export function Home() {
           </motion.div>
         )}
       </AnimatePresence>
+      {side && <Beside {...beside} />}
       <Dock key={current} current={current} chat={chat} mode={mode} mood={mood} empty={empty} puff={puff} title={sessions.find((s) => s.id === current)?.title} />
     </div>
   );
@@ -63,6 +68,8 @@ function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | nu
   const status = useStatus();
   const online = status === "connected";
   const wrong = status === "unauthorized";
+  const fresh = online && hasModel === false;
+  const me = useRpc(() => client.call<{ callMe: string }>("profile.get"), [hasModel], ["world.changed"]).data?.callMe;
   return (
     <>
       <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={-0.95} />
@@ -70,21 +77,22 @@ function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | nu
         <Echo ref={echo} size={250} mood={mood} rise label="Echo, Jini's genie, rising from a lamp" />
       </div>
       <div className="hero-text">
-        <h1>{wrong ? "The core turned down this token" : !online ? "The lamp's gone cold" : hasModel === false ? "Give me a brain first" : "What should I do on this PC?"}</h1>
+        <h1>{wrong ? "The core turned down this token" : !online ? "The lamp's gone cold" : fresh ? "Hi, I'm Jini" : me ? `What should I do, ${me}?` : "What should I do on this PC?"}</h1>
         <p>
           {wrong
             ? "Paste the token the core printed when it started"
             : !online
               ? "Jini's core isn't running. I'll be back the moment it is"
-              : hasModel === false
-                ? "Connect a language model and I can talk, plan and use your apps. Until then I only follow simple orders"
+              : fresh
+                ? "I open apps, work on websites and look after bigger jobs in the background. One choice and we can start"
                 : "I open apps, work in your browser and on screen, and remember what you tell me"}
         </p>
-        {(wrong || !online || hasModel === false) && (
+        {wrong && (
           <div>
-            <Button label={online ? "Connect a model" : "Connection settings"} variant="primary" onClick={() => go("settings")} />
+            <Button label="Connection settings" variant="primary" onClick={() => go("advanced")} />
           </div>
         )}
+        {fresh && <Brain first />}
         {online && hasModel !== false && (
           <ul className="starters">
             {STARTERS.map((s) => (
@@ -301,11 +309,12 @@ function Dock({ chat, current, mode, mood, empty, puff }: { chat: Chat; current:
   const act = useAct();
   const online = useOnline();
   const live = chat.live;
+  const { hasModel } = chats.useChats();
   const jobs = (useJobs() ?? []).filter((j) => isOpen(j) && j.sessionId === current).slice(0, 3).reverse();
   const secs = useElapsed(live?.startedAt);
   const echo = useRef<HTMLSpanElement>(null);
   const doing = live?.tools.filter((t) => t.status === "running").at(-1);
-  const says = !online ? "Offline" : live ? (doing ? `${stepWords(doing)}${doing.target ? ` ${doing.target}` : ""}` : live.text ? "Writing" : "Thinking") : mode === "plan" ? "Plan mode: I look things up and plan, but change nothing" : "Ready";
+  const says = !online ? "Offline" : live ? (doing ? `${stepWords(doing)}${doing.target ? ` ${doing.target}` : ""}` : live.text ? "Writing" : "Thinking") : hasModel === false ? (empty ? "Choose above, then we can talk" : "Choose a language model in Settings first") : mode === "plan" ? "Plan mode: I look things up and plan, but change nothing" : "Ready";
   // A finished plan stays up for the reply that finished it, then makes room.
   const planned = chat.todos.some((t) => t.status !== "completed") || !!live || chat.lines.at(-1)?.tools.some((t) => t.tool === "todo_write");
   return (
@@ -455,7 +464,7 @@ function Composer({ chat }: { chat: Chat }) {
           aria-controls={menu.length ? "slash-menu" : undefined}
           aria-activedescendant={menu.length ? `slash-${pick}` : undefined}
           disabled={!online}
-          autoFocus
+          autoFocus={chats.hasModel() !== false}
         />
         {live && <IconButton label="Stop" tooltip="Stop (Esc)" icon={<Square size={13} fill="currentColor" />} onClick={() => void act(() => chats.stop())} />}
         {(!live || text.trim()) && <IconButton label={live ? "Send after this" : "Send"} icon={<ArrowUp size={17} strokeWidth={2.2} />} variant={text.trim() ? "primary" : "secondary"} type="submit" isDisabled={!online || !text.trim()} />}

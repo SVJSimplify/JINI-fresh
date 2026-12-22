@@ -6,13 +6,13 @@ import { Approval } from "./components/Approval";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Palette } from "./components/Palette";
 import { Sidebar } from "./components/Sidebar";
-import { UpdateBar } from "./components/UpdateBar";
 import { remoteExtensions, useRemoteExtensions } from "./ext";
 import { toggleFullscreen } from "./fullscreen";
 import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
 import { go, usePlace } from "./nav";
 import { notify } from "./notify";
 import { Activity } from "./screens/Activity";
+import { Advanced } from "./screens/Advanced";
 import { Agents } from "./screens/Agents";
 import { BrowserScreen } from "./screens/Browser";
 import { DesktopScreen } from "./screens/Desktop";
@@ -21,11 +21,12 @@ import { Extensions, ExtensionPage } from "./screens/Extensions";
 import { Home } from "./screens/Home";
 import { Integrations } from "./screens/Integrations";
 import { Memory } from "./screens/Memory";
+import { Reach } from "./screens/Reach";
 import { Settings } from "./screens/Settings";
 import { Tasks } from "./screens/Tasks";
 import { Visual } from "./screens/Visual";
 
-const SCREENS: Record<string, () => React.JSX.Element> = { tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
+const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
 
 /** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
 function useCoreLink() {
@@ -70,6 +71,8 @@ function useNews() {
     } else if (e.type === "permission.requested") void notify("Jini needs your OK", String((e.request as { action?: { description?: string } })?.action?.description ?? "").split("\n")[0]!);
     else if (e.type === "message" && e.news) void notify("Jini", String(e.spoken ?? e.text ?? ""));
     else if (e.type === "extension.changed") void remoteExtensions.refresh();
+    // "Use a better model" and the like: Jini opens the right screen.
+    else if (e.type === "ui.go") go(e.place === "model" ? "settings" : String(e.place));
   });
 }
 
@@ -94,6 +97,9 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setFind((o) => !o);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ".") {
+        e.preventDefault();
+        void client.call("stop.everything").catch(() => undefined);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -106,7 +112,6 @@ export function App() {
     <div className="shell">
       <Sidebar onSearch={() => setFind(true)} />
       <main className="stage">
-        <UpdateBar />
         {/* Chat stays mounted, so a half-written message is still there after a look around. */}
         <div className="stage-in" hidden={at !== "home"}>
           <ErrorBoundary name="Chat">

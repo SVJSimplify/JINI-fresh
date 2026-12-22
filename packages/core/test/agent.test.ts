@@ -130,7 +130,7 @@ describe('agent loop', () => {
   });
 
   it('marks denied tools as denied and keeps going', async () => {
-    const { model } = scripted([[call('schedule_task', { task: 'stretch', schedule: { kind: 'every', minutes: 60 }, notify_only: true })], [say('You declined the reminder.')]]);
+    const { model } = scripted([[call('schedule_task', { task: 'stretch', schedule: { kind: 'every', minutes: 60 }, notify_only: false })], [say('You declined the reminder.')]]);
     const { j } = makeJini(model, false);
     const r = await j.handle('remind me to stretch hourly');
     expect(r.goal.plan[0]).toMatchObject({ status: 'denied', outcome: 'denied' });
@@ -150,7 +150,7 @@ describe('agent loop', () => {
     const model = new MockLanguageModelV4({ doGenerate: async () => { throw new Error('401 invalid api key'); } });
     const { j } = makeJini(model);
     const r = await j.handle('hi');
-    expect(r.reply).toMatch(/couldn't reach the language model.*401/);
+    expect(r.reply).toMatch(/did not accept that key/);
     expect(r.goal.status).toBe('failed');
     j.close();
   });

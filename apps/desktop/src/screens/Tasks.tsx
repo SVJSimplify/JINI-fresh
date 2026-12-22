@@ -3,9 +3,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { client, type Automation, type Goal } from "../api";
+import { client, type Automation } from "../api";
 import * as chats from "../chat";
-import { Blank, Dot, Gate, Page, Rows, RowText, Section, Sure, when, type Tone } from "../components/Page";
+import { Blank, Dot, Gate, Page, Rows, RowText, Section, Sure, when } from "../components/Page";
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
 import { go } from "../nav";
 import { scheduleWords } from "../words";
@@ -18,32 +18,17 @@ interface Routine {
   parameters?: { key: string; description?: string; default?: string }[];
 }
 
-type Step = { title?: string; status?: string };
-const steps = (g: Goal): Step[] => (Array.isArray(g.plan) ? (g.plan as Step[]) : []);
-
-const STATE: Record<string, [Tone, string]> = {
-  completed: ["ok", "Done"],
-  failed: ["bad", "Didn't work"],
-  blocked: ["warn", "Needs you"],
-  active: ["live", "Running"],
-  planning: ["live", "Planning"],
-  cancelled: ["off", "Stopped"]
-};
-
 export function Tasks() {
-  const goals = useRpc(() => client.goals());
   const autos = useRpc(() => client.automations());
   const act = useAct();
-  const [all, setAll] = useState(false);
   useCoreEvent((e) => {
-    if (e.type === "goal.updated") goals.reload();
-    if (e.type === "automation.fired" || e.type === "automation.created") autos.reload();
+    if (e.type === "automation.fired" || e.type === "automation.created" || e.type === "undo.changed" || e.type === "world.changed") autos.reload();
   });
   const change = (m: "automations.pause" | "automations.resume" | "automations.cancel", a: Automation, say: string) => act(() => client.call(m, { id: a.id }), say).then(autos.reload);
 
   return (
-    <Page title="Tasks" about="What Jini has done, and what it will do by itself">
-      <Section title="Reminders and automations" flush>
+    <Page title="Reminders and routines" about="What runs by itself, and what you can run again">
+      <Section title="By itself" flush>
         <Gate
           r={autos}
           empty={
@@ -81,40 +66,6 @@ export function Tasks() {
       </Section>
 
       <Routines />
-
-      <Section title="Done so far" flush>
-        <Gate r={goals} empty={<Blank title="No tasks yet" hint="When Jini uses a tool for you, it is listed here" />}>
-          {(d) => (
-            <>
-              <Rows items={all ? d : d.slice(0, 8)} id={(g) => g.id}>
-                {(g) => {
-                  const [tone, label] = STATE[g.status ?? ""] ?? ["off", g.status ?? ""];
-                  const s = steps(g);
-                  const ok = s.filter((x) => x.status === "done").length;
-                  return (
-                    <>
-                      <Dot tone={tone} />
-                      <RowText title={g.title ?? String(g.objective ?? "Untitled")} meta={`${label}, ${when(g.updatedAt as number)}`} />
-                      {s.length > 1 && (
-                        <span className="meter" role="img" aria-label={`${ok} of ${s.length} steps worked`}>
-                          {s.slice(0, 12).map((x, i) => (
-                            <i key={i} className={`m-${x.status}`} />
-                          ))}
-                        </span>
-                      )}
-                    </>
-                  );
-                }}
-              </Rows>
-              {d.length > 8 && (
-                <div className="more">
-                  <Button label={all ? "Show fewer" : `Show all ${d.length}`} size="sm" variant="ghost" onClick={() => setAll((x) => !x)} />
-                </div>
-              )}
-            </>
-          )}
-        </Gate>
-      </Section>
     </Page>
   );
 }

@@ -29,6 +29,10 @@ export interface Job {
   evidence?: string;
   /** Things the user said about it while it ran. */
   notes: string[];
+  /** Notes from earlier work its plan was made with. */
+  used?: string[];
+  /** Which language model did it. */
+  model?: string;
   /** Planned, and waiting for a yes before anything is done. */
   draft?: boolean;
   /** Started as an ordinary answer that took long. It cannot be picked up again after a restart. */
@@ -64,6 +68,8 @@ export class Jobs {
   onChange?: (j: Job) => void;
   /** A job ended or needs an answer. Saying so is up to the conversation. */
   onNews?: (j: Job) => void;
+  /** A job is over, one way or the other. */
+  onEnd?: (j: Job) => void;
   /** After a restart: a job whose plan was never made. Answer with give(). */
   onUnplanned?: (j: Job) => void;
 
@@ -124,6 +130,14 @@ export class Jobs {
     return structuredClone(job);
   }
 
+  /** Written down with the job: which notes and which model it was planned with. */
+  mark(id: string, p: Pick<Job, 'used' | 'model'>): void {
+    const j = this.live.get(id)?.job ?? this.get(id);
+    if (!j) return;
+    Object.assign(j, p);
+    this.write(j);
+  }
+
   signal(id: string): AbortSignal | undefined {
     return this.live.get(id)?.ac.signal;
   }
@@ -154,6 +168,7 @@ export class Jobs {
         Object.assign(job.steps[0]!, { state: state === 'done' ? 'done' : state === 'failed' ? 'failed' : 'skipped', result: answer });
         Object.assign(job, { state, answer });
         this.write(job);
+        this.onEnd?.(structuredClone(job));
         this.onNews?.(structuredClone(job));
       }
     };
@@ -182,6 +197,7 @@ export class Jobs {
     }
     job.told = false;
     this.write(job);
+    this.onEnd?.(structuredClone(job));
     this.onNews?.(structuredClone(job));
   }
 

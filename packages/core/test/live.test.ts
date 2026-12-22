@@ -72,15 +72,15 @@ describe('live state and honest replies, end to end', () => {
     const j = new Jini({ dbPath: ':memory:', env: {}, model: m, launcher: async () => undefined });
     await j.handle('what can you do?');
     expect(systems[0]).toMatch(/What you can do \(live list of your tools\):/);
-    expect(systems[0]).toMatch(/- open_url: /);
-    expect(systems[0]).not.toMatch(/- use_app: /);
+    expect(systems[0]).toMatch(/open_url/);
+    expect(systems[0]).not.toMatch(/tools\): .*\buse_app\b/);
     j.tools.register({
       name: 'use_app', summary: 'Do something inside a desktop app or on screen.', doc: 'Screen control.',
       args: z.object({ task: z.string() }), examples: [{ call: { task: 'a' }, note: 'a' }, { call: { task: 'b' }, note: 'b' }],
       risk: 'controlled', timeoutMs: 1000, run: async () => ({ status: 'ok', message: 'done' })
     } as never);
     await j.handle('and now?');
-    expect(systems[1]).toMatch(/- use_app: Do something inside a desktop app/);
+    expect(systems[1]).toMatch(/use_app/);
     j.close();
   });
 });

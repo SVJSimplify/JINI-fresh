@@ -58,6 +58,41 @@ export class ModelGate {
     if (signal?.aborted) throw signal.reason ?? new Error('cancelled');
   }
 
+  /**
+   * One model out of several: whoever does not answer in time, or cannot, is passed over for the next.
+   * Free services stall now and then, and the one that worked last is asked first.
+   */
+  static chain(models: LanguageModel[], ms = 40000): LanguageModel {
+    const all = models.filter((m): m is Exclude<LanguageModel, string> => typeof m !== 'string');
+    if (all.length < 2 || all.length !== models.length) return models[0]!;
+    let best = 0;
+    type M = { doGenerate(o: object): PromiseLike<unknown> };
+    return wrapLanguageModel({
+      model: all[0] as Parameters<typeof wrapLanguageModel>[0]['model'],
+      middleware: {
+        wrapGenerate: async ({ params }) => {
+          let last: unknown;
+          for (let i = 0; i < all.length; i++) {
+            const at = (best + i) % all.length;
+            const stop = new AbortController();
+            const t = setTimeout(() => stop.abort(new Error('the language model stopped responding')), i < all.length - 1 ? ms : ms * 3);
+            try {
+              const r = await (all[at] as unknown as M).doGenerate({ ...params, abortSignal: AbortSignal.any([stop.signal, ...(params.abortSignal ? [params.abortSignal] : [])]) });
+              best = at;
+              return r as never;
+            } catch (e) {
+              last = e;
+              if (params.abortSignal?.aborted) throw e;
+            } finally {
+              clearTimeout(t);
+            }
+          }
+          throw last;
+        }
+      }
+    });
+  }
+
   /** The same model, for work that can wait. */
   wrap(model: LanguageModel): LanguageModel {
     if (typeof model === 'string') return model;
@@ -95,7 +130,7 @@ function* chain(e: unknown): Generator<NonNullable<Err>> {
 }
 
 export function isLimit(e: unknown): boolean {
-  for (const x of chain(e)) if (x.statusCode === 429 || /\b429\b|rate.?limit|too many requests|quota|overloaded/i.test(String(x.message ?? ''))) return true;
+  for (const x of chain(e)) if (x.statusCode === 429 || /\b429\b|rate.?limit|too many requests|quota|overloaded|come back later|sign up for free/i.test(String(x.message ?? ''))) return true;
   return false;
 }
 

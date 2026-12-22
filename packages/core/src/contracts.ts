@@ -103,6 +103,8 @@ export interface AuditEvent {
   risk: RiskLevel;
   decision: 'auto' | 'approved' | 'denied' | 'executed' | 'failed';
   detail: string;
+  /** What the user had asked for when this happened. */
+  why?: string;
 }
 
 export type IntentName =
@@ -148,6 +150,11 @@ export type JiniEvent =
   | { type: 'message'; goalId: string; sessionId?: string; text: string; spoken?: string; /** Told by itself, not as an answer. */ news?: boolean }
   | { type: 'job.updated'; job: Job }
   | { type: 'approvals.style'; more: boolean }
+  /** A coding agent, a sign-in or a browser profile came, changed or went. */
+  | { type: 'world.changed' }
+  /** Jini opens one of its own screens for the user. */
+  | { type: 'ui.go'; place: string }
+  | { type: 'undo.changed' }
   | { type: 'browser.status'; connected: boolean; tabs: { id: number; url: string; title: string; owned?: boolean }[] }
   | { type: 'capability.installed'; capability: InstalledCapability }
   | { type: 'device.paired'; device: { id: string; name: string; pairedAt: number; lastSeen: number } }

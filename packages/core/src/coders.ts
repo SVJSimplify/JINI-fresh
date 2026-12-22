@@ -349,6 +349,16 @@ export class Coders {
     return e instanceof CoderProblem ? e.message : `${k.name} could not finish: ${m.slice(0, 400)}`;
   }
 
+  /** Asks each installed agent that can say so whether it is signed in. Only its yes or no is looked at. */
+  async refreshSignIns(): Promise<void> {
+    if (this.deps.spec) return;
+    for (const id of Object.keys(CODERS) as CoderId[]) {
+      const args = CODERS[id].signedInArgs;
+      const path = args && this.path(id);
+      if (path) this.signed(id, await saysYes(path, args, this.env));
+    }
+  }
+
   stop(runId: string, _why?: string): boolean {
     const l = this.live.get(runId);
     if (!l || l.stopped) return false;

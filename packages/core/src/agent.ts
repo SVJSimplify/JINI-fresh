@@ -49,6 +49,7 @@ export interface AgentResult {
 
 /** No text, tool call or tool result for this long means the model has hung. */
 const STALL_MS = 180000;
+const STALL_WITH_BACKUP_MS = 45000;
 
 /** Looking again is right once something has been done in between. */
 const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
@@ -121,6 +122,8 @@ export async function runAgent(input: AgentInput): Promise<AgentResult> {
         return { ...r, model: modelName(model), attempts };
       } catch (err) {
         lastErr = err;
+        // A model that went silent gets no second minute when another one is there to ask.
+        if ((err as { stalled?: boolean }).stalled && !progress.touched && !input.ctx.signal.aborted && model !== models.at(-1)) break;
         // Once a tool ran or text reached the user, retrying would repeat actions. Stop.
         if (progress.touched || input.ctx.signal.aborted || !isRetryable(err)) throw err;
         if (a < policy.attempts - 1) await sleep(retryDelay(a, policy, err));
@@ -150,7 +153,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   const alive = () => {
     clearTimeout(timer);
     if (running > 0) return;
-    timer = setTimeout(() => stall.abort(new Error('the language model stopped responding')), input.stallMs ?? STALL_MS);
+    timer = setTimeout(() => stall.abort(Object.assign(new Error('the language model stopped responding'), { stalled: true })), input.stallMs ?? (input.fallbacks?.length ? STALL_WITH_BACKUP_MS : STALL_MS));
     timer.unref?.();
   };
   const hooks: ToolHooks = {

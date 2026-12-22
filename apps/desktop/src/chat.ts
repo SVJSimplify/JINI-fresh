@@ -120,6 +120,12 @@ async function settle(id: string) {
   }
 }
 
+export const hasModel = () => state.hasModel;
+
+client.onEvent((e) => {
+  if (e.type === "world.changed") void checkModel();
+});
+
 export async function checkModel() {
   const k = await client.providerKinds().catch(() => null);
   if (k) set({ hasModel: k.active !== null });

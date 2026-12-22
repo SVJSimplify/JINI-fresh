@@ -6,6 +6,8 @@ import { firstJsonObject } from './llm.js';
  * shape; everything in it is checked here, so a weak model can at worst give no plan, never a broken one.
  */
 
+export const nowText = (d = new Date()): string => d.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 export type StepState = 'todo' | 'doing' | 'done' | 'failed' | 'skipped';
 
 export interface Step {
@@ -95,7 +97,7 @@ export async function makePlan(model: LanguageModel, request: string, c: PlanCon
       model,
       system: PROMPT,
       prompt: `Workers:\n- Jini: does everything the others are not better at\n${c.workers.map((w) => `- ${w.name}: ${w.job}`).join('\n')}\n${c.now ? `\nNow: ${c.now}` : ''}${c.notes ? `\n${c.notes.trim()}` : ''}${c.running ? `\n\nAlready under way:\n${c.running}\nIf the request only changes, answers or asks about one of these, answer {"simple": true}.` : ''}\n\nRequest:\n${request.slice(0, 4000)}${extra}`,
-      abortSignal: AbortSignal.any([AbortSignal.timeout(45000), ...(c.signal ? [c.signal] : [])]),
+      abortSignal: AbortSignal.any([AbortSignal.timeout(130000), ...(c.signal ? [c.signal] : [])]),
       maxRetries: 1
     });
   const first = readPlan((await ask('')).text, request, c.workers);

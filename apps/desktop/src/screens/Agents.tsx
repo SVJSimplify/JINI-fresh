@@ -8,6 +8,7 @@ import { Blank, count, Dot, ease, Gate, Page, Rows, RowText, Section, Sure, when
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
 import { targetOf } from "../chat";
 import { stepName } from "../words";
+import { Do } from "./Reach";
 
 interface Agent {
   id: string;
@@ -189,21 +190,11 @@ const stepText = (s: Run["steps"][number]) => {
 
 function Coding() {
   const act = useAct();
-  const r = useRpc(() => client.call<Coder[]>("coders.list"));
+  const r = useRpc(() => client.call<Coder[]>("coders.list"), [], ["world.changed"]);
   const [open, setOpen] = useState("");
-  const [busy, setBusy] = useState("");
   useCoreEvent((e) => {
     if (e.type === "run.updated" && String((e.run as Run).who).startsWith("code:")) r.reload();
   });
-  const check = async (c: Coder) => {
-    setBusy(c.id);
-    await act(async () => {
-      const x = await client.call<{ ok: boolean; say: string }>("coders.check", { id: c.id }, 400000);
-      if (!x.ok) throw new Error(x.say);
-    }, `${c.name} is ready`);
-    setBusy("");
-    r.reload();
-  };
   return (
     <Section title="Coding agents" about='They keep their own sign-in. Say "have Codex fix the tests in D:\shop" and Jini passes on what they ask you'>
       <Gate r={r} empty={null}>
@@ -215,16 +206,10 @@ function Coding() {
                   <button className="unfold-head" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? "" : c.id)} disabled={!c.installed}>
                     <Dot tone={c.running ? "live" : !c.installed ? "off" : c.signedIn === false ? "warn" : c.signedIn ? "ok" : "off"} />
                     <RowText title={c.name} meta={!c.installed ? "Not on this PC" : c.running ? "Working now" : c.signedIn === false ? "Needs you to sign in" : c.signedIn ? "Ready" : "Found, not tried yet"}>
-                      {c.installed && c.signedIn === false ? c.signInHelp : undefined}
+                      {c.id === "hermes" && c.signedIn === false ? c.signInHelp : undefined}
                     </RowText>
                   </button>
-                  {c.installed ? (
-                    c.signedIn !== true && !c.running && <Button label="Check" size="sm" onClick={() => void check(c)} isLoading={busy === c.id} />
-                  ) : (
-                    <Button label={`Get ${c.name}`} size="sm" variant="ghost" onClick={() => void act(() => client.call("link.open", { url: c.site }))}>
-                      Get it
-                    </Button>
-                  )}
+                  {!c.running && <Do reload={r.reload} x={{ id: `coder:${c.id}`, kind: "coder", name: c.name, about: "", state: !c.installed ? "missing" : c.signedIn === false ? "sign-in" : "ready", link: c.site, can: !c.installed ? (c.id === "hermes" ? undefined : "get") : c.signedIn === false ? "sign-in" : c.signedIn ? undefined : "check" }} />}
                 </div>
                 <Unfold open={open === c.id && c.installed}>
                   <Work who={`code:${c.id}`} onStop={(id) => void act(() => client.call("coders.stop", { runId: id }))} />
