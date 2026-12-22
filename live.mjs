@@ -6,6 +6,9 @@ const jini = new Jini({ dbPath: ':memory:', dataDir: mkdtempSync(join(tmpdir(), 
 await jini.setProviderConfig({ kind: 'openai-compatible', baseUrl: 'https://ai-gateway.kilo.ai/api/v1', apiKey: 'anonymous', model }, 'user', true);
 for (let i = 0; i < 80 && jini.freefall.getStatus().state !== 'ready'; i++) await new Promise((r) => setTimeout(r, 500));
 await jini.apps.refresh(); console.log('LIVE', model, jini.freefall.getStatus().state, jini.apps.list().length, 'apps');
+import('node:child_process').then(({ spawn }) => spawn(jini.browsers.exe('edge'), ['--no-first-run', '--no-default-browser-check', 'about:blank'], { detached: true, stdio: 'ignore' }).unref());
+for (let i = 0; i < 90 && !(await jini.page.windows()).length; i++) await new Promise((r) => setTimeout(r, 1000));
+console.log('edge', JSON.stringify(await jini.page.windows()));
 const say = async (text, sid, ok) => {
   for (let k = 0; k < 4; k++) {
     const t = Date.now(); const r = await jini.handle(text, { sessionId: sid });

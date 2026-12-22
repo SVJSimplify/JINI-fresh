@@ -2,7 +2,7 @@
 //   node packages/core/test/windows/apps.mjs          (set JINI_FREEFALL_EXE)
 //   JINI_NET=1 also searches the web and plays a video.
 import { mkdtempSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Jini } from '../../dist/index.js';
@@ -62,6 +62,10 @@ ck('no camera: says so without asking', o.status === 'not_possible' && /no camer
 
 
 
+// A browser nobody has ever opened keeps its first window to itself for a while, so it is started once.
+const edgeExe = jini.browsers.exe('edge');
+spawn(edgeExe, ['--no-first-run', '--no-default-browser-check', 'about:blank'], { detached: true, stdio: 'ignore' }).unref();
+ck('Edge comes up', await until(async () => (await jini.page.windows()).some((w) => w.exe === 'msedge'), 60000), await jini.desktop.windows());
 o = await call('open_url', { url: 'https://example.com', browser: 'edge' });
 ck('opens a page in Edge and says what it shows', o.status === 'ok' && /in Edge/.test(o.message) && (!process.env.JINI_NET || /The window shows "Example Domain"/.test(o.message)), o);
 o = await call('open_url', { url: 'https://example.com', browser: 'edge', profile: 'Nobody' });
