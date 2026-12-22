@@ -99,6 +99,8 @@ const JOB_WAITS_MS = 12 * 3600000;
 
 export class PermissionBroker {
   private approver?: Approver;
+  /** What the user asked for that led to this, for the log. */
+  whyFor?: (actor: string) => string | undefined;
   private readonly open = new Map<string, { req: PermissionRequest; answer: (r: { approved: boolean; reason?: string }) => void }>();
   onEvent?: (e: { type: 'permission.requested'; request: PermissionRequest } | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }) => void;
 
@@ -112,6 +114,10 @@ export class PermissionBroker {
 
   setApprover(a: Approver | undefined): void {
     this.approver = a;
+  }
+
+  refuseAll(reason: string): void {
+    for (const w of [...this.open.values()]) w.answer({ approved: false, reason });
   }
 
   /** Questions somebody still has to answer. */
@@ -204,13 +210,14 @@ export class PermissionBroker {
       action: req.action.type,
       risk: req.risk,
       decision,
-      detail: `${req.action.description} (${reason})`
+      detail: `${req.action.description} (${reason})`,
+      why: this.whyFor?.(req.actor)?.slice(0, 200)
     });
     if (req.risk !== 'automatic') this.onEvent?.({ type: 'permission.decided', request: req, approved, reason });
     return { approved, risk: req.risk, reason };
   }
 
   audit(actor: string, action: string, risk: RiskLevel, decision: 'executed' | 'failed', detail: string): void {
-    this.store.addAudit({ ts: Date.now(), kind: 'action', actor, action, risk, decision, detail });
+    this.store.addAudit({ ts: Date.now(), kind: 'action', actor, action, risk, decision, detail, why: this.whyFor?.(actor)?.slice(0, 200) });
   }
 }

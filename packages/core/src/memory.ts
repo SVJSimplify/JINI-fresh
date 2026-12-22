@@ -29,7 +29,12 @@ export interface Fact {
   invalidAt?: number;
   /** Other words people may use when this matters, so "sibling" finds a sister. */
   words: string;
+  /** How Jini came to know it: said in so many words, picked up from a chat, or from a correction. */
+  via?: Via;
+  /** The chat it was said in. */
+  chat?: string;
 }
+export type Via = 'told' | 'chat' | 'correction';
 
 const DAY = 86400000;
 const WORKING_TTL = DAY;
@@ -37,7 +42,7 @@ const PROMOTE_HITS = 3;
 const HALF_LIFE_DAYS = 30;
 const LAYER_WEIGHT: Record<Layer, number> = { core: 3, episodic: 1.5, working: 1 };
 
-type Row = { id: string; subject: string; predicate: string; object: string; layer: Layer; strength: number; hits: number; created: number; last_used: number; invalid_at: number | null; words: string };
+type Row = { id: string; subject: string; predicate: string; object: string; layer: Layer; strength: number; hits: number; created: number; last_used: number; invalid_at: number | null; words: string; via?: Via | null; chat?: string | null };
 
 const toFact = (r: Row): Fact => ({
   id: r.id,
@@ -50,7 +55,9 @@ const toFact = (r: Row): Fact => ({
   createdAt: r.created,
   lastUsed: r.last_used,
   invalidAt: r.invalid_at ?? undefined,
-  words: r.words ?? ''
+  words: r.words ?? '',
+  via: r.via ?? undefined,
+  chat: r.chat ?? undefined
 });
 
 /** The page about the user that goes with every message. About 1,500 tokens at most. */
@@ -79,10 +86,16 @@ export class MemoryGraph {
       db.exec("ALTER TABLE facts ADD COLUMN words TEXT NOT NULL DEFAULT ''; DROP TABLE IF EXISTS facts_fts;");
       for (const r of db.prepare('SELECT * FROM facts WHERE invalid_at IS NULL').all() as Row[]) this.index(r);
     }
+    // And from before they said where they came from.
+    if (!(db.prepare('PRAGMA table_info(facts)').all() as { name: string }[]).some((c) => c.name === 'via')) db.exec('ALTER TABLE facts ADD COLUMN via TEXT; ALTER TABLE facts ADD COLUMN chat TEXT;');
   }
 
   /** Told about every fact that starts or stops being true, so other parts of memory stay in step. */
   onChange?: (f: Fact, gone: boolean) => void;
+
+  /** Told about every fact added or taken away by somebody, not by time. */
+  onEdit?: (f: Fact, gone: boolean) => void;
+  private tidying = false;
 
   private index(r: Pick<Row, 'id' | 'subject' | 'predicate' | 'object' | 'words'>): void {
     this.db.prepare('DELETE FROM facts_find WHERE id = ?').run(r.id);
@@ -95,6 +108,11 @@ export class MemoryGraph {
     const w = norm(words).slice(0, 300);
     this.db.prepare('UPDATE facts SET words = ? WHERE id = ?').run(w, id);
     this.index({ ...r, words: w });
+  }
+
+  /** Notes where a fact came from. The first source stays. */
+  from(id: string, via: Via, chat?: string): void {
+    this.db.prepare('UPDATE facts SET via = ?, chat = ? WHERE id = ? AND via IS NULL').run(via, chat ?? null, id);
   }
 
   /** Facts nobody has given related words yet. */
@@ -123,6 +141,7 @@ export class MemoryGraph {
       .run(f.id, f.subject, f.predicate, f.object, f.layer, f.strength, f.hits, f.created, f.last_used, f.words);
     this.index(f);
     this.onChange?.(toFact(f), false);
+    this.onEdit?.(toFact(f), false);
     return toFact(f);
   }
 
@@ -181,6 +200,9 @@ export class MemoryGraph {
   /** Expire working facts, let unused episodic facts fade out. Run at start-up and daily. */
   maintain(): { expired: number; faded: number } {
     const t = this.now();
+    // What was forgotten stays a week, so it can be brought back, and is then really gone.
+    this.db.prepare('DELETE FROM facts WHERE invalid_at IS NOT NULL AND invalid_at < ?').run(t - 7 * DAY);
+    this.tidying = true;
     const working = this.db.prepare("SELECT id FROM facts WHERE invalid_at IS NULL AND layer = 'working' AND last_used < ?").all(t - WORKING_TTL) as { id: string }[];
     for (const r of working) this.invalidate(r.id, t);
     const episodic = this.db.prepare("SELECT * FROM facts WHERE invalid_at IS NULL AND layer = 'episodic'").all() as Row[];
@@ -191,6 +213,7 @@ export class MemoryGraph {
         faded++;
       }
     }
+    this.tidying = false;
     return { expired: working.length, faded };
   }
 
@@ -229,6 +252,16 @@ export class MemoryGraph {
     return !!r;
   }
 
+  /** Bring back a fact that was forgotten or replaced. */
+  restore(id: string): boolean {
+    const r = this.db.prepare('SELECT * FROM facts WHERE id = ? AND invalid_at IS NOT NULL').get(id) as Row | undefined;
+    if (!r) return false;
+    this.db.prepare('UPDATE facts SET invalid_at = NULL, last_used = ? WHERE id = ?').run(this.now(), id);
+    this.index(r);
+    this.onChange?.(toFact({ ...r, invalid_at: null }), false);
+    return true;
+  }
+
   private effective(r: Row, t: number): number {
     if (r.layer === 'core') return r.strength;
     return r.strength * 0.5 ** ((t - r.last_used) / (HALF_LIFE_DAYS * DAY));
@@ -245,6 +278,7 @@ export class MemoryGraph {
     this.db.prepare('DELETE FROM facts_find WHERE id = ?').run(id);
     const r = this.db.prepare('SELECT * FROM facts WHERE id = ?').get(id) as Row | undefined;
     if (r) this.onChange?.(toFact(r), true);
+    if (r && !this.tidying) this.onEdit?.(toFact(r), true);
   }
 
   private recallRaw(query: string): Row[] {

@@ -214,9 +214,15 @@ export class AutomationScheduler {
     return a;
   }
 
+  /** Somebody took it away before it was over. */
+  onRemoved?: (a: Automation) => void;
+
   cancel(id: string): boolean {
     this.disarm(id);
-    return this.store.deleteAutomation(id);
+    const a = this.store.getAutomation(id);
+    const ok = this.store.deleteAutomation(id);
+    if (ok && a) this.onRemoved?.(a);
+    return ok;
   }
 
   async runNow(id: string): Promise<AutomationRun> {

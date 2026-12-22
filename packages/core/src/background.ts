@@ -1,9 +1,10 @@
 import { statSync } from 'node:fs';
 import { generateText, type LanguageModel } from 'ai';
 import { z as z4 } from 'zod/v4';
+import { ModelGate } from './gate.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent } from './agent.js';
 import { firstJsonObject } from './llm.js';
-import { replan as newSteps, type PlanContext, type Step, type Worker } from './plan.js';
+import { nowText, replan as newSteps, type PlanContext, type Step, type Worker } from './plan.js';
 import { describeJobs, type Job, type JobWork, type Jobs, type StepOutcome } from './jobs.js';
 import type { ToolHooks, ToolRegistry } from './tools/registry.js';
 import { defineTool, notPossible, ok, type ToolDef, type ToolOutcome } from './tools/types.js';
@@ -51,6 +52,8 @@ export interface Host {
   jobs(): Jobs;
   /** The model for work that can wait. */
   model(): Promise<LanguageModel | undefined>;
+  /** Asked when that one does not answer. */
+  backups(): Promise<LanguageModel[]>;
   roomForTurn(model: LanguageModel): Promise<number>;
   context(allow: (tool: string) => boolean): string;
   memory(text: string): string;
@@ -161,6 +164,7 @@ export class Worksite implements JobWork {
     try {
       return await runAgent({
         model,
+        fallbacks: await this.host.backups(),
         registry: this.host.tools(),
         history: [],
         text: o.text,
@@ -200,6 +204,7 @@ export class Worksite implements JobWork {
     const before = job.steps.filter((s) => s.state === 'done' && !s.check && s.id !== step.id);
     const each = Math.max(600, Math.floor(9000 / Math.max(1, before.length)));
     return [
+      `Now: ${nowText()}`,
       `The job: ${job.goal}`,
       `What the user said: ${job.request.slice(0, 3000)}`,
       job.notes.length ? `The user said later, and this counts most:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '',
@@ -244,7 +249,7 @@ export class Worksite implements JobWork {
       const got = read(r.text);
       if (got) return got;
     }
-    const model = await this.host.model();
+    const model = await this.steady();
     if (!model) throw new Error('no language model is set up');
     for (let i = 0; i < 2; i++) {
       const r = await generateText({ model, system: CHECK, prompt: `${text}${i ? '\n\nAnswer with the JSON object only.' : ''}`, abortSignal: signal, maxRetries: 2 });
@@ -256,8 +261,14 @@ export class Worksite implements JobWork {
     return { met: ok, evidence: ok ? 'Every step reported that it worked.' : 'Not every step worked.', answer: real.filter((s) => s.state === 'done').at(-1)?.result ?? '' };
   }
 
-  async replan(job: Job, why: string, signal: AbortSignal): Promise<Step[] | null> {
+  /** The user's model, with the ones that stand by behind it when it stalls. */
+  private async steady(): Promise<LanguageModel | undefined> {
     const model = await this.host.model();
+    return model && ModelGate.chain([model, ...(await this.host.backups())], 60000);
+  }
+
+  async replan(job: Job, why: string, signal: AbortSignal): Promise<Step[] | null> {
+    const model = await this.steady();
     if (!model) return null;
     const said = job.notes.length ? `\nThe user said later:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '';
     return newSteps(model, { goal: job.goal, request: `${job.request}${said}`, steps: job.steps }, why, this.host.planContext(signal, job.request));

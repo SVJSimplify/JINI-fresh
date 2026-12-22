@@ -311,3 +311,15 @@ describe('small parts', () => {
     expect(newsText([])).toBe('');
   });
 });
+
+describe('several models', () => {
+  const m = (f: () => Promise<string>) => new MockLanguageModelV4({ doGenerate: (async (o: { abortSignal?: AbortSignal }) => ({ content: [{ type: 'text', text: await Promise.race([f(), new Promise<never>((_, no) => o.abortSignal?.addEventListener('abort', () => no(o.abortSignal!.reason)))]) }], finishReason: { unified: 'stop', raw: '' }, usage, warnings: [] })) as never });
+  it('one that hangs or fails is passed over, and the one that worked is asked first next time', async () => {
+    let slow = 0;
+    const c = ModelGate.chain([m(async () => (slow++, new Promise<never>(() => undefined))), m(async () => 'second')], 40) as MockLanguageModelV4;
+    for (let i = 0; i < 2; i++) expect((await c.doGenerate({ prompt: [] } as never)).content).toEqual([{ type: 'text', text: 'second' }]);
+    expect(slow).toBe(1);
+    const bad = ModelGate.chain([m(async () => Promise.reject(new Error('a'))), m(async () => Promise.reject(new Error('b')))], 40) as MockLanguageModelV4;
+    await expect(bad.doGenerate({ prompt: [] } as never)).rejects.toThrow('b');
+  });
+});

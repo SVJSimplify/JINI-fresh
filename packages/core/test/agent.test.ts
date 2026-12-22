@@ -150,7 +150,7 @@ describe('agent loop', () => {
     const model = new MockLanguageModelV4({ doGenerate: async () => { throw new Error('401 invalid api key'); } });
     const { j } = makeJini(model);
     const r = await j.handle('hi');
-    expect(r.reply).toMatch(/couldn't reach the language model.*401/);
+    expect(r.reply).toMatch(/did not accept that key/);
     expect(r.goal.status).toBe('failed');
     j.close();
   });

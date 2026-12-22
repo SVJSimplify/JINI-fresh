@@ -85,6 +85,8 @@ export class Store {
 
   addAudit(e: AuditEvent): AuditEvent {
     const r = this.db.prepare('INSERT INTO audit (ts, data) VALUES (?, ?)').run(e.ts, JSON.stringify(e));
+    // The log keeps the latest few thousand entries.
+    if (Number(r.lastInsertRowid) % 200 === 0) this.db.prepare('DELETE FROM audit WHERE id <= ?').run(Number(r.lastInsertRowid) - 6000);
     return { ...e, id: Number(r.lastInsertRowid) };
   }
 

@@ -1,7 +1,7 @@
 // Runs on Windows against the built core and the built helper: the real Start menu, real apps, real browsers.
 //   node packages/core/test/windows/apps.mjs          (set JINI_FREEFALL_EXE)
 //   JINI_NET=1 also searches the web and plays a video.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -104,6 +104,42 @@ if (process.env.JINI_NET) {
   ck('sees its window', /Billie Jean/.test(w.map((x) => x.title).join()) , w);
   o = await call('open_url', { url: 'https://www.youtube.com/watch?v=9bZkp7q19f0' });
   ck('does not open a made-up video link', o.status === 'not_possible' && /GANGNAM/i.test(o.message), o);
+}
+// Jini's own browser: the Edge that is already here, without a window, in a profile of its own.
+writeFileSync(join(home, 'shop.html'), '<title>Lamp shop</title><h1>Lamps</h1><input aria-label="Search"><button onclick="document.title=\'Found\';out.textContent=\'Results for \'+document.querySelector(\'input\').value">Find</button><p id=out></p>');
+const http = (await import('node:http')).createServer((q, r) => (r.setHeader('content-type', 'text/html'), r.end(readFileSync(join(home, 'shop.html'))))).listen(0, '127.0.0.1');
+await new Promise((r) => http.once('listening', r));
+const windows = async () => (await jini.page.windows()).length;
+const wins = await windows();
+o = await call('web_open', { url: `http://127.0.0.1:${http.address().port}/` });
+ck('reads a page in its own Edge', o.status === 'ok' && /Lamps/.test(o.message), o);
+const box = /\[(\d+)\] (?:searchbox|textbox)/i.exec(o.message)?.[1];
+const find = /\[(\d+)\] button "Find"/i.exec(o.message)?.[1];
+o = await call('web_use', { steps: [{ do: 'type', on: Number(box), text: 'brass' }, { do: 'click', on: Number(find) }] });
+ck('types and clicks there', o.status === 'ok' && /Results for brass/.test(o.message), o);
+ck('and shows no window for it', (await windows()) === wins, await jini.page.windows());
+http.close();
+
+// Files land in Documents, and what was there before can be put back.
+o = await call('save_file', { name: 'Jini check.txt', text: 'one' });
+const saved = /([A-Z]:\\[^\n"]*Jini check[^\n"]*?\.txt)/.exec(o.message)?.[1];
+ck('saves a file in Documents', o.status === 'ok' && !!saved && existsSync(saved) && readFileSync(saved, 'utf8') === 'one', o);
+if (saved) {
+  o = await call('undo', {});
+  ck('and can take it back', o.status === 'ok' && !existsSync(saved), o);
+}
+
+if (process.env.JINI_NET) {
+  for (const id of ['Anthropic.ClaudeCode', 'OpenAI.Codex', 'SST.opencode']) {
+    let out = '';
+    try {
+      out = execFileSync('winget', ['show', '--id', id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity'], { encoding: 'utf8', timeout: 90000 });
+    } catch (e) {
+      out = `${e.stdout ?? ''}${e.message}`;
+    }
+    if (/ENOENT/.test(out)) console.log('   no winget here, so the package names are not checked');
+    else ck(`${id} is on Microsoft's package list`, out.includes(id), out.slice(-300));
+  }
 }
 jini.close();
 console.log(failed ? `${failed} failed` : 'All passed');

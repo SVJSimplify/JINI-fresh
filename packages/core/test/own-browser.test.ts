@@ -1,0 +1,91 @@
+import http from 'node:http';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { OwnBrowser, pageText } from '../src/own-browser.js';
+import { PermissionBroker } from '../src/permissions.js';
+import { Store } from '../src/store.js';
+import type { ToolCtx, ToolReturn } from '../src/tools/types.js';
+
+const exe = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => existsSync(p));
+const PAGES: Record<string, string> = {
+  '/': `<title>Shop</title><h1>Lamps</h1><p>All prices in <b>rupees</b>.</p><form action="/find"><input name="q" aria-label="Search"><input type="password" aria-label="Password"><input autocomplete="cc-number" aria-label="Card"><button>Go</button></form>
+    <a href="/lamp">Desk lamp</a> <a href="/new" target="_blank">New tab</a> <button onclick="alert('Hello there');document.title='Clicked'">Say hello</button> <label><input type="checkbox" id="c"> Only in stock</label> <button onclick="document.body.append('Sent it')">Send message</button> <a href="http://10.0.0.1/admin">Router</a>`,
+  '/find': '<title>Results</title><p id=r></p><script>r.textContent="Results for "+new URLSearchParams(location.search).get("q")</script>',
+  '/lamp': '<title>Desk lamp</title><h2>Desk lamp</h2><p>1,299 rupees</p>',
+  '/new': '<title>Fresh</title><p>I am the new tab</p>'
+};
+
+describe('page as text', () => {
+  it('numbers what can be used and keeps the reading order', () => {
+    const n = (nodeId: string, role: string, name = '', childIds: string[] = [], x = {}) => ({ nodeId, role: { value: role }, name: { value: name }, childIds, backendDOMNodeId: Number(nodeId), parentId: nodeId === '1' ? undefined : '1', ...x });
+    const r = pageText([n('1', 'RootWebArea', 'x', ['2', '3', '6']), n('2', 'heading', 'Lamps', []), n('3', 'paragraph', '', ['4', '5']), n('4', 'StaticText', 'Price'), n('5', 'StaticText', '1,299'), n('6', 'checkbox', 'In stock', [], { properties: [{ name: 'checked', value: { value: 'true' } }] })]);
+    expect(r.text).toBe('# Lamps\nPrice 1,299\n[1] checkbox "In stock" (on)');
+    expect(pageText([n('1', 'RootWebArea', 'x', ['2']), n('2', 'StaticText', 'Hello')], 'price').text).toContain('Nothing on the page fits');
+  });
+});
+
+describe.skipIf(!exe)("Jini's own browser", () => {
+  let site: http.Server;
+  let at = '';
+  let b: OwnBrowser;
+  const asked: string[] = [];
+  let yes = true;
+  const ctx = (actor = 'jini'): ToolCtx => ({ signal: new AbortController().signal, actor, origin: 'user', sessionId: 's' });
+  const use = (name: string, args: object, c = ctx()): Promise<ToolReturn> => b.tools().find((t) => t.name === name)!.run(args as never, c);
+  const say = async (p: Promise<ToolReturn>) => (await p as { say?: string; reason?: string }).say ?? ((await p) as { reason: string }).reason;
+
+  beforeAll(async () => {
+    site = http.createServer((q, r) => {
+      const p = PAGES[q.url!.split('?')[0]!];
+      r.writeHead(p ? 200 : 404, { 'content-type': 'text/html' }).end(p ?? 'no');
+    });
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    at = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
+    b = new OwnBrowser({ dataDir: mkdtempSync(join(tmpdir(), 'own-')), browsers: { exe: () => undefined }, broker: new PermissionBroker(new Store(':memory:'), async (r) => (asked.push(r.action.description), yes)), more: () => false, personal: () => false, test: { exe: exe!, args: ['--no-sandbox'], local: true } });
+  });
+  afterAll(() => (b.close(), site.close()));
+
+  it('opens, reads, searches and follows links, without asking for ordinary things', async () => {
+    const home = await say(use('web_open', { url: at }));
+    expect(home).toContain('"Shop"');
+    expect(home).toMatch(/# Lamps\nAll prices in rupees\s*\./);
+    expect(home).toMatch(/\[\d+\] link "Desk lamp"/);
+    expect(await say(use('web_use', { steps: [{ do: 'type', on: 'Search', text: 'lamp' }, { do: 'keys', keys: 'enter' }] }))).toContain('Results for lamp');
+    expect(await say(use('web_use', { steps: [{ do: 'back' }, { do: 'click', on: 'Desk lamp' }] }))).toContain('1,299 rupees');
+    expect(await say(use('web_open', { find: 'rupees' }))).toContain('1,299');
+    expect(asked).toEqual([]);
+  }, 60000);
+
+  it('never fills in passwords or card numbers, and asks before it sends', async () => {
+    await use('web_open', { url: at });
+    for (const f of ['Password', 'Card']) expect(await say(use('web_use', { steps: [{ do: 'type', on: f, text: 'x' }] }))).toContain('Only the user fills those in');
+    yes = false;
+    expect(await use('web_use', { steps: [{ do: 'click', on: 'Send message' }] })).toMatchObject({ status: 'denied' });
+    yes = true;
+    expect(await say(use('web_use', { steps: [{ do: 'click', on: 'Send message' }] }))).toContain('Sent it');
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toContain('Click “Send message”');
+  }, 60000);
+
+  it('handles messages, checkboxes and new tabs', async () => {
+    const r = await say(use('web_use', { steps: [{ do: 'click', on: 'Say hello' }] }));
+    expect(r).toContain('The page showed a message: "Hello there"');
+    expect(await say(use('web_use', { steps: [{ do: 'click', on: 'Only in stock' }] }))).toMatch(/checkbox "Only in stock" \(on\)/);
+    await use('web_use', { steps: [{ do: 'click', on: 'New tab' }] });
+    await expect.poll(async () => say(use('web_open', {})), { timeout: 5000 }).toContain('I am the new tab');
+  }, 60000);
+
+  it('keeps jobs apart, and stays off the home network', async () => {
+    await use('web_open', { url: `${at}/lamp` }, ctx('job:1'));
+    await use('web_open', { url: `${at}/find?q=two` }, ctx('job:2 Scout'));
+    expect(await say(use('web_open', {}, ctx('job:1')))).toContain('1,299 rupees');
+    expect(await say(use('web_open', {}, ctx('job:2')))).toContain('Results for two');
+    const strict = new OwnBrowser({ dataDir: mkdtempSync(join(tmpdir(), 'own-')), browsers: { exe: () => exe }, broker: {} as never, more: () => false, personal: () => false });
+    const t = strict.tools()[0]!;
+    for (const url of ['http://192.168.1.1/', at]) expect((await t.run({ url } as never, ctx())).status, url).toBe('not_possible');
+    await expect(t.run({ url: 'file:///etc/passwd' } as never, ctx())).rejects.toThrow('only http(s)');
+    expect(strict.state().running).toBe(false);
+  }, 60000);
+});

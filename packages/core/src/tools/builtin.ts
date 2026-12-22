@@ -37,7 +37,7 @@ export interface BuiltinDeps {
   mayPress?(): boolean;
   onScheduled?(id: string, ctx: { actor: string; sessionId?: string }): void;
   onAgentCreated?(e: unknown): void;
-  onAgentRemoved?(id: string): void;
+  onAgentRemoved?(id: string, agent?: import('../contracts.js').Employee): void;
 }
 
 const BROWSER_ALIASES = /^(the\s+|my\s+)?(web\s+|default\s+)?(browser|internet)$/i;
@@ -468,7 +468,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
         const emp = deps.workforce.findByName(name);
         if (!emp) return notPossible(`There is no agent named ${name}.`);
         if (!deps.workforce.remove(emp.id)) throw new Error(`agent ${emp.name} could not be removed`);
-        deps.onAgentRemoved?.(emp.id);
+        deps.onAgentRemoved?.(emp.id, emp);
         return ok(`Deleted agent ${emp.name}.`);
       }
     }),

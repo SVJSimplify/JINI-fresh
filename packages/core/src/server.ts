@@ -7,6 +7,7 @@ import { Pairing } from './pairing.js';
 import { Tunnel } from './tunnel.js';
 import type { DesktopCommand } from './desktop.js';
 import { getKindConfig, listModels, maskKey, type ProviderKind } from './llm.js';
+import { activity } from './activity.js';
 import { parseRecipe } from './agentkit.js';
 import { describeSchedule, nextRun } from './scheduler.js';
 import { toMindMap } from './visual.js';
@@ -49,7 +50,7 @@ interface Rpc {
  * rules, screen control, pairing) changes what can run on the PC and stays on the PC.
  */
 export const PHONE_METHODS = new Set([
-  'handle', 'jobs.list', 'jobs.stop', 'talk.state', 'turn.cancel', 'turns.active', 'tools.list', 'sessions.list', 'sessions.get', 'sessions.new',
+  'handle', 'jobs.list', 'jobs.stop', 'stop.everything', 'talk.state', 'turn.cancel', 'turns.active', 'tools.list', 'sessions.list', 'sessions.get', 'sessions.new',
   'goals.list', 'goals.get', 'goals.mindmap', 'mindmap', 'employees.list', 'todos.get',
   'automations.list', 'automations.pause', 'automations.resume', 'automations.cancel',
   'audit.list', 'provider.get', 'provider.set', 'permission.respond', 'browser.status', 'system.stats'
@@ -138,6 +139,24 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'jobs.stop': (p) => jini.jobs.stop(need(p.id, 'id')),
     'jobs.tell': (p) => jini.tellJob(need(p.id, 'id'), need(p.text, 'text')),
     // Set while the person types or speaks, so news waits for a pause.
+    // Getting ready: a language model, and everything else Jini can use.
+    'setup.services': () => jini.setup.services(),
+    'setup.use': (p) => jini.setup.use(need(p.service, 'service'), String(p.key ?? ''), typeof p.model === 'string' ? p.model : undefined),
+    'reach.list': () => jini.setup.reach(),
+    'reach.get': (p) => jini.setup.getCoder(need(p.coder, 'coder') as never),
+    'reach.signIn': async (p) => {
+      if (p.coder) return jini.setup.signInCoder(String(p.coder) as never);
+      await jini.own.show(/^https?:/i.test(String(p.url ?? '')) ? String(p.url) : `https://${String(p.url ?? 'www.google.com')}`);
+      return 'The window is open. Sign in there, then close it.';
+    },
+    'reach.addPlugin': (p) => jini.setup.addPlugin(need(p.name, 'name')),
+    'activity.list': () => activity(jini.store.listAudit(1200) as never),
+    'undo.list': () => jini.undo.list().filter((u) => !u.undone).slice(0, 12),
+    'undo.run': (p) => ({ say: jini.putBack(typeof p.id === 'number' ? p.id : undefined) }),
+    'stop.everything': () => jini.stopEverything(),
+    'memory.forgetAll': () => jini.forgetAll(),
+    'memory.ways': (p) => ({ on: typeof p.on === 'boolean' ? jini.setWays(p.on) : jini.waysOn() }),
+    'memory.learned': () => jini.fabric.list('howto').sort((a, b) => b.usedAt - a.usedAt).map(({ id, name, usedAt, data }) => ({ id, name, usedAt, data })),
     'talk.state': (p) => jini.setTalking(p.busy === true),
     // A yes or no in words, for a voice. It never reaches the model.
     'approvals.say': (p) => ({ answer: jini.broker.answerInWords(need(p.text, 'text')) ?? null }),
@@ -374,6 +393,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     jini.emitEvent(e);
   });
   pairing.init();
+  jini.phones = () => pairing?.devices().length ?? 0;
 
   wss.on('connection', (ws, req) => {
     const url = new URL(req.url ?? '/', 'http://localhost');

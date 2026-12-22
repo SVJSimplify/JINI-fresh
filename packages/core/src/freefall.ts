@@ -164,6 +164,11 @@ export class FreefallBridge {
     });
   }
 
+  /** Ends the step under way and gives mouse and keyboard back. The helper stays ready. */
+  letGo(): void {
+    if (this.status.state === 'ready') this.post('stop', {});
+  }
+
   stop(): void {
     clearTimeout(this.restart);
     const c = this.child;

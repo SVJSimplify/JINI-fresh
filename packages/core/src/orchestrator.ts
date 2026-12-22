@@ -48,11 +48,14 @@ import { z } from 'zod/v4';
 import { RunLog, type Run } from './runs.js';
 import { describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
-import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step } from './plan.js';
+import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
 import { spoken } from './voice.js';
 import { corrects, Experience, preferenceIn, preferenceText, PREFERS, record, repeats, sameScope } from './experience.js';
 import { Files } from './files.js';
+import { OwnBrowser } from './own-browser.js';
+import { Setup, whyNot } from './setup.js';
+import { hashOf, undoFile, UndoLog } from './undo.js';
 import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
@@ -80,6 +83,8 @@ export interface JiniOptions {
   launcher?: Launcher;
   /** For tests: where the app control helper is. */
   freefall?: FreefallOptions;
+  /** For tests: which browser to drive. */
+  ownBrowser?: Partial<ConstructorParameters<typeof OwnBrowser>[0]>;
   /** For tests: stand-ins for the coding agents. */
   coders?: Partial<ConstructorParameters<typeof Coders>[0]>;
   concurrency?: number;
@@ -158,9 +163,11 @@ export function shortList(items: { name: string; about: string }[], room: number
 const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 const ON_IT = 'On it.';
+/** Looking something up in Jini's own books is part of answering, however slow the model is. */
+const QUICK = new Set(['background_job', 'recall', 'remember', 'forget', 'list_agents', 'coding_agents', 'find_app', 'note_app', 'skill', 'result_query']);
 const WORLD_MS = 5 * 60000;
 const modelId = (m: LanguageModel): string => (typeof m === 'string' ? m : m.modelId);
-export const nowText = (d = new Date()): string => d.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export { nowText } from './plan.js';
 /** Facts that are nobody's business but the user's. */
 const PRIVATE_FACT = /address|phone|mobile|e-?mail|birth|born|allerg|diagnos|illness|condition|medic|doctor|salary|earns|debt|insurance|weigh|pregnan|religio|votes/i;
 
@@ -208,7 +215,13 @@ export class Jini extends EventEmitter {
   private readonly gate = new ModelGate();
   /** What was learned from Jini's own work. */
   readonly experience: Experience;
+  /** How many phones are linked. The server knows. */
+  phones: () => number = () => 0;
   readonly files: Files;
+  /** Jini's own browser window, for work in the background. */
+  readonly own: OwnBrowser;
+  readonly setup: Setup;
+  readonly undo: UndoLog;
   private worldTimer?: NodeJS.Timeout;
   private worldSeen = '';
   private readonly bg?: { detachMs: number; quietMs: number; planMs: number };
@@ -336,12 +349,18 @@ export class Jini extends EventEmitter {
     this.fabric.onChange = () => this.emitEvent({ type: 'memory.changed' });
     this.experience = new Experience(this.fabric, () => this.learningOn());
     this.experience.trim();
-    this.files = new Files({ dataDir: this.dataDir, broker: this.broker, env: this.env, onWrite: (n, sid, actor) => this.fileMade(n.path, sid, actor) });
+    this.files = new Files({ dataDir: this.dataDir, broker: this.broker, env: this.env, onWrite: (n, sid, actor) => {
+      this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
+      this.fileMade(n.path, sid, actor);
+    } });
+    this.undo = new UndoLog(this.store.db);
+    this.keepUndo();
     this.learnAfterMs = opts.learnAfterMs ?? LEARN_AFTER_MS;
     this.apps = new AppIndex(this.fabric, this.desktop);
     this.apps.onChange = (added) => this.emitEvent({ type: 'apps.changed', added: added.length });
     this.browsers = new Browsers(this.env);
     this.page = new PageCheck(this.freefall);
+    this.own = new OwnBrowser({ dataDir: this.dataDir, browsers: this.browsers, broker: this.broker, more: () => this.asksMore(), personal: (t) => this.isPersonal(t), onState: () => this.emitEvent({ type: 'world.changed' }), ...opts.ownBrowser });
     this.coders = new Coders({
       dataDir: this.dataDir,
       runs: this.runs,
@@ -351,6 +370,24 @@ export class Jini extends EventEmitter {
       getSigned: () => this.store.getSetting<Partial<Record<CoderId, boolean>>>('coders.signed') ?? {},
       setSigned: (v) => this.store.setSetting('coders.signed', v),
       ...opts.coders
+    });
+    this.setup = new Setup({
+      save: async (c, fallbacks) => {
+        await this.setProviderConfig(c, 'user', true);
+        this.store.setSetting('provider.fallbacks', fallbacks);
+        this.emitEvent({ type: 'world.changed' });
+      },
+      current: () => (this.provider instanceof ConfigurableProvider ? this.provider.config : undefined),
+      coders: this.coders,
+      own: this.own,
+      plugins: this.plugins,
+      reloadPlugins: () => this.reloadPlugins(),
+      mcp: this.mcp,
+      broker: this.broker,
+      apps: () => ({ on: this.screenControlOn(), ...this.freefall.getStatus() }),
+      phones: () => this.phones(),
+      env: this.env,
+      show: (place) => this.emitEvent({ type: 'ui.go', place })
     });
     this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
@@ -378,11 +415,17 @@ export class Jini extends EventEmitter {
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
         onScheduled: (id, ctx) => {
+          const automation = this.scheduler.list().find((a) => a.id === id);
+          if (automation) this.undo.add('schedule', `Set "${automation.name}"`, { automation, added: true });
           this.syncFabric();
           this.made(ctx.actor, 'set', `reminder:${id}`, ctx.sessionId);
         },
-        onAgentCreated: (e) => this.emitEvent({ type: 'employee.created', employee: e as Employee }),
-        onAgentRemoved: (id) => {
+        onAgentCreated: (e) => {
+          this.undo.add('agent', `Made the agent ${(e as Employee).name}`, { agent: e as Employee, added: true });
+          this.emitEvent({ type: 'employee.created', employee: e as Employee });
+        },
+        onAgentRemoved: (id, agent) => {
+          if (agent) this.undo.add('agent', `Removed the agent ${agent.name}`, { agent });
           this.runs.removeOf(id);
           this.fabric.drop(`agent:${id}`);
           this.emitEvent({ type: 'employee.removed', id });
@@ -391,6 +434,9 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(builtins);
     this.tools.registerAll(coderTools(this.coders));
     this.tools.registerAll(this.files.tools());
+    this.tools.register(this.undo.tool());
+    this.tools.register(this.setup.tool());
+    if (this.own.which()) this.tools.registerAll(this.own.tools());
     this.oldWindowTools = builtins.filter((t) => OLD_WINDOW_TOOLS.has(t.name));
     this.browserTools = builtins.filter((t) => t.name.startsWith('browser_'));
     if (this.onWindows()) {
@@ -462,7 +508,22 @@ export class Jini extends EventEmitter {
     return this.store.getSetting<boolean>('memory.learn') !== false;
   }
 
+  /**
+   * Whether plans look at how something like it was done before. Off from the start: measured with the
+   * free model on the same requests, it made plans neither shorter nor better.
+   */
+  waysOn(): boolean {
+    return this.learningOn() && this.store.getSetting<boolean>('learn.ways') === true;
+  }
+
+  setWays(on: boolean): boolean {
+    if (on !== this.waysOn()) this.undo.add('setting', on ? 'Let plans use ways that worked' : 'Stopped plans from using ways that worked', { key: 'learn.ways', before: this.waysOn() });
+    this.store.setSetting('learn.ways', on);
+    return this.waysOn();
+  }
+
   setLearning(on: boolean): void {
+    if (on !== this.learningOn()) this.undo.add('setting', on ? 'Turned learning on' : 'Turned learning off', { key: 'memory.learn', before: this.learningOn() });
     this.store.setSetting('memory.learn', on);
     if (on) return;
     for (const t of this.learning.values()) clearTimeout(t);
@@ -492,6 +553,7 @@ export class Jini extends EventEmitter {
     // Moved on only when it worked, so a busy provider does not cost what was said.
     if (this.sessions.get(sessionId)) this.store.setSetting(key, news.at(-1)!.createdAt);
     if (got.facts.length) this.broker.audit('jini', 'memory.learn', 'automatic', 'executed', `Learned: ${got.facts.map((f) => `${f.subject} ${f.predicate} ${f.object}`).join('; ')}`.slice(0, 500));
+    for (const f of got.facts) this.memory.from(f.id, 'chat', sessionId);
     for (const f of got.facts) for (const name of [f.subject, f.object]) {
       const t = this.fabric.named(name);
       if (t && t.id !== 'you') this.fabric.tie(`chat:${sessionId}`, 'about', t.id);
@@ -578,6 +640,9 @@ export class Jini extends EventEmitter {
     const d = confirmed ? { approved: true, reason: 'saved in Settings' } : await this.broker.request({ type: 'settings.provider.set', description: 'Change the language model provider configuration', params: { kind: cfg.kind, baseUrl: cfg.baseUrl, model: cfg.model } }, actor);
     if (!d.approved) throw new Error(`permission denied: ${d.reason}`);
     const saved = saveProviderConfig(this.store, cfg);
+    // Somebody who brings their own service has chosen where their words go. The free one does not stay behind it.
+    const spare = this.store.getSetting<ProviderConfig[]>('provider.fallbacks') ?? [];
+    if (saved.apiKey !== 'anonymous' && spare.some((f) => f.apiKey === 'anonymous')) this.store.setSetting('provider.fallbacks', spare.filter((f) => f.apiKey !== 'anonymous'));
     this.provider = new ConfigurableProvider(saved);
     this.router.setProvider(this.provider);
     this.cachedModel = undefined;
@@ -608,6 +673,7 @@ export class Jini extends EventEmitter {
     for (const t of this.newsTimers.values()) clearTimeout(t);
     this.newsTimers.clear();
     this.coders.stopAll();
+    this.own.close();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     clearInterval(this.worldTimer);
@@ -802,6 +868,11 @@ export class Jini extends EventEmitter {
     return this.freefall.start();
   }
 
+  /** Which tool for which page, in a line. */
+  private webWays(): string {
+    return this.tools.get('web_open') ? "\n- Pages: read_webpage reads an article. web_open and web_use work on a site in Jini's own hidden browser, best for looking things up and filling in forms while the user does something else. open_url shows a page to the user in their own browser." : '';
+  }
+
   /** What is connected right now, so the model never guesses (re-read every turn). */
   private runtimeContext(allow: (tool: string) => boolean = () => true): string {
     const b = this.browser.status();
@@ -810,8 +881,8 @@ export class Jini extends EventEmitter {
       `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : `not connected. To use a page that is open in a browser, use ${this.tools.get('use_app') ? 'look_at_app and use_app on the browser window' : 'open_url and open_search'}`}`,
       `- App control (look_at_app, use_app): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
     ];
-    const can = this.tools.catalog().filter((t) => allow(t.name)).map((t) => `- ${t.name}: ${t.summary}`);
-    return `\n\nCurrent state (live):\n${lines.join('\n')}\n\nWhat you can do (live list of your tools):\n${can.join('\n')}`;
+    const can = this.tools.catalog().filter((t) => allow(t.name)).map((t) => t.name);
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (live list of your tools): ${can.join(', ')}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */
@@ -889,7 +960,7 @@ export class Jini extends EventEmitter {
     }
     if (!mayNeedPlan(text)) return undefined;
     const context = this.planContext(signal, session.id, text);
-    const planning = makePlan(model, text, context);
+    const planning = makePlan(ModelGate.chain([model, ...(await this.fallbackModels())], 30000), text, context);
     const mark = { used: context.used, model: modelId(model) };
     if (this.agentMode() === 'plan') {
       const draft = await planning.catch(() => null);
@@ -929,17 +1000,18 @@ export class Jini extends EventEmitter {
     const signal = this.jobs.signal(id) ?? this.closed.signal;
     const model = await this.agentModel();
     const context = this.planContext(signal, sessionId, request);
-    const draft: Draft | null = model ? await makePlan(this.gate.wrap(model), request, context).catch(() => null) : null;
+    const draft: Draft | null = model ? await makePlan(this.gate.wrap(ModelGate.chain([model, ...(await this.fallbackModels())], 30000)), request, context).catch(() => null) : null;
     if (model) this.jobs.mark(id, { used: context.used, model: modelId(model) });
     this.jobs.give(id, draft);
   }
 
   private planContext(signal?: AbortSignal, sessionId?: string, request = ''): PlanContext & { used: string[] } {
     const running = this.jobs.open().filter((j) => !j.draft && (!sessionId || j.sessionId === sessionId));
-    const used = request ? this.experience.find(request).map((t) => t.id) : [];
+    const ways = !!request && this.waysOn();
+    const used = ways ? this.experience.find(request).map((t) => t.id) : [];
     return {
       used,
-      notes: request ? [this.experience.hints(request), this.fabric.page().text.trim()].filter(Boolean).join('\n\n') : undefined,
+      notes: request ? [ways ? this.experience.hints(request) : '', this.fabric.page().text.trim()].filter(Boolean).join('\n\n') : undefined,
       workers: workersOf(this.workforce.list().filter((e) => e.status !== 'disabled').map((e) => ({ ...e, record: record(this.runs.of(e.id, 30)) })), this.coders.list().map((c) => ({ ...c, record: record(this.runs.of(`code:${c.id}`, 30)) }))),
       now: nowText(),
       running: running.length ? running.map((j) => `#${j.no} ${j.goal}`).join('\n') : undefined,
@@ -1031,7 +1103,7 @@ export class Jini extends EventEmitter {
         .then((p) => {
           if (!p || this.closed.signal.aborted) return;
           for (const f of this.memory.list()) if (sameScope(f, p.when)) this.memory.forgetOne(f.id);
-          this.memory.remember('user', PREFERS, preferenceText(p), 'core', true, p.words);
+          this.memory.from(this.memory.remember('user', PREFERS, preferenceText(p), 'core', true, p.words).id, 'correction', sessionId);
           this.broker.audit('jini', 'memory.learn', 'automatic', 'executed', `Learned from a correction: ${preferenceText(p)}`);
         })
         .catch(() => undefined);
@@ -1081,6 +1153,7 @@ export class Jini extends EventEmitter {
   }
 
   setAsksMore(on: boolean): boolean {
+    this.undo.add('setting', on ? 'Turned on asking more often' : 'Turned off asking more often', { key: 'approvals.more', before: this.asksMore() });
     this.store.setSetting('approvals.more', on);
     this.emitEvent({ type: 'approvals.style', more: on });
     return on;
@@ -1100,6 +1173,7 @@ export class Jini extends EventEmitter {
         const m = await this.agentModel();
         return m && this.gate.wrap(m);
       },
+      backups: async () => (await this.fallbackModels()).map((m) => this.gate.wrap(m)),
       roomForTurn: async (m) => Math.round((await this.contextOf(m)) * 0.5),
       context: (allow) => `${this.runtimeContext(allow)}`,
       memory: (text) => {
@@ -1188,7 +1262,7 @@ export class Jini extends EventEmitter {
         const since = Date.now();
         const long = new Promise<'long'>((yes) => {
           t.timer = setInterval(() => {
-            if (Date.now() - since >= this.bg!.detachMs && parts.length && !turn.reply.trim() && !signal.aborted) yes('long');
+            if (Date.now() - since >= this.bg!.detachMs && parts.some((p) => p.type === 'tool' && !QUICK.has(p.tool)) && !turn.reply.trim() && !signal.aborted) yes('long');
           }, Math.min(500, this.bg!.detachMs));
         });
         const first = await Promise.race([body, long]).finally(() => clearInterval(t.timer));
@@ -1335,7 +1409,7 @@ export class Jini extends EventEmitter {
       // Whatever already ran stays in the answer, so a retry is not made blind.
       const did = outcomes.length ? `${fallbackReply(outcomes, false)}\n\n` : '';
       const partial = turn.reply.trim() ? `${turn.reply.trim()}\n\n` : '';
-      reply = signal.aborted ? `${partial}${outcomes.length ? did : ''}Stopped.` : err instanceof EmptyReply ? 'The language model sent back an empty reply. Try again, or pick another model in Settings.' : `${partial}${did}I couldn't ${did ? 'finish, because I lost' : 'reach'} the language model (${msg.slice(0, 200)}). ${did ? 'What is listed above did happen.' : 'Check the base URL, API key and model in Settings.'}`;
+      reply = signal.aborted ? `${partial}${outcomes.length ? did : ''}Stopped.` : err instanceof EmptyReply ? 'The language model sent back an empty reply. Try again, or pick another model in Settings.' : `${partial}${did}${did ? 'Then I lost the language model. ' : ''}${whyNot(err, this.setup.services().find((x) => x.now)?.id === 'free' ? 'The free service' : (this.setup.services().find((x) => x.now)?.name ?? 'The language model'))}${did ? ' What is listed above did happen.' : ''}`;
       this.broker.audit('jini', 'llm.request', 'automatic', 'failed', msg.slice(0, 300));
     }
     goal.activeWorkers = [];
@@ -1494,6 +1568,7 @@ export class Jini extends EventEmitter {
         const work = async (signal: AbortSignal) => {
           const sub = await runAgent({
           model,
+          fallbacks: of ? (await this.fallbackModels()).map((m) => this.gate.wrap(m)) : await this.fallbackModels(),
           registry: this.tools,
           history: [],
           text: task,
@@ -1549,6 +1624,102 @@ export class Jini extends EventEmitter {
     if (r.sessionId) this.fabric.tie(`chat:${r.sessionId}`, 'gave work to', `agent:${r.who}`);
   }
 
+  /** What can be put back, and how. */
+  private keepUndo(): void {
+    const u = this.undo;
+    u.via = (id) => this.putBack(id);
+    u.onChange = () => this.emitEvent({ type: 'undo.changed' });
+    this.broker.whyFor = (actor) => {
+      const no = Number(/^job:(\d+)/.exec(actor)?.[1]);
+      if (no) return this.jobs?.list(undefined, 60).find((j) => j.no === no)?.request;
+      return /^(jini|helper:)/.test(actor) && this.turns.size === 1 ? [...this.turns.values()][0]!.text : undefined;
+    };
+    u.can('file', undoFile);
+    u.can('setting', (d) => {
+      this.store.setSetting(String(d.key), d.before);
+      return 'The setting is back as it was.';
+    });
+    u.can('memory', (d) => {
+      const { added, gone } = d as { added: string[]; gone: string[] };
+      const n = added.filter((id) => this.memory.forgetOne(id)).length + gone.filter((id) => this.memory.restore(id)).length;
+      if (!n) throw new Error('Those memories are not there any more');
+      return 'The memory is back as it was.';
+    });
+    u.can('schedule', (d) => {
+      const a = d.automation as Automation;
+      if (d.added) {
+        if (!this.scheduler.cancel(a.id)) throw new Error('It is not there any more');
+        return `Took "${a.name}" away again.`;
+      }
+      if (a.schedule.kind === 'once' && a.schedule.at <= Date.now()) throw new Error('Its time has already passed');
+      this.scheduler.create({ name: a.name, schedule: a.schedule, action: a.action });
+      return `"${a.name}" is back.`;
+    });
+    u.can('agent', (d) => {
+      const e = d.agent as Employee;
+      if (d.added) {
+        if (!this.workforce.remove(e.id)) throw new Error('That agent is not there any more');
+        this.emitEvent({ type: 'employee.removed', id: e.id });
+        return `Removed ${e.name} again.`;
+      }
+      this.store.saveEmployee({ ...e, status: 'idle' });
+      this.emitEvent({ type: 'employee.created', employee: e });
+      return `${e.name} is back.`;
+    });
+    // One thing the user did can touch several facts at once, like a new home replacing the old one.
+    let batch: { added: string[]; gone: string[]; what: string[] } | undefined;
+    this.memory.onEdit = (f, gone) => {
+      if (!batch) {
+        batch = { added: [], gone: [], what: [] };
+        queueMicrotask(() => {
+          const b = batch!;
+          batch = undefined;
+          if (this.undoing) return;
+          u.add('memory', `${b.added.length ? 'Remembered' : 'Forgot'}: ${b.what.slice(0, 3).map((w) => w.replace(/^(user|me|i) /i, 'You: ')).join('; ')}${b.what.length > 3 ? ` and ${b.what.length - 3} more` : ''}`, { added: b.added, gone: b.gone });
+        });
+      }
+      (gone ? batch.gone : batch.added).push(f.id);
+      if (!gone || !batch.added.length) batch.what.push(`${f.subject} ${f.predicate} ${f.object}`);
+    };
+    this.scheduler.onRemoved = (automation) => !this.undoing && u.add('schedule', `Removed "${automation.name}"`, { automation });
+  }
+  private undoing = false;
+
+  putBack(id?: number): string {
+    this.undoing = true;
+    try {
+      const said = this.undo.run(id);
+      this.syncFabric();
+      return said;
+    } finally {
+      // The memory reports its changes a moment later.
+      setTimeout(() => (this.undoing = false), 0);
+    }
+  }
+
+  /** Everything learned, gone at once. A week long it can still be brought back. */
+  forgetAll(): number {
+    const all = this.memory.list();
+    for (const f of all) this.memory.forgetOne(f.id);
+    for (const h of this.fabric.list('howto')) this.fabric.drop(h.id);
+    this.store.deleteSetting('learn.suggested');
+    return all.length;
+  }
+
+  /** The big red button: every answer, job, agent and screen step ends now. Reminders stay. */
+  stopEverything(): { turns: number; jobs: number } {
+    const turns = this.turns.size;
+    this.cancelTurn();
+    const jobs = this.jobs.open().filter((j) => this.jobs.stop(j.id)).length;
+    this.coders.stopAll();
+    this.workforce.queue.cancelAll();
+    this.own.close();
+    this.freefall.letGo();
+    this.broker.refuseAll('you stopped everything');
+    this.broker.audit('user', 'stop.everything', 'automatic', 'executed', `Stopped ${turns} answers and ${jobs} jobs`);
+    return { turns, jobs };
+  }
+
   updateAgent(id: string, patch: { name?: string; role?: string; instructions?: string; status?: 'idle' | 'disabled' }): Employee {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<Employee>;
     if (clean.name !== undefined && !clean.name.trim()) throw new Error('an agent needs a name');
@@ -1558,8 +1729,10 @@ export class Jini extends EventEmitter {
   }
 
   removeAgent(id: string): boolean {
+    const agent = this.workforce.get(id);
     const ok = this.workforce.remove(id);
     if (ok) {
+      this.undo.add('agent', `Removed the agent ${agent!.name}`, { agent });
       this.runs.removeOf(id);
       this.fabric.drop(`agent:${id}`);
       this.emitEvent({ type: 'employee.removed', id });

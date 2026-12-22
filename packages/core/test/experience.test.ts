@@ -144,6 +144,9 @@ describe('one system', () => {
     expect(readFileSync(join(home, 'Documents', 'Jini', 'Meera gifts.md'), 'utf8')).toBe('- book');
     // The agent saw what is known about the user, the next plan sees how it went, and the window heard about all of it.
     expect(seen.find((s) => s.includes('You are a helper'))).toContain('user has sister Meera');
+    // Using it for the next plan starts switched off, because measuring showed no gain.
+    expect(j.waysOn()).toBe(false);
+    j.setWays(true);
     await j.handle('Plan a birthday for Meera again: find gift ideas and then save the list');
     expect(plans).toBe(2);
     expect(seen.at(-1)).toContain('1) Find gift ideas [Scout] 2) Save the list and set a reminder');
