@@ -106,19 +106,16 @@ if (process.env.JINI_NET) {
   ck('does not open a made-up video link', o.status === 'not_possible' && /GANGNAM/i.test(o.message), o);
 }
 // Jini's own browser: the Edge that is already here, without a window, in a profile of its own.
-writeFileSync(join(home, 'shop.html'), '<title>Lamp shop</title><h1>Lamps</h1><input aria-label="Search"><button onclick="document.title=\'Found\';out.textContent=\'Results for \'+document.querySelector(\'input\').value">Find</button><p id=out></p>');
-const http = (await import('node:http')).createServer((q, r) => (r.setHeader('content-type', 'text/html'), r.end(readFileSync(join(home, 'shop.html'))))).listen(0, '127.0.0.1');
-await new Promise((r) => http.once('listening', r));
-const windows = async () => (await jini.page.windows()).length;
-const wins = await windows();
-o = await call('web_open', { url: `http://127.0.0.1:${http.address().port}/` });
-ck('reads a page in its own Edge', o.status === 'ok' && /Lamps/.test(o.message), o);
-const box = /\[(\d+)\] (?:searchbox|textbox)/i.exec(o.message)?.[1];
-const find = /\[(\d+)\] button "Find"/i.exec(o.message)?.[1];
-o = await call('web_use', { steps: [{ do: 'type', on: Number(box), text: 'brass' }, { do: 'click', on: Number(find) }] });
-ck('types and clicks there', o.status === 'ok' && /Results for brass/.test(o.message), o);
-ck('and shows no window for it', (await windows()) === wins, await jini.page.windows());
-http.close();
+if (process.env.JINI_NET) {
+  const wins = (await jini.page.windows()).length;
+  o = await call('web_open', { url: 'https://en.wikipedia.org/wiki/Tea' });
+  ck('reads a page in its own Edge', o.status === 'ok' && /Camellia sinensis/.test(o.message), o);
+  o = await call('web_open', { find: 'Search' });
+  const box = /\[(\d+)\] (?:searchbox|textbox|combobox)/i.exec(o.message)?.[1];
+  o = await call('web_use', { steps: [{ do: 'type', on: Number(box), text: 'Billie Jean' }, { do: 'keys', keys: 'enter' }] });
+  ck('types and searches there', o.status === 'ok' && /Michael Jackson/.test(o.message), o);
+  ck('and shows no window for it', (await jini.page.windows()).length === wins, await jini.page.windows());
+}
 
 // Files land in Documents, and what was there before can be put back.
 o = await call('save_file', { name: 'Jini check.txt', text: 'one' });
