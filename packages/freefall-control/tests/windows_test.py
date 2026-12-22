@@ -167,7 +167,7 @@ def browser(h: Helper) -> None:
         a = h.act("Jini Test Page", dict(do="type", on="Your name", text="Ravi"), dict(do="click", on="Order tea"))
         ck("fills in and presses on a page", "Hello Ravi, tea is coming" in a["text"] or "Hello Ravi" in h.text("Jini Test Page", find="Hello"), a)
         a = h.act("Jini Test Page", dict(do="scroll", pages=8))
-        ck("scrolls the page", not a["problem"] and "The very bottom" in h.text("Jini Test Page"), a)
+        ck("scrolls the page", not a["problem"] and until(lambda: "The very bottom" in h.text("Jini Test Page"), 5), a)
     finally:
         p.kill()
         subprocess.run(["taskkill", "/f", "/im", Path(exe).name], capture_output=True)

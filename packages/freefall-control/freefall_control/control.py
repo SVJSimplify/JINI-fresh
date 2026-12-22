@@ -103,7 +103,7 @@ class Control:
     # -------------------------------------------------------------- acting
 
     @staticmethod
-    def _pick(items: list[Item], on) -> Item:
+    def _pick(items: list[Item], on, do: str = "") -> Item:
         s = str(on).strip().strip("[]#")
         if s.isdigit():
             for i in items:
@@ -111,6 +111,8 @@ class Control:
                     return i
         q = tidy(str(on)).strip("\"'").lower()
         named = [i for i in items if i.role != "text"]
+        if do == "type":
+            named = [i for i in named if i.role in ("field", "document")] or named
         for test in (lambda i: i.name.lower() == q, lambda i: i.name.lower().startswith(q), lambda i: q in i.name.lower()):
             hits = [i for i in named if q and test(i)]
             if len(hits) > 1 and len({(i.role, i.name) for i in hits}) > 1:
@@ -133,7 +135,7 @@ class Control:
                 item = None
                 if on not in (None, ""):
                     try:
-                        item = self._pick(items, on)
+                        item = self._pick(items, on, do)
                     except Problem:
                         # A later step may point at something an earlier one brings up.
                         if k == 1:
@@ -178,7 +180,7 @@ class Control:
                 self._check_stop()
                 if s.get("later"):
                     time.sleep(0.25)
-                    item = self._pick(self._read(self._wins(pid=pid)), s["on"])
+                    item = self._pick(self._read(self._wins(pid=pid)), s["on"], s["do"])
                     if item.name != str(s["on"]) and item.name.lower() != str(s["on"]).lower():
                         raise Problem(f'"{s["on"]}" only appeared as {item.line()}. Look again and use its number')
                 done.append(self._step(wins, pid, s, item, mouse))
@@ -190,18 +192,22 @@ class Control:
             except self.reader.COMError as e:
                 problem = f"Step {k} failed: the app did not answer ({e.hresult & 0xFFFFFFFF:#x})"
                 break
-        time.sleep(0.35)
         head = dict(done=done, problem=problem)
-        try:
-            wins = self._wins(pid=pid)
-        except Problem:
-            return {**head, "closed": True, "changed": True, "text": "The app has no window any more"}
-        after = self._read(wins)
-        new = {i.n: i.line() for i in after if i.n}
-        lines = [v for n, v in new.items() if old.get(n) != v]
-        texts = [i.line() for i in after if i.role == "text" and i.name not in old_text]
-        gone = [v for n, v in old.items() if n not in new]
-        changed = bool(lines or texts or gone)
+        # Apps answer in their own time. Look again for a moment before saying nothing happened.
+        for pause in (0.35, 0.5, 0.8) if done else (0.05,):
+            time.sleep(pause)
+            try:
+                wins = self._wins(pid=pid)
+            except Problem:
+                return {**head, "closed": True, "changed": True, "text": "The app has no window any more"}
+            after = self._read(wins)
+            new = {i.n: i.line() for i in after if i.n}
+            lines = [v for n, v in new.items() if old.get(n) != v]
+            texts = [i.line() for i in after if i.role == "text" and i.name not in old_text]
+            gone = [v for n, v in old.items() if n not in new]
+            changed = bool(lines or texts or gone)
+            if changed or self.stop.is_set():
+                break
         if len(lines) + len(texts) > 45:
             text = "The app now shows:\n" + self._show(wins, after)
         elif changed:
@@ -260,6 +266,7 @@ class Control:
             way = s.get("direction") or "down"
             pages = min(20, max(1, int(s.get("pages") or 1)))
             if (not it or it.role != "words") and r.scroll(wins, it, way, pages):
+                time.sleep(0.4)  # most apps glide to the new place
                 return f"scrolled {way}"
             if way not in ("up", "down"):
                 raise Problem(f"this app cannot scroll {way}")

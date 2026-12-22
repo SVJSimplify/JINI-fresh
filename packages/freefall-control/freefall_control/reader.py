@@ -11,6 +11,8 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from .win32 import class_of
+
 ROLES = {
     50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "field", 50005: "link", 50007: "item", 50011: "menu item", 50013: "option",
     50015: "slider", 50016: "field", 50019: "tab", 50020: "text", 50024: "item", 50025: "item", 50028: "table", 50029: "item", 50030: "document", 50031: "button",
@@ -118,6 +120,7 @@ class Reader:
 
     def read(self, wins) -> list[Item]:
         out: list[Item] = []
+        listed: set[int] = set()
         if len(self.numbers) > 20000:
             self.numbers.clear()
         for w in wins:
@@ -128,20 +131,26 @@ class Reader:
             except Exception:
                 continue
             got: list = []
-            # Chromium and Electron apps build their tree only once something asks, so a thin first answer is asked again.
-            for pause in (0.35, 0.8, 1.4, None):
+            # Browsers and Electron apps describe themselves only once something asks, so a thin first answer is asked again.
+            lazy = class_of(w.hwnd).startswith(("Chrome_WidgetWin", "MozillaWindow"))
+            for pause in (0.35, 0.8, 1.4, None) if lazy else (0.3, None):
                 try:
                     got = self._find(root, self._where(offscreen=False, control=True, password=False), self.with_values)
                 except self.COMError:
                     got = []
-                if pause is None or sum(1 for e in got if self._role(e)) > 7:
+                roles = [self._role(e) for e in got]
+                if pause is None or (("document" in roles and sum(map(bool, roles)) > 7) if lazy else any(roles)):
                     break
                 time.sleep(pause)
             try:
                 secret = self._find(root, self._where(password=True), self.request)
             except self.COMError:
                 secret = []
-            out += self._items(got, w.hwnd, False) + self._items(secret, w.hwnd, True)
+            for it in self._items(got, w.hwnd, False) + self._items(secret, w.hwnd, True):
+                # A dialog shows up on its own and again inside the window that owns it.
+                if it.n not in listed or it.role == "text":
+                    out.append(it)
+                    listed.add(it.n)
         return out
 
     def _role(self, el) -> str:
@@ -169,7 +178,7 @@ class Reader:
                 seen_text.add(name)
                 out.append(Item(0, role, name, rect=rect, hwnd=hwnd, el=el))
                 continue
-            it = Item(self._number(el, hwnd), role, name or short(tidy(self._get(el, "help", "")) or tidy(self._get(el, "aid", "")), 60), rect=rect, hwnd=hwnd, el=el, secret=secret)
+            it = Item(self._number(el, hwnd), role, name or short(tidy(self._get(el, "help", "")) or self._id_name(el), 60), rect=rect, hwnd=hwnd, el=el, secret=secret)
             if secret:
                 it.value, it.flags = "", ["password, only the user may fill this in"]
                 out.append(it)
@@ -203,8 +212,13 @@ class Reader:
 
     def _number(self, el, hwnd: int) -> int:
         rid = self._get(el, "rid")
-        key = (hwnd, *rid) if rid else (hwnd, object())
+        key = tuple(rid) if rid else (hwnd, object())
         return self.numbers.setdefault(key, len(self.numbers) + 1)
+
+    def _id_name(self, el) -> str:
+        """The developer's own id, such as SaveButton, is better than no name. A number is not."""
+        s = tidy(self._get(el, "aid", ""))
+        return s if re.search(r"[^\W\d]{3}", s) else ""
 
     def _multiline(self, el) -> bool:
         from .win32 import GWL_STYLE, user32

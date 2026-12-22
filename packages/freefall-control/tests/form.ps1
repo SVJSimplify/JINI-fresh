@@ -1,8 +1,8 @@
 # A small window with the usual controls, for the test. Writes nothing, touches nothing.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form -Property @{ Text = 'Jini Test Form'; Width = 460; Height = 560; StartPosition = 'Manual'; Left = 40; Top = 40 }
-function Add($type, $name, $top, $props) { $c = New-Object "Windows.Forms.$type"; $c.AccessibleName = $name; $c.Left = 20; $c.Top = $top; $c.Width = 380; foreach ($k in $props.Keys) { $c.$k = $props[$k] }; $f.Controls.Add($c); $c }
-$label = Add Label 'Status' 12 @{ Text = 'Count is 0' }; $label.AccessibleName = $null
+function Add($type, $name, $top, $props) { $c = New-Object "Windows.Forms.$type"; if ($name) { $c.AccessibleName = $name }; $c.Left = 20; $c.Top = $top; $c.Width = 380; foreach ($k in $props.Keys) { $c.$k = $props[$k] }; $f.Controls.Add($c); $c }
+$label = Add Label $null 12 @{ Text = 'Count is 0' }
 $script:n = 0
 $b = Add Button $null 40 @{ Text = 'Add one' }; $b.Add_Click({ $script:n++; $label.Text = "Count is $script:n" })
 $slow = Add Button $null 74 @{ Text = 'Ask me' }; $slow.Add_Click({ $r = [Windows.Forms.MessageBox]::Show('Are you sure about this?', 'Jini Question', 'YesNo'); $label.Text = "Answer was $r" })

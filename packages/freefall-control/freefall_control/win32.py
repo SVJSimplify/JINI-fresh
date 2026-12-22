@@ -115,6 +115,12 @@ def title_of(hwnd: int) -> str:
     return buf.value.strip()
 
 
+def class_of(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(wintypes.HWND(hwnd), buf, 256)
+    return buf.value
+
+
 def _cloaked(hwnd: int) -> bool:
     v = wintypes.DWORD(0)
     return dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(v), 4) == 0 and v.value != 0
