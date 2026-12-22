@@ -62,9 +62,9 @@ export class ModelGate {
    * One model out of several: whoever does not answer in time, or cannot, is passed over for the next.
    * Free services stall now and then, and the one that worked last is asked first.
    */
-  static chain(models: LanguageModel[], ms = 40000): LanguageModel {
+  static chain(models: LanguageModel[], ms = 40000, lastMs = ms * 3): LanguageModel {
     const all = models.filter((m): m is Exclude<LanguageModel, string> => typeof m !== 'string');
-    if (all.length < 2 || all.length !== models.length) return models[0]!;
+    if (!all.length || all.length !== models.length) return models[0]!;
     let best = 0;
     type M = { doGenerate(o: object): PromiseLike<unknown> };
     return wrapLanguageModel({
@@ -72,22 +72,25 @@ export class ModelGate {
       middleware: {
         wrapGenerate: async ({ params }) => {
           let last: unknown;
+          let limit: unknown;
           for (let i = 0; i < all.length; i++) {
             const at = (best + i) % all.length;
             const stop = new AbortController();
-            const t = setTimeout(() => stop.abort(new Error('the language model stopped responding')), i < all.length - 1 ? ms : ms * 3);
+            const t = setTimeout(() => stop.abort(Object.assign(new Error('the language model stopped responding'), { stalled: true })), i < all.length - 1 ? ms : lastMs);
             try {
               const r = await (all[at] as unknown as M).doGenerate({ ...params, abortSignal: AbortSignal.any([stop.signal, ...(params.abortSignal ? [params.abortSignal] : [])]) });
               best = at;
               return r as never;
             } catch (e) {
               last = e;
+              if (isLimit(e)) limit = e;
               if (params.abortSignal?.aborted) throw e;
             } finally {
               clearTimeout(t);
             }
           }
-          throw last;
+          // A limit passes by itself, so whoever can wait should hear about that one.
+          throw limit ?? last;
         }
       }
     });

@@ -319,6 +319,12 @@ describe('several models', () => {
     const c = ModelGate.chain([m(async () => (slow++, new Promise<never>(() => undefined))), m(async () => 'second')], 40) as MockLanguageModelV4;
     for (let i = 0; i < 2; i++) expect((await c.doGenerate({ prompt: [] } as never)).content).toEqual([{ type: 'text', text: 'second' }]);
     expect(slow).toBe(1);
+    // Whoever can wait should hear about the limit, not about the one that broke after it.
+    const full = ModelGate.chain([m(async () => Promise.reject(Object.assign(new Error('slow down'), { statusCode: 429 }))), m(async () => Promise.reject(new Error('b')))], 40) as MockLanguageModelV4;
+    await expect(full.doGenerate({} as never)).rejects.toThrow('slow down');
+    // One model alone gets a limit of its own too, or a silent one would hold up a job for good.
+    const alone = ModelGate.chain([m(async () => new Promise<never>(() => undefined))], 10, 30) as MockLanguageModelV4;
+    await expect(alone.doGenerate({} as never)).rejects.toMatchObject({ stalled: true });
     const bad = ModelGate.chain([m(async () => Promise.reject(new Error('a'))), m(async () => Promise.reject(new Error('b')))], 40) as MockLanguageModelV4;
     await expect(bad.doGenerate({ prompt: [] } as never)).rejects.toThrow('b');
   });
