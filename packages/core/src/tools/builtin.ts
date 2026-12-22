@@ -457,6 +457,7 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
     defineTool({
       name: 'remove_agent',
       summary: 'Delete a subagent by name.',
+      asks: ({ name }: { name: string }) => `Delete the agent ${name}\nIts record of past work goes with it.`,
       doc: 'Asks the user to approve before deleting.',
       args: z.object({ name: z.string().min(1).max(60) }).strict(),
       examples: [

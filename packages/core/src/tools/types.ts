@@ -43,6 +43,8 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
   name: string;
   /** One line the model always sees. */
   summary: string;
+  /** The question to the user, when the summary would not say what is at stake. */
+  asks?: (args: never) => string;
   /** When to use it, when not to, edge cases. Sent with every rejection. */
   doc: string;
   args: S;

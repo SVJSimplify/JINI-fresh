@@ -53,7 +53,7 @@ describe('when Jini asks', () => {
   });
 
   it('"always allow" is never kept for tools that send, pay or delete', async () => {
-    for (const t of ['mcp_gmail_send_email', 'mcp_linear_deleteIssue', 'mcp_shop_create_order', 'mcp_x_postTweet']) expect(lasting(t), t).toBe(true);
+    for (const t of ['remove_agent', 'forget', 'mcp_gmail_send_email', 'mcp_linear_deleteIssue', 'mcp_shop_create_order', 'mcp_x_postTweet']) expect(lasting(t), t).toBe(true);
     for (const t of ['mcp_github_list_issues', 'mcp_calendar_get_event', 'send_keys']) expect(lasting(t), t).toBe(false);
     const asked: string[] = [];
     const b = new PermissionBroker(store(), async (r) => (asked.push(r.action.type), { approved: true, always: true }));

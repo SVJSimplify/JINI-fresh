@@ -380,6 +380,7 @@ export function memoryTools(mem: MemoryGraph): ToolDef[] {
     defineTool({
       name: 'forget',
       summary: 'Remove facts from long-term memory.',
+      asks: ({ query }: { query: string }) => `Forget what I know about "${query}"`,
       doc: 'Use when the user asks you to forget something. Matches facts containing all the words given.',
       args: z.object({ query: z.string().min(1).max(200) }).strict(),
       examples: [

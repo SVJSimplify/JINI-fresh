@@ -37,7 +37,9 @@ export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', '
 
 /** Sending, paying, deleting and the like, in a tool somebody else wrote. The name is all there is to go by. */
 const LASTING = /(^|[_ .-])(send|post|publish|share|upload|invite|reply|forward|pay|buy|purchase|order|checkout|transfer|refund|delete|remove|erase|drop|purge|destroy|trash|revoke|install|uninstall|deploy|merge|grant|cancel|book)([_ .-]|$)/i;
-export const lasting = (type: string): boolean => /^mcp_/.test(type) && LASTING.test(type.replace(/([a-z])([A-Z])/g, '$1_$2'));
+/** Jini's own ways to delete something. */
+const DELETES = /(^|[._])(remove|delete|forget|uninstall)([._]|$)/i;
+export const lasting = (type: string): boolean => DELETES.test(type) || (/^mcp_/.test(type) && LASTING.test(type.replace(/([a-z])([A-Z])/g, '$1_$2')));
 
 /** Money, deletions, installs, passwords and settings are answered on the screen, never by a spoken or typed yes. */
 const SCREEN_ONLY = /\b(pay|paying|payment|buy|purchase|order|checkout|check out|donate|subscribe|transfer|refund|bank|card|delete|deleting|remove|erase|discard|trash|empty|format|reset|overwrite|replace|install|uninstall|password|passcode|pin|security|permission|sign out|log out|deactivate|close account)\b/i;
