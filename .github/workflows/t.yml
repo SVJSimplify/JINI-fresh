@@ -2,7 +2,7 @@ name: control-test
 on: push
 jobs:
   inst:
-    strategy: { fail-fast: false, matrix: { os: [windows-2025], part: [clean] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025], part: [clean, upgrade, break] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:

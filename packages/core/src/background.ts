@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { generateText, type LanguageModel } from 'ai';
 import { z as z4 } from 'zod/v4';
 import { ModelGate } from './gate.js';
@@ -86,6 +86,20 @@ export function verdict(text: string, outcomes: ToolOutcome[]): StepOutcome {
   if (failed) return { state: 'failed', text: failed.slice(0, 600) };
   if (!text.trim() || (outcomes.length && outcomes.every((o) => o.status !== 'ok'))) return { state: 'failed', text: text.trim() || fallbackReply(outcomes, false) };
   return { state: 'done', text: guardClaims(text, outcomes).slice(0, 8000) };
+}
+
+/** What is really in the files the steps say they saved. Looked at by Jini itself, so nobody has to take it on trust. */
+export function savedFiles(steps: Pick<Step, 'tools'>[]): string {
+  const paths = new Set(steps.flatMap((s) => s.tools.flatMap((t) => (t.tool === 'save_file' && t.status === 'ok' ? [/^(?:Saved|Replaced) (.+)\.$/.exec(t.note ?? '')?.[1] ?? ''] : []))).filter(Boolean));
+  const seen = [...paths].slice(-4).map((p) => {
+    try {
+      const text = readFileSync(p, 'utf8');
+      return `- ${p}: it is there, ${text.length} characters. It begins:\n${text.slice(0, 1500)}`;
+    } catch {
+      return `- ${p}: it is not there.`;
+    }
+  });
+  return seen.length ? `\n\nThe saved files, looked at just now:\n${seen.join('\n')}` : '';
 }
 
 /** A folder the user named. Words after it are cut off until what is left exists. */
@@ -237,7 +251,8 @@ export class Worksite implements JobWork {
   async check(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
     const real = job.steps.filter((s) => !s.check);
     const each = Math.max(700, Math.floor(12000 / Math.max(1, real.length)));
-    const text = `${this.brief({ ...job, steps: [] }, step)}\n\nHow to see it: ${step.text}\n\nThe steps:\n${real.map((s) => `- ${s.text} [${s.state}${s.replaced ? ', done another way' : ''}; ${s.tools.filter((t) => t.status === 'ok').length} actions worked]: ${(s.result ?? '').slice(0, each)}`).join('\n')}`;
+    const files = savedFiles(real);
+    const text = `${this.brief({ ...job, steps: [] }, step)}\n\nHow to see it: ${step.text}\n\nThe steps:\n${real.map((s) => `- ${s.text} [${s.state}${s.replaced ? ', done another way' : ''}; ${s.tools.filter((t) => t.status === 'ok').length} actions worked]: ${(s.result ?? '').slice(0, each)}`).join('\n')}${files}`;
     const read = (t: string) => {
       const j = firstJsonObject(t.slice(Math.max(0, t.lastIndexOf('{"met"'))));
       return j && typeof j.met === 'boolean' && typeof j.answer === 'string' ? { met: j.met, evidence: String(j.evidence ?? '').trim(), answer: j.answer.trim() } : undefined;

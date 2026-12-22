@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { z } from 'zod/v4';
-import { folderIn, Turnstile, verdict } from '../src/background.js';
+import { folderIn, savedFiles, Turnstile, verdict } from '../src/background.js';
 import { ModelGate } from '../src/gate.js';
 import { Jini, newsText, type JiniOptions } from '../src/orchestrator.js';
 import { goesOn, mayNeedPlan, readPlan, ready } from '../src/plan.js';
@@ -321,5 +321,16 @@ describe('several models', () => {
     expect(slow).toBe(1);
     const bad = ModelGate.chain([m(async () => Promise.reject(new Error('a'))), m(async () => Promise.reject(new Error('b')))], 40) as MockLanguageModelV4;
     await expect(bad.doGenerate({ prompt: [] } as never)).rejects.toThrow('b');
+  });
+});
+
+describe('proof', () => {
+  it('looks into saved files itself, so a claim is not enough', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proof-'));
+    writeFileSync(join(dir, 'My notes v1.2.md'), 'Tea is a drink');
+    const step = (note: string) => ({ tools: [{ tool: 'save_file', status: 'ok', note }] });
+    expect(savedFiles([step(`Saved ${join(dir, 'My notes v1.2.md')}.`)])).toContain('it is there, 14 characters. It begins:\nTea is a drink');
+    expect(savedFiles([step(`Saved ${join(dir, 'Other.txt')}.`)])).toContain('it is not there');
+    expect(savedFiles([{ tools: [] }])).toBe('');
   });
 });
