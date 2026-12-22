@@ -395,18 +395,23 @@ class Reader:
                 return target.CurrentVerticalScrollPercent if tall else target.CurrentHorizontalScrollPercent
 
             start = at()
-            for _ in range(pages):
-                was = last = at()
-                target.Scroll(*((2, amount) if tall else (amount, 2)))
-                # Browsers glide. The next page counts only once this one has arrived.
-                for k in range(16):
-                    time.sleep(0.05)
-                    now = at()
-                    if now == last and (now != was or k > 5):
-                        break
-                    last = now
-                if last == was:
+            # Going to a place works better than asking for "one page" many times, which gliding apps drop.
+            view = target.CurrentVerticalViewSize if tall else target.CurrentHorizontalViewSize
+            step = 85 * view / max(1.0, 100 - view) * pages
+            goal = max(0.0, min(100.0, start + (-step if up else step)))
+            try:
+                target.SetScrollPercent(*((-1, goal) if tall else (goal, -1)))
+            except self.COMError:
+                for _ in range(pages):
+                    target.Scroll(*((2, amount) if tall else (amount, 2)))
+                    time.sleep(0.12)
+            last = at()
+            for k in range(24):
+                time.sleep(0.06)
+                now = at()
+                if now == last and (now != start or k > 7):
                     break
+                last = now
             end = at()
             if end == start:
                 return f"could not scroll {direction} any further"
