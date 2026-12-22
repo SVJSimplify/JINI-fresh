@@ -1639,7 +1639,9 @@ export class Jini extends EventEmitter {
     this.broker.whyFor = (actor) => {
       const no = Number(/^job:(\d+)/.exec(actor)?.[1]);
       if (no) return this.jobs?.list(undefined, 60).find((j) => j.no === no)?.request;
-      return /^(jini|helper:)/.test(actor) && this.turns.size === 1 ? [...this.turns.values()][0]!.text : undefined;
+      // An answer that took long goes on as a job but keeps its name. With more than one at work, guessing would be wrong.
+      const asked = [...[...this.turns.values()].map((t) => t.text), ...(this.jobs?.open() ?? []).filter((j) => j.loose).map((j) => j.request)];
+      return /^(jini|helper:)/.test(actor) && asked.length === 1 ? asked[0] : undefined;
     };
     u.can('file', undoFile);
     u.can('setting', (d) => {
@@ -1714,11 +1716,18 @@ export class Jini extends EventEmitter {
     return all.length;
   }
 
+  /** Stopped with a button. The chat says so, or its last words would stay "On it." */
+  stopJobs(ids: string[]): number {
+    const stopped = ids.filter((id) => this.jobs.stop(id)).map((id) => this.jobs.get(id)!);
+    for (const chat of new Set(stopped.map((j) => j.sessionId))) if (chat && this.sessions.get(chat)) this.tell(chat, newsText(stopped.filter((j) => j.sessionId === chat)), undefined, true);
+    return stopped.length;
+  }
+
   /** The big red button: every answer, job, agent and screen step ends now. Reminders stay. */
   stopEverything(): { turns: number; jobs: number } {
     const turns = this.turns.size;
     this.cancelTurn();
-    const jobs = this.jobs.open().filter((j) => this.jobs.stop(j.id)).length;
+    const jobs = this.stopJobs(this.jobs.open().map((j) => j.id));
     this.coders.stopAll();
     this.workforce.queue.cancelAll();
     this.own.close();

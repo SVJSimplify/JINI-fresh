@@ -136,7 +136,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
     // Work in the background and its plans.
     'jobs.list': (p) => jini.jobs.list(typeof p.sessionId === 'string' ? p.sessionId : undefined).filter((j) => j.state !== 'stopped' || j.steps.length > 0),
-    'jobs.stop': (p) => jini.jobs.stop(need(p.id, 'id')),
+    'jobs.stop': (p) => jini.stopJobs([need(p.id, 'id')]) > 0,
     'jobs.tell': (p) => jini.tellJob(need(p.id, 'id'), need(p.text, 'text')),
     // Set while the person types or speaks, so news waits for a pause.
     // Getting ready: a language model, and everything else Jini can use.

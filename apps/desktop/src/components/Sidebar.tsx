@@ -121,7 +121,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         }}
       />
       <div className="side-scroll">
-        <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}</div>
+        <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id || above(at)?.id === p.id} />)}</div>
         {tabs.length > 0 && <h2>My tabs</h2>}
         <div className="side-group">
           {tabs.map((t) => (
@@ -160,7 +160,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
       </AnimatePresence>
       <div className="side-group side-foot">
-        <NavRow p={SETTINGS} on={at === SETTINGS.id || (!!above(at) && !at.startsWith("ext:"))} />
+        <NavRow p={SETTINGS} on={at === SETTINGS.id || (!!above(at) && above(at)?.id !== "home" && !at.startsWith("ext:"))} />
         {status !== "connected" && (
           <button className="side-status" onClick={() => go("advanced")}>
             <Dot tone={status === "connecting" ? "warn" : "bad"}>{status === "connecting" ? "Starting up" : statusLabel[status]}</Dot>

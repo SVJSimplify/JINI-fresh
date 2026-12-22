@@ -49,9 +49,9 @@ export function Brain({ first, onDone }: { first?: boolean; onDone?: () => void 
 
   const free = (
     <p className="brain-note">
-      Free needs no account. What you write goes to a free service, which may keep it and allows a limited amount each hour.{" "}
+      Free needs no account. What you write goes to Kilo, a free service that may keep and use it and allows a limited amount each hour. It is for adults, and starting means you accept{" "}
       <button type="button" className="link" onClick={() => open(TERMS)}>
-        Its terms
+        its terms
       </button>
     </p>
   );

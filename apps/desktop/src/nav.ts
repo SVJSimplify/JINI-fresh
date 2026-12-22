@@ -35,13 +35,15 @@ export const DEEPER: Place[] = [
 ];
 export const ALL: Place[] = [...EVERYDAY, SETTINGS, ...LOOK_BACK, ADVANCED, ...DEEPER];
 
-/** The screen one step up, for the way back. */
-export const above = (id: string): Place | undefined => (LOOK_BACK.some((p) => p.id === id) || id === ADVANCED.id ? SETTINGS : DEEPER.some((p) => p.id === id) || id.startsWith("ext:") ? ADVANCED : undefined);
+/** The screen one step up, for the way back. What was opened from the chat leads back to the chat. */
+export const above = (id: string): Place | undefined => (id === at && from === "home" && LOOK_BACK.some((p) => p.id === id) ? EVERYDAY[0] : LOOK_BACK.some((p) => p.id === id) || id === ADVANCED.id ? SETTINGS : DEEPER.some((p) => p.id === id) || id.startsWith("ext:") ? ADVANCED : undefined);
 
 let at = "home";
+let from = "";
 const subs = new Set<() => void>();
 
 export function go(id: string) {
+  if (id !== at) from = at;
   at = id;
   subs.forEach((f) => f());
 }

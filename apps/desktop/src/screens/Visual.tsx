@@ -13,7 +13,7 @@ import { toolWords } from "../words";
 const TONE: Record<JobStep["state"], Tone> = { done: "ok", doing: "live", failed: "bad", todo: "off", skipped: "off" };
 const JOB_TONE: Record<Job["state"], Tone> = { working: "live", waiting: "warn", done: "ok", partly: "warn", failed: "bad", stopped: "off" };
 const COL = 252;
-const ROW = 112;
+const ROW = 128;
 
 type StepNode = Node<{ step?: JobStep; job: Job; on: boolean }, "plan">;
 
