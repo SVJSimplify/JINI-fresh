@@ -37,8 +37,8 @@ import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './se
 import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
 import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
-import type { LanguageModel } from 'ai';
-import { PermissionBroker, type Approver } from './permissions.js';
+import { generateText, type LanguageModel } from 'ai';
+import { PermissionBroker, type Approver, wordsMayAnswer } from './permissions.js';
 import { AutomationScheduler, describeSchedule } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
 import { PluginManager } from './plugins.js';
@@ -50,6 +50,8 @@ import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
+import { Speech } from './speech/index.js';
+import { Talk, type TalkDeps } from './speech/talk.js';
 import { spoken } from './voice.js';
 import { corrects, Experience, preferenceIn, preferenceText, PREFERS, record, repeats, sameScope } from './experience.js';
 import { Files } from './files.js';
@@ -59,7 +61,7 @@ import { hashOf, undoFile, UndoLog } from './undo.js';
 import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
-import { Live, type LiveAnswer } from './live.js';
+import { Live, type LiveAnswer, type LiveCheck } from './live.js';
 import { Terminal } from './terminal.js';
 import { Connector } from './connect.js';
 import type { Pass } from './mcp-auth.js';
@@ -234,6 +236,10 @@ export class Jini extends EventEmitter {
   readonly live: Live;
   /** Commands on this PC. */
   readonly terminal: Terminal;
+  readonly speech: Speech;
+  readonly talk: Talk;
+  /** Where spoken sound and what was heard go: the window that has the microphone. */
+  voiceOut?: { emit: TalkDeps['emit']; play: TalkDeps['play'] };
   readonly undo: UndoLog;
   /** The browser Windows opens links in. */
   private usualBrowser?: BrowserName;
@@ -376,6 +382,19 @@ export class Jini extends EventEmitter {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
+    this.speech = new Speech({ dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => this.talk.heard(m) });
+    this.talk = new Talk({
+      speech: this.speech,
+      handle: (text, sessionId, note) => {
+        this.notes.set(sessionId, note);
+        return this.handle(text, { sessionId });
+      },
+      cancel: (id) => void this.cancelTurn(id),
+      answer: (text) => this.broker.answerInWords(text),
+      emit: (e) => this.voiceOut?.emit(e),
+      play: (id, pcm, rate) => this.voiceOut?.play(id, pcm, rate),
+      voice: () => this.voiceStyle()
+    });
     this.terminal = new Terminal({
       env: this.env,
       broker: this.broker,
@@ -511,10 +530,19 @@ export class Jini extends EventEmitter {
         this.tell(chat, did, undefined, false, steps);
       },
       doing: (tool, args) => this.emitEvent({ type: 'live.step', tool, args }),
-      think: async (text, note) => {
+      think: async (text, note, check) => {
         const chat = this.liveChat();
         this.notes.set(chat, note);
-        return this.handle(text, { sessionId: chat });
+        this.checks.set(chat, check);
+        try {
+          return await this.handle(text, { sessionId: chat });
+        } finally {
+          if (this.checks.get(chat) === check) this.checks.delete(chat);
+        }
+      },
+      judge: async (prompt, signal) => {
+        const model = await this.agentModel();
+        return model ? (await generateText({ model, prompt, abortSignal: AbortSignal.any([signal, AbortSignal.timeout(20000)]), maxOutputTokens: 1200 })).text : '';
       }
     });
     if (this.own.which()) this.tools.registerAll(this.own.tools());
@@ -623,6 +651,8 @@ export class Jini extends EventEmitter {
 
   private readonly notes = new Map<string, string>();
   /** Goes with one message to the model and is not kept. */
+  /** Looks whether what was asked through the live bar is really done. */
+  private readonly checks = new Map<string, LiveCheck>();
   private takeNote(sessionId?: string): string {
     const n = (sessionId && this.notes.get(sessionId)) || '';
     if (sessionId) this.notes.delete(sessionId);
@@ -802,6 +832,28 @@ export class Jini extends EventEmitter {
 
   emitEvent(e: JiniEvent): void {
     this.emit('event', e);
+    if (this.talk?.talking()) this.alsoSay(e);
+  }
+
+  /** In a spoken conversation, what appears in the chat is also said. */
+  private alsoSay(e: JiniEvent): void {
+    if (e.type === 'turn.started') this.talk.begun(e.sessionId, e.goalId);
+    else if (e.type === 'message.delta') this.talk.delta(e.goalId, e.text);
+    else if (e.type === 'step.started') this.talk.step(e.goalId);
+    else if (e.type === 'message' && e.news) this.talk.news(e.sessionId, e.spoken ?? e.text);
+    else if (e.type === 'permission.requested') {
+      const what = spoken(e.request.action.description.split('\n')[0]!.replace(/[{}]/g, ''), 160).replace(/[.?!:\s]+$/, '');
+      this.talk.question(wordsMayAnswer(e.request) ? `I need your OK. ${what}. Shall I?` : `I need your OK on the screen. ${what}.`);
+    }
+  }
+
+  voiceStyle(): { sid: number; speed: number } {
+    const v = this.store.getSetting<{ sid?: number; speed?: number }>('voice.style') ?? {};
+    return { sid: Math.min(9, Math.max(0, Math.round(v.sid ?? 0))), speed: Math.min(1.5, Math.max(0.7, v.speed ?? 1.05)) };
+  }
+  setVoiceStyle(v: { sid?: number; speed?: number }): { sid: number; speed: number } {
+    this.store.setSetting('voice.style', { ...this.voiceStyle(), ...v });
+    return this.voiceStyle();
   }
 
   onEvent(fn: (e: JiniEvent) => void): () => void {
@@ -860,6 +912,7 @@ export class Jini extends EventEmitter {
     this.newsTimers.clear();
     this.coders.stopAll();
     this.terminal.stopAll();
+    this.speech.close();
     this.own.close();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
@@ -1559,6 +1612,7 @@ export class Jini extends EventEmitter {
     /** Set while this turn uses the screen, so work in the background waits for it. */
     const screens: (() => void)[] = [];
     const mode = this.agentMode();
+    const check = session && this.checks.get(session.id);
     const prompt = await this.plugins.runHooks('UserPromptSubmit', { prompt: text, session_id: session?.id });
     if (prompt.blocked) {
       reply = `A plugin stopped this message: ${prompt.reason}`;
@@ -1581,7 +1635,7 @@ export class Jini extends EventEmitter {
         // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
         text: `${text}\n\n(Now: ${nowText()})${this.fabric.forMessage(text, page.ids, session?.id)}${this.takeNote(session?.id)}`,
         maxSteps: MAX_STEPS,
-        secondLook: (reply: string, done: ToolOutcome[]) => gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))),
+        secondLook: (reply: string, done: ToolOutcome[], round: number) => (round === 0 ? gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))) : undefined) ?? (check ? check(reply, done, round) : undefined),
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
         system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,

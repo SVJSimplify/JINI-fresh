@@ -7,6 +7,8 @@ import { client } from "../api";
 import { Brain, modelName, type Service } from "../components/Brain";
 import { Dot, Offline, Page, Rows, RowText, Section } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
+import * as voice from "../voice";
+import { VoiceSetup } from "../components/Voice";
 import { ADVANCED, LOOK_BACK } from "../nav";
 import { toolWords } from "../words";
 import { Links } from "./Advanced";
@@ -19,6 +21,7 @@ export function Settings() {
         <>
           <Thinks />
           <You />
+          <Speaks />
           <Asking />
           <Allowed />
           <ScreenControl />
@@ -123,6 +126,43 @@ function You() {
         <TextInput label="What should Jini call you?" value={name} onChange={setName} placeholder="Leave empty for no name" width="100%" />
         <Button label="Save" type="submit" isDisabled={!changed} />
       </form>
+    </Section>
+  );
+}
+
+const VOICES = ["Ada", "Bela", "Cora", "Devi", "Esha", "Farhan", "Gabe", "Hari", "Ian", "Jon"];
+
+/** Jini's own ears and voice. */
+function Speaks() {
+  const v = voice.useVoice();
+  useEffect(() => void voice.look().catch(() => undefined), []);
+  const s = v.setup;
+  if (!s) return null;
+  const sid = s.style?.sid ?? 0;
+  const speed = s.style?.speed ?? 1.05;
+  const hear = (style: { sid?: number; speed?: number }) => void voice.setStyle(style).then(() => voice.aloud("Hi, this is how I sound."));
+  return (
+    <Section title="Voice" about="Talk with Jini, or dictate. It is recognised on this PC, and no sound is sent anywhere" actions={s.state === "ready" ? <Dot tone="ok">Ready</Dot> : s.state !== "getting" ? <Button label="Set up" size="sm" onClick={() => voice.askSetup("aloud")} /> : undefined}>
+      {s.state === "ready" ? (
+        <div className="stack">
+          <div className="chips" role="radiogroup" aria-label="Voice">
+            {VOICES.map((n, i) => (
+              <button key={n} role="radio" aria-checked={i === sid} onClick={() => hear({ sid: i })}>
+                {n}
+              </button>
+            ))}
+          </div>
+          <SegmentedControl label="Speed" value={speed < 0.98 ? "slow" : speed > 1.12 ? "fast" : "normal"} onChange={(x) => hear({ speed: x === "slow" ? 0.9 : x === "fast" ? 1.25 : 1.05 })}>
+            <SegmentedControlItem value="slow" label="Slower" />
+            <SegmentedControlItem value="normal" label="Normal" />
+            <SegmentedControlItem value="fast" label="Faster" />
+          </SegmentedControl>
+          <p className="hush">Jini understands English best for now</p>
+        </div>
+      ) : (
+        <p className="hush">{s.state === "getting" ? `${s.what}, ${Math.round((s.progress ?? 0) * 100)}%` : (s.error ?? `One download of ${s.megabytes} MB. After that it works without internet`)}</p>
+      )}
+      <VoiceSetup onReady={() => undefined} />
     </Section>
   );
 }

@@ -1,3 +1,4 @@
+import type { SpeechStatus } from './speech/index.js';
 import type { InstalledCapability } from './capabilities.js';
 import type { Job } from './jobs.js';
 import type { Run } from './runs.js';
@@ -162,6 +163,8 @@ export type JiniEvent =
   /** What a running command prints. */
   | { type: 'step.output'; sessionId?: string; callId: string; text: string }
   | { type: 'commands.changed' }
+  /** Jini's own ears and voice: whether they are set up. */
+  | { type: 'voice.status'; status: SpeechStatus }
   | { type: 'message.delta'; goalId: string; sessionId?: string; text: string }
   | { type: 'turn.started'; goalId: string; sessionId: string; text: string }
   | { type: 'turn.finished'; goalId: string; sessionId: string }

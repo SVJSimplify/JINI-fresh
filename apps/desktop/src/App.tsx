@@ -129,7 +129,7 @@ export function App() {
   return (
     <div className={`shell${slim ? " shell-slim" : ""}`}>
       <button className="side-flip" onClick={() => setSlim(!slim)} title={`${slim ? "Show" : "Hide"} the sidebar (Ctrl B)`} aria-label={slim ? "Show the sidebar" : "Hide the sidebar"}>
-        <PanelLeft size={16} strokeWidth={1.7} aria-hidden />
+        <PanelLeft size={18} strokeWidth={1.7} aria-hidden />
       </button>
       <Sidebar onSearch={() => setFind(true)} />
       <main className="stage">

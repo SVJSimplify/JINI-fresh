@@ -60,7 +60,6 @@ export type RpcMethod =
   | "permission.respond"
   | "live.do"
   | "live.stop"
-  | "live.dictate"
   | "system.stats"
   | "browser.status"
   | "browser.run"
@@ -101,7 +100,8 @@ export type RpcMethod =
   | "freefall.set"
   | "freefall.pointer"
   | "commands.running"
-  | "commands.stop";
+  | "commands.stop"
+  | "voice.status" | "voice.install" | "voice.cancel" | "voice.warm" | "voice.style" | "voice.start" | "voice.stop" | "voice.commit" | "voice.playing" | "voice.say" | "voice.hush";
 
 export interface SessionInfo {
   id: string;
@@ -376,6 +376,7 @@ export class JiniClient {
   private pending = new Map<string, Pending>();
   private listeners = new Set<(s: ConnStatus) => void>();
   private events = new Set<(e: PushEvent) => void>();
+  private sounds = new Set<(d: ArrayBuffer) => void>();
   private retry = 0;
   private timer: number | null = null;
   private stopped = true;
@@ -395,6 +396,18 @@ export class JiniClient {
     return () => {
       this.events.delete(fn);
     };
+  }
+
+  /** Jini's voice, as it is made. */
+  onSound(fn: (d: ArrayBuffer) => void) {
+    this.sounds.add(fn);
+    return () => {
+      this.sounds.delete(fn);
+    };
+  }
+  /** What the microphone hears. Dropped rather than piled up when the line is slow. */
+  sendSound(d: ArrayBuffer) {
+    if (this.ws?.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 256000) this.ws.send(d);
   }
 
   private set(s: ConnStatus) {
@@ -444,6 +457,7 @@ export class JiniClient {
       return;
     }
     this.ws = w;
+    w.binaryType = "arraybuffer";
     // An open socket only means something is listening. Connected means the token was accepted.
     w.onopen = () => {
       this.pending.set(AUTH, {
@@ -457,6 +471,7 @@ export class JiniClient {
       w.send(JSON.stringify({ id: AUTH, method: "auth", params: { token: this.token } }));
     };
     w.onmessage = (m) => {
+      if (m.data instanceof ArrayBuffer) return this.sounds.forEach((f) => f(m.data as ArrayBuffer));
       let d: unknown;
       try {
         d = JSON.parse(String(m.data));

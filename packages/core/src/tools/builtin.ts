@@ -96,7 +96,8 @@ const SEARCH_SITES = {
   youtube: (q: string) => `https://www.youtube.com/results?search_query=${q}`,
   bing: (q: string) => `https://www.bing.com/search?q=${q}`,
   duckduckgo: (q: string) => `https://duckduckgo.com/?q=${q}`,
-  github: (q: string) => `https://github.com/search?q=${q}`,
+  github: (q: string) => `https://github.com/search?type=repositories&q=${q}`,
+  amazon: (q: string) => `https://www.amazon.in/s?k=${q}`,
   maps: (q: string) => `https://www.google.com/maps/search/${q}`,
   wikipedia: (q: string) => `https://en.wikipedia.org/w/index.php?search=${q}`
 } as const;

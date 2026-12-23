@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { Theme } from "@astryxdesign/core/theme";
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import "@fontsource-variable/instrument-sans";
+import "@fontsource-variable/source-serif-4";
+import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@astryxdesign/core/reset.css";
 import "@astryxdesign/core/astryx.css";

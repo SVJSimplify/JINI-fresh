@@ -1,0 +1,277 @@
+import { useSyncExternalStore } from "react";
+import { client, type PushEvent } from "./api";
+import { plain } from "./hooks";
+
+/**
+ * The window's half of Jini's voice: the microphone, the speaker, and what is going on, for the screens that
+ * show it. Recognising and speaking happen in the core, on this PC.
+ */
+export type VoiceState = "off" | "waking" | "listening" | "hearing" | "thinking" | "speaking";
+export type VoiceMode = "dictate" | "talk";
+export interface VoiceSetup {
+  state: "missing" | "getting" | "ready" | "failed";
+  progress?: number;
+  what?: string;
+  error?: string;
+  megabytes: number;
+  loaded: boolean;
+  style?: { sid: number; speed: number };
+}
+interface Voice {
+  state: VoiceState;
+  mode: VoiceMode;
+  /** What has been understood of the sentence being spoken. */
+  heard: string;
+  /** What Jini is saying. */
+  saying: string;
+  muted: boolean;
+  error: string;
+  setup: VoiceSetup | null;
+  /** The setup is open, because someone wants to speak. */
+  asking: VoiceMode | "aloud" | "";
+}
+
+let v: Voice = { state: "off", mode: "dictate", heard: "", saying: "", muted: false, error: "", setup: null, asking: "" };
+const watchers = new Set<() => void>();
+const set = (p: Partial<Voice>) => {
+  v = { ...v, ...p };
+  watchers.forEach((f) => f());
+};
+export const useVoice = () => useSyncExternalStore((f) => (watchers.add(f), () => watchers.delete(f)), () => v);
+export const voice = () => v;
+export const askSetup = (asking: Voice["asking"]) => set({ asking });
+export const clearError = () => set({ error: "" });
+
+/** Loudness changes many times a second. Drawings read it themselves instead of drawing the page again. */
+export const loud = { in: 0, out: 0 };
+
+/** Called with every finished sentence while dictating. */
+let onWords: ((text: string) => void) | undefined;
+
+// ------------------------------------------------------------------ microphone
+
+let mic: { ctx: AudioContext; stream: MediaStream; node: AudioWorkletNode } | undefined;
+
+async function openMic(): Promise<void> {
+  closeMic();
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This window cannot use a microphone.");
+  // Echo cancelling keeps Jini from hearing itself, the automatic gain helps with soft speech.
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  try {
+    await ctx.audioWorklet.addModule("/mic.js");
+    const node = new AudioWorkletNode(ctx, "mic", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+      if (!v.muted) client.sendSound(e.data);
+    };
+    ctx.createMediaStreamSource(stream).connect(node);
+    // Without an output some systems never run the node. It is silent.
+    node.connect(ctx.destination);
+    // Pulled out, or taken away in the settings of Windows.
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+      set({ error: "The microphone was unplugged or switched off." });
+      stop();
+    });
+    mic = { ctx, stream, node };
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx.close();
+    throw e;
+  }
+}
+function closeMic(): void {
+  mic?.stream.getTracks().forEach((t) => t.stop());
+  void mic?.ctx.close();
+  mic = undefined;
+  loud.in = 0;
+}
+
+const micTrouble = (e: unknown): string => {
+  const n = (e as DOMException)?.name;
+  if (n === "NotAllowedError") return "Windows did not allow the microphone. Turn it on in Settings, Privacy, Microphone, then try again.";
+  if (n === "NotFoundError") return "I found no microphone on this PC.";
+  if (n === "NotReadableError") return "Another program is using the microphone.";
+  return plain(e);
+};
+
+// ------------------------------------------------------------------ speaker
+
+let out: { ctx: AudioContext; gain: GainNode; meter: AnalyserNode } | undefined;
+let until = 0;
+let sources: AudioBufferSourceNode[] = [];
+let quietAt: number | undefined;
+/** Sentences by their number, so the caption follows the sound. */
+const words = new Map<number, string>();
+
+function speaker() {
+  if (!out) {
+    const ctx = new AudioContext();
+    const gain = ctx.createGain();
+    const meter = ctx.createAnalyser();
+    meter.fftSize = 512;
+    gain.connect(meter).connect(ctx.destination);
+    out = { ctx, gain, meter };
+    const buf = new Float32Array(meter.fftSize);
+    const look = () => {
+      if (sources.length) {
+        meter.getFloatTimeDomainData(buf);
+        let s = 0;
+        for (const x of buf) s += x * x;
+        loud.out = Math.min(1, Math.sqrt(s / buf.length) * 5);
+      } else loud.out = 0;
+      requestAnimationFrame(look);
+    };
+    look();
+  }
+  void out.ctx.resume();
+  return out;
+}
+
+function play(data: ArrayBuffer): void {
+  const head = new DataView(data);
+  const id = head.getUint32(0, true);
+  const rate = head.getUint32(4, true);
+  const pcm = new Int16Array(data.slice(8));
+  if (!pcm.length) return;
+  const { ctx, gain } = speaker();
+  const buf = ctx.createBuffer(1, pcm.length, rate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i]! / 32768;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(gain);
+  const at = Math.max(ctx.currentTime + 0.03, until);
+  const first = !sources.length;
+  src.start(at);
+  until = at + buf.duration;
+  sources.push(src);
+  window.setTimeout(() => sources.includes(src) && set({ saying: words.get(id) ?? "" }), (at - ctx.currentTime) * 1000);
+  if (first) {
+    window.clearTimeout(quietAt);
+    void client.call("voice.playing", { on: true }).catch(() => undefined);
+  }
+  src.onended = () => {
+    sources = sources.filter((s) => s !== src);
+    words.delete(id);
+    if (!sources.length) quietAt = window.setTimeout(quiet, 120);
+  };
+}
+function quiet(): void {
+  if (sources.length) return;
+  set({ saying: "" });
+  void client.call("voice.playing", { on: false }).catch(() => undefined);
+}
+/** Fades out in a blink instead of cutting off with a click. */
+function silence(): void {
+  if (!out || !sources.length) return;
+  const { ctx, gain } = out;
+  const now = sources;
+  sources = [];
+  gain.gain.cancelScheduledValues(ctx.currentTime);
+  gain.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+  window.setTimeout(() => {
+    now.forEach((s) => {
+      s.onended = null;
+      try {
+        s.stop();
+      } catch {
+        /* it has ended by itself */
+      }
+    });
+    until = 0;
+    gain.gain.cancelScheduledValues(ctx.currentTime);
+    gain.gain.setValueAtTime(1, ctx.currentTime);
+  }, 90);
+  words.clear();
+  quiet();
+}
+
+// ------------------------------------------------------------------ what the core says
+
+client.onSound(play);
+client.onEvent((e: PushEvent) => {
+  if (e.type === "voice.state") set({ state: e.state as VoiceState, ...(e.state === "listening" || e.state === "off" ? { heard: "" } : {}) });
+  else if (e.type === "voice.heard") {
+    set({ heard: String(e.text ?? "") });
+    if (e.final && e.text && v.mode === "dictate") onWords?.(String(e.text));
+  } else if (e.type === "voice.level") loud.in = Number(e.v) || 0;
+  else if (e.type === "voice.saying") words.set(Number(e.id), String(e.text));
+  else if (e.type === "voice.hush") silence();
+  else if (e.type === "voice.duck" && out) out.gain.gain.setTargetAtTime(e.on ? 0.25 : 1, out.ctx.currentTime, 0.05);
+  else if (e.type === "voice.status") set({ setup: { ...v.setup, ...(e.status as VoiceSetup) } });
+  else if (e.type === "voice.error") set({ error: String(e.message) });
+});
+client.onStatus((s) => {
+  if (s === "connected") void look();
+  else if (v.state !== "off") {
+    closeMic();
+    silence();
+    set({ state: "off" });
+  }
+});
+
+export async function look(): Promise<VoiceSetup> {
+  const setup = await client.call<VoiceSetup>("voice.status");
+  set({ setup });
+  return setup;
+}
+export const install = () => client.call("voice.install").then(look);
+export const cancelInstall = () => client.call("voice.cancel").then(look);
+export const setStyle = async (style: { sid?: number; speed?: number }) => {
+  await client.call("voice.style", style);
+  await look();
+};
+
+/** Starts to listen. False when the voice still has to be set up: that opens then. */
+export async function start(mode: VoiceMode, sessionId?: string, words?: (text: string) => void): Promise<boolean> {
+  if ((v.setup ?? (await look())).state !== "ready") {
+    set({ asking: mode });
+    void look();
+    return false;
+  }
+  onWords = words;
+  set({ mode, state: "waking", heard: "", saying: "", error: "", muted: false });
+  try {
+    speaker();
+    await openMic();
+    await client.call("voice.start", { mode, ...(sessionId ? { sessionId } : {}) }, 100000);
+    if (v.state === "waking") set({ state: "listening" });
+    return true;
+  } catch (e) {
+    closeMic();
+    void client.call("voice.stop").catch(() => undefined);
+    set({ state: "off", error: micTrouble(e) });
+    return false;
+  }
+}
+export function stop(): void {
+  closeMic();
+  silence();
+  onWords = undefined;
+  if (v.state !== "off") {
+    set({ state: "off", heard: "", saying: "" });
+    void client.call("voice.stop").catch(() => undefined);
+  }
+}
+/** Takes what has been said so far as finished. */
+export const commit = () => client.call("voice.commit").catch(() => undefined);
+export const mute = (on: boolean) => set({ muted: on });
+export const interrupt = () => void client.call("voice.hush").catch(() => undefined);
+
+let warmed = 0;
+/** Called when a hand moves towards the button, so the voice is awake when it gets there. */
+export function warm(): void {
+  if (v.setup?.state !== "ready" || Date.now() - warmed < 60000) return;
+  warmed = Date.now();
+  void client.call("voice.warm", undefined, 100000).catch(() => undefined);
+}
+
+let reading = 0;
+/** Reads something aloud. Asking again stops it. */
+export async function aloud(text: string): Promise<void> {
+  if ((v.setup ?? (await look())).state !== "ready") return set({ asking: "aloud" });
+  const mine = ++reading;
+  interrupt();
+  speaker();
+  await client.call("voice.say", { text }, 100000).catch((e: unknown) => mine === reading && set({ error: plain(e) }));
+}

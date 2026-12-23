@@ -19,6 +19,14 @@ Every answer carries its steps: what Jini thought, each command, click and page,
 
 Looking around happens at once. Commands that change something, sending, deleting, installing and the like are asked about. "Always allow" says exactly what it covers ("commands that start with npm install", "clicking Send in WhatsApp") and is kept under Settings, where it can be taken back. Paying, passwords and security are asked about every time, and commands that only destroy are refused.
 
+## Talking with Jini
+
+Press the wave button next to the message box and talk. Jini hears soft speech, waits while you think, answers out loud while it is still writing, and stops the moment you talk over it. The microphone button next to it only writes down what you say. Bigger work goes on in the background while you keep talking.
+
+The first time it downloads two open models (about 612 MB). After that speech is recognised and spoken on your PC, and no sound leaves it. What you said goes to your language model as text, like a typed message. Choose the voice and its speed in Settings.
+
+In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
+
 ## Live control
 
 `Ctrl Alt J` opens a small bar over your other windows. Say what to do in the app underneath: "scroll down", "click Save", "open Spotify", or anything longer. Plain commands happen at once, without a language model. The rest goes to the model together with the text of the app in front, never a picture. Jini's own pointer glides to what it uses, and your mouse stays yours. "Switch to Spotify", "switch back", "put Edge and Notepad side by side" and "minimize this" work too. Escape stops, Escape twice closes. It asks before sending, paying or deleting, like everywhere else.
