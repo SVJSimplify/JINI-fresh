@@ -112,13 +112,14 @@ const HAS_VERB = new RegExp(`^(${NAME}) (?:who )?(${VERB}) (.+)$`, 'u');
 const PLACE: Record<string, string> = { workplace: 'works at', employer: 'works at', company: 'works at', home: 'lives in', city: 'lives in', location: 'lives in', job: 'works as', birthday: 'birthday' };
 const REL_ONLY = new RegExp(`^(?:has (?:an? )?)?(${REL})(?:'s name| is| named| is named| called| name)*$`, 'i');
 
+const you = (x: string) => /^(the )?(user|me|i|myself)$/i.test(x.trim());
+
 /**
  * Models write the same fact in many ways: "user's sister" lives in Pune, brother = "Arjun works at Infosys",
  * "has brother named". Here they become what they mean, so each fact stands with the person it is about.
  */
 export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: string): [string, string, string][] {
   const bare = (x: string) => x.replace(new RegExp(`\\s*\\((?:the |my |user'?s? |your )*(?:${REL})\\)$`, 'i'), '').trim();
-  const you = (x: string) => /^(the )?(user|me|i|myself)$/i.test(x.trim());
   const who = (rel: string) => memory.list().find((f) => you(f.subject) && f.predicate.toLowerCase() === rel.toLowerCase())?.object;
   let [s, p, o] = [bare(s0), p0.replace(/_+/g, ' ').trim(), bare(o0)];
   // "Arjun is brother of user: works at Infosys" says two things.
@@ -127,6 +128,9 @@ export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: strin
     const said = new RegExp(`^(${VERB}) (.+)$`, 'u').exec(o);
     return [['user', (kin[1] ?? kin[2])!.toLowerCase(), s], ...(said ? [[s, said[1]!, said[2]!] as [string, string, string]] : [])];
   }
+  // "sister Meera" lives in Pune: she is the sister, and Pune belongs to her.
+  const both = new RegExp(`^(?:the |my |user'?s )?(${REL}),? (\\p{Lu}.*)$`, 'u').exec(s);
+  if (both) return [['user', both[1]!.toLowerCase(), both[2]!], ...(you(o) ? [] : [[both[2]!, p, o] as [string, string, string]])];
   const mine = new RegExp(`^(?:(?:the )?user'?s?|my|your)? ?(${REL})$`, 'i').exec(s);
   if (mine) {
     const known = who(mine[1]!);
@@ -143,6 +147,20 @@ export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: strin
   }
   const two = you(s) && new RegExp(`^(${REL})$`, 'i').test(p) ? HAS_VERB.exec(o) : null;
   return two ? [[s, p, two[1]!], [two[1]!, two[2]!, two[3]!]] : [[s, p, o]];
+}
+
+/** Facts saved by an older version are put right once, so the map shows them with the right person. */
+export function tidyFacts(memory: MemoryGraph): number {
+  let n = 0;
+  // Who belongs to the user comes first, because the others lean on it.
+  for (const f of memory.list().sort((a, b) => Number(you(b.subject)) - Number(you(a.subject)))) {
+    const made = cleanFact(memory, f.subject, f.predicate, f.object);
+    if (made.length === 1 && made[0]!.join('|').toLowerCase() === [f.subject, f.predicate, f.object].join('|').toLowerCase()) continue;
+    memory.forgetOne(f.id);
+    for (const [s, p, o] of made) memory.remember(s, p, o, f.layer, true, f.words);
+    n++;
+  }
+  return n;
 }
 
 /** Not about real life, or not a statement. */

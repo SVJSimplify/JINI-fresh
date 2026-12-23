@@ -192,7 +192,7 @@ describe('work in the background', () => {
   it('after a restart: looking is done again, a step that may have changed something asks first', async () => {
     const db = join(mkdtempSync(join(tmpdir(), 'jini-re-')), 'j.db');
     const hang = (tool: Out) => async (who: Who, a: Ask, n: number): Promise<Out> => (who === 'step' ? (n === 1 ? tool : new Promise<never>(() => undefined)) : normal(who, a, n));
-    for (const [tool, state] of [[{ tool: 'recall', args: { query: 'flights' } }, 'done'], [{ tool: 'remember', args: { subject: 'user', predicate: 'likes', object: 'tea' } }, 'waiting']] as const) {
+    for (const [tool, state] of [[{ tool: 'recall', args: { query: 'flights' } }, 'done'], [{ tool: 'remember', args: { subject: 'user', predicate: 'likes', object: 'tea' } }, 'done'], [{ tool: 'schedule_task', args: { task: 'Water the plants', schedule: { kind: 'daily', hour: 9, minute: 0 }, notify_only: true } }, 'waiting']] as const) {
       const t = setup(hang(tool), { dbPath: db });
       await t.j.handle(BIG);
       await expect.poll(() => t.j.jobs.open()[0]!.steps[0]!.tools[0]?.status).toBe('ok');

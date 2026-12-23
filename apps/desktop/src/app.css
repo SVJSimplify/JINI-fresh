@@ -534,3 +534,4 @@ html.is-live, .is-live body { background: transparent; }
 .side-live { margin-top: 2px; }
 .side-live > span { flex: 1 0 auto; }
 .side-live kbd { overflow: hidden; margin-left: auto; white-space: nowrap; text-overflow: ellipsis; color: var(--quiet); font-size: 11px; }
+@media (max-width: 1150px) { .side-live kbd { display: none; } }
