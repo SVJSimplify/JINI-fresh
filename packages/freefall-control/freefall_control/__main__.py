@@ -13,7 +13,13 @@ import traceback
 def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("--hide-pid", type=int, action="append", default=[], help="programs never to read or touch, such as Jini itself")
+    a.add_argument("--unpack", nargs=2, metavar=("FILE", "FOLDER"), help="unpack a .tar.bz2, which not every Windows can, and end")
     args = a.parse_args()
+    if args.unpack:
+        from .unpack import unpack
+
+        unpack(*args.unpack, say=lambda part: print(f"{part:.2f}", flush=True))
+        return
     out, lock = sys.stdout.buffer, threading.Lock()
 
     def say(o: dict) -> None:

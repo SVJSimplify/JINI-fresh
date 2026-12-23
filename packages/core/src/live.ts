@@ -47,6 +47,8 @@ const SITES: Record<string, string> = { youtube: 'youtube.com', gmail: 'mail.goo
 const WHERE = 'google maps|google|youtube|github|amazon|maps|wikipedia';
 /** "A repo" or "it" names nothing that could be searched for. */
 const NAMELESS = /^(?:(?:a|an|any|some|the|my|this|that|it|them|one)(?: (?:repo(?:sitory)?|file|page|site|website|video|song|thing|app|one|project|document|folder))?|something|anything)$/i;
+/** "Search for a repo and open it" says what to do, but not with which one. A guess would only be a random click. */
+const WHICH = /^(?:search|look|find)(?: (?:up|for))* (?:me )?(?:an?|some|any) (repo(?:sitory)?|file|page|website|site|video|song|project|document|folder|article)(?: (?:on|in) (?:github|youtube|google|the web|my browser))?(?:,? (?:and|then)\b.*)?$/i;
 const POLITE = /^(?:(?:hey |ok |okay )?jini[, ]+)?(?:(?:please|now|then|and|ok|okay|can you|could you|would you)[, ]+)*/i;
 
 const press = (keys: string): Move => ({ tool: 'use_app', args: { steps: [{ do: 'keys', keys }] } });
@@ -155,6 +157,12 @@ export class Live {
     const t0 = Date.now();
     if (!this.d.on()) return { say: 'Using apps is switched off. Turn it on under What Jini can use.', by: 'jini', ok: false, ms: 0, stay: true };
     const ctx: ToolCtx = { signal, actor: 'jini', origin: 'user', sessionId, quick: true };
+    const which = WHICH.exec(said.trim().replace(POLITE, '').replace(/[.!?\s]+$/, ''))?.[1]?.toLowerCase();
+    if (which) {
+      const say = `Which ${which} should I look for?`;
+      this.d.keep(said, say, []);
+      return { say, by: 'jini', ok: true, ms: Date.now() - t0, stay: true };
+    }
     const plan = moves(said, this.d.isApp);
     if (plan) {
       const did: string[] = [];

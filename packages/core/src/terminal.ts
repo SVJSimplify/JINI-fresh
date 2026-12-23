@@ -106,6 +106,9 @@ const PLACES = /\$env:(userprofile|homepath|temp|tmp|public|onedrive|appdata|loc
 /** Does the whole command only look? When in doubt, no. */
 export function onlyShows(said: string, shell: Shell = 'powershell'): boolean {
   const command = withoutQuietRedirects(said, shell).replace(PLACES, 'place');
+  // PowerShell called from PowerShell does what stands between the quotes.
+  const inner = /^powershell(?:\.exe)?(?:\s+-(?:noprofile|nologo|noninteractive))*\s+-(?:command|c)\s+(?:"([^"$`]*)"|'([^'$`]*)')$/i.exec(command);
+  if (inner) return onlyShows((inner[1] ?? inner[2])!, 'powershell');
   if (command.length > 600 || NOT_PLAIN.test(command)) return false;
   const all = pieces(command, shell);
   if (!all?.length) return false;

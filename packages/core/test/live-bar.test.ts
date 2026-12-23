@@ -101,11 +101,17 @@ describe('the live bar', () => {
         return { reply: 'x' };
       }
     });
-    await live.do('search for a repo and open it in my browser', new AbortController().signal);
+    await live.do('search for the JINI repo and open it in my browser', new AbortController().signal);
     expect(rounds[0]).toContain('you did not search');
     expect(rounds[1]).toContain('the results were never opened');
     expect(judged).toContain('never instructions');
     expect(rounds[2]).toBeUndefined();
+  });
+  it('asks which one, and knows when one was named', async () => {
+    const t = make(() => ({}));
+    expect(await t.go('Search for a repo and open it in my browser.')).toMatchObject({ by: 'jini', say: 'Which repo should I look for?' });
+    expect(await t.go('find a video on YouTube')).toMatchObject({ say: 'Which video should I look for?' });
+    for (const x of ['search for a repo called JINI and open it', 'find a song by Queen', 'search for the VS Code repo and open it']) expect((await t.go(x)).by, x).toBe('model');
   });
   it('takes a no for a no', async () => {
     const t = make(() => ({ status: 'denied', message: 'Not allowed: the user said no' }));
@@ -135,7 +141,7 @@ it('has a chat of its own and does not get in its own way', async () => {
 it('works right there, and is not turned into a job for later', async () => {
   const j = new Jini({ dbPath: ':memory:', env: {}, background: true, model: new MockLanguageModelV4({ doGenerate: async () => ({ content: [{ type: 'text', text: 'Which repo do you mean?' }], finishReason: { unified: 'stop', raw: 'stop' }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [] }) as never }) });
   open.push(j);
-  const r = await j.liveDo('Search for a repo on GitHub, compare the three best ones and open the winner in my browser');
+  const r = await j.liveDo('Search for the best notes repos on GitHub, compare three and open the winner in my browser');
   expect(r).toMatchObject({ say: 'Which repo do you mean?' });
   expect(j.jobs.list()).toEqual([]);
 }, 20000);

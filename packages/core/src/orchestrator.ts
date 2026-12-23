@@ -35,7 +35,7 @@ import { AppIndex, findAppTool } from './apps.js';
 import { learn, learnAtOnce, recap, tidyFacts } from './learn.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
 import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
-import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
+import { defaultFreefallExe, appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import { generateText, type LanguageModel } from 'ai';
 import { PermissionBroker, type Approver, wordsMayAnswer } from './permissions.js';
@@ -382,7 +382,7 @@ export class Jini extends EventEmitter {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
-    this.speech = new Speech({ dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => this.talk.heard(m) });
+    this.speech = new Speech({ dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, helper: defaultFreefallExe(this.env), onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => this.talk.heard(m) });
     this.talk = new Talk({
       speech: this.speech,
       handle: (text, sessionId, note) => {

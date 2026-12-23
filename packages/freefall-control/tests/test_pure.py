@@ -15,6 +15,29 @@ def items():
     return [Item(1, "button", "Play"), Item(2, "button", "Playlist"), Item(3, "field", "Search", "lofi"), Item(0, "text", "Now playing"), Item(4, "field", "PIN", secret=True)]
 
 
+class Unpacking(unittest.TestCase):
+    def test_unpacks_and_stays_in_its_folder(self):
+        import io, tarfile, tempfile
+        from freefall_control.unpack import unpack
+
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "a.tar.bz2"
+            with tarfile.open(f, "w:bz2") as t:
+                for name in ("m/one.txt", "m/two.txt"):
+                    i = tarfile.TarInfo(name)
+                    i.size = 5
+                    t.addfile(i, io.BytesIO(b"hello"))
+            unpack(str(f), str(Path(d) / "out"))
+            self.assertEqual((Path(d) / "out/m/two.txt").read_text(), "hello")
+            with tarfile.open(f, "w:bz2") as t:
+                i = tarfile.TarInfo("../bad.txt")
+                i.size = 5
+                t.addfile(i, io.BytesIO(b"hello"))
+            with self.assertRaises(tarfile.TarError):
+                unpack(str(f), str(Path(d) / "out"))
+            self.assertFalse((Path(d) / "bad.txt").exists())
+
+
 class Keys(unittest.TestCase):
     def test_words_people_use(self):
         self.assertEqual(parse_keys("Ctrl+Shift+T"), ["ctrl", "shift", "t"])

@@ -43,6 +43,8 @@ export interface SpeechDeps {
   dataDir: string;
   onStatus(s: SpeechStatus): void;
   on(m: FromWorker): void;
+  /** Jini's app control program. It can unpack too, on every Windows. */
+  helper?: string;
   /** Tests bring their own. */
   worker?: string;
 }
@@ -149,7 +151,10 @@ export class Speech {
     if (!p.folder) return renameSync(file, this.at(p));
     this.getting!.what = 'Unpacking';
     this.tell(true);
-    await unpack(file, this.dir, signal);
+    await unpack(file, this.dir, signal, this.d.helper, (part) => {
+      this.getting!.what = `Unpacking, ${Math.round(part * 100)}%`;
+      this.tell();
+    });
     writeFileSync(join(this.at(p), '.done'), p.sha);
     rmSync(file, { force: true });
     this.getting!.what = 'Fetching the voice';
@@ -240,14 +245,26 @@ async function sha(file: string): Promise<string> {
   return h.digest('hex');
 }
 
-/** Windows has had its own tar since 2018, and it knows this format. */
-function unpack(file: string, into: string, signal: AbortSignal): Promise<void> {
-  const own = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+/** Not every Windows has a tar that knows this format, so Jini's own helper goes first. */
+function unpack(file: string, into: string, signal: AbortSignal, helper: string | undefined, say: (part: number) => void): Promise<void> {
+  const own = helper && existsSync(helper);
   return new Promise((ok, no) => {
-    const c = spawn(process.platform === 'win32' && existsSync(own) ? own : 'tar', ['-xjf', file, '-C', into], { windowsHide: true, signal, stdio: ['ignore', 'ignore', 'pipe'] });
+    const c = spawn(own ? helper : 'tar', own ? ['--unpack', file, into] : ['-xjf', file, '-C', into], { windowsHide: true, signal, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
+    let moved = Date.now();
+    // Something that does not move for this long never will.
+    const watch = setInterval(() => own && Date.now() - moved > 180000 && c.kill(), 5000);
+    c.stdout?.on('data', (d: Buffer) => {
+      moved = Date.now();
+      const part = Number(d.toString().trim().split('\n').at(-1));
+      if (Number.isFinite(part)) say(part);
+    });
     c.stderr?.on('data', (d: Buffer) => (err += d));
     c.on('error', no);
-    c.on('close', (code) => (code === 0 ? ok() : no(new Error(`unpacking failed (${err.trim().slice(0, 200) || code})`))));
+    c.on('close', (code) => {
+      clearInterval(watch);
+      if (code === 0) ok();
+      else no(new Error(`unpacking failed (${err.trim().split('\n').at(-1)?.slice(0, 200) || (code ?? 'it stopped moving')})`));
+    });
   });
 }

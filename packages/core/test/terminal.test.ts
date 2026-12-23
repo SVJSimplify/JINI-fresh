@@ -25,6 +25,11 @@ describe('what a command is', () => {
     for (const c of ['echo $env:OPENAI_KEY', '$env:TEMP\\a.exe', '$env:USERNAME', 'del $env:TEMP\\a', 'dir env:', 'ls $env:TEMP > a', '$env:TEMP = 1']) expect(onlyShows(c), c).toBe(false);
   });
 
+  it('looks into PowerShell called from PowerShell', () => {
+    expect(onlyShows('powershell -NoProfile -Command "Get-ChildItem -Path C:\\x -File | Select-Object Name, Length"')).toBe(true);
+    for (const c of ['powershell -Command "Remove-Item x"', 'powershell -Command "dir; del x"', 'powershell -ExecutionPolicy Bypass -Command "dir"', 'powershell -File x.ps1', 'powershell -Command "echo $(del x)"']) expect(onlyShows(c), c).toBe(false);
+  });
+
   it('sending errors nowhere is not writing a file', () => {
     expect(onlyShows('ls Documents\\Jini\\ 2>&1')).toBe(true);
     expect(onlyShows('Get-ChildItem C:\\x 2>$null | Select-Object Name')).toBe(true);
