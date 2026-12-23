@@ -173,6 +173,7 @@ interface Rule {
   tool: string;
   match?: string;
   effect: "allow" | "ask" | "deny";
+  label?: string;
 }
 const EFFECT: Record<Rule["effect"], [string, "live" | "warn" | "bad"]> = { allow: ["Allowed without asking", "live"], ask: ["Always asks", "warn"], deny: ["Never allowed", "bad"] };
 
@@ -186,7 +187,7 @@ function Rules() {
   const [effect, setEffect] = useState<Rule["effect"]>("allow");
   if (!online) return null;
   return (
-    <Section title="Rules" about="Exceptions for one kind of action. The serious things are asked every time, whatever a rule says">
+    <Section title="Rules" about="Exceptions for one kind of action. A rule for everything never covers the serious things, and paying is always asked">
       <form
         className="inline-form"
         onSubmit={(e) => {
@@ -206,7 +207,7 @@ function Rules() {
             {(x) => (
               <>
                 <Dot tone={EFFECT[x.effect][1]} />
-                <RowText title={x.tool.replace(/_/g, " ")} meta={`${EFFECT[x.effect][0]}${x.match ? `, if it mentions ${x.match.replace(/^\*|\*$/g, "")}` : ""}`} />
+                <RowText title={x.label ?? x.tool.replace(/_/g, " ")} meta={`${EFFECT[x.effect][0]}${x.match ? `, if it mentions ${x.match.replace(/^\*|\*$/g, "")}` : ""}`} />
                 <Sure label={`Remove the rule for ${x.tool}`} title="Remove this rule?" description="Jini goes back to asking when it is unsure." onYes={() => act(() => client.call("permissions.removeRule", { id: x.id }), "Rule removed").then(r.reload)} />
               </>
             )}

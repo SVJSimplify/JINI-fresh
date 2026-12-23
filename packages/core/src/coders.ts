@@ -239,7 +239,7 @@ export class Coders {
     if (!isAbsolute(o.folder) || !isDir(o.folder)) throw new CoderProblem(`There is no folder ${o.folder}. Ask the user for the full path of the folder to work in.`);
     const folder = resolve(o.folder);
     const actor = o.actor ?? 'jini';
-    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder } }, actor, 'controlled', k.name);
+    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder }, scopes: [{ key: `${o.id}|${folder.toLowerCase()}`, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
     if (!d.approved) throw new CoderProblem(`${k.name} was not started: ${d.reason}`);
     if (!fake) await this.prepare(o.id, actor);
     await this.asksAboutCommands(k, path, !!fake);
@@ -334,9 +334,9 @@ export class Coders {
     if (files.length && !files.every((f) => what.includes(f))) lines.push(`Files: ${files.slice(0, 5).join(', ')}`);
     lines.push(`Working in ${folder}`);
     // The scan sees the exact command, so anything about passwords or security is marked critical.
-    const d = await this.deps.broker.request({ type: 'coder.permission', description: lines.join('\n'), params: { agent: name, folder, what, detail } }, actor, 'controlled', `${what} ${detail ?? ''}`);
+    const d = await this.deps.broker.request({ type: 'coder.permission', description: lines.join('\n'), params: { agent: name, folder, what, detail }, scopes: [{ key: `${id}|${folder.toLowerCase()}|${what}|${detail ?? ''}`, label: `${name} doing exactly this in ${folder}` }] }, actor, 'controlled', `${what} ${detail ?? ''}`);
     this.deps.runs.step(log.id, `ask:${call.toolCallId}`, { what: `${d.approved ? 'You allowed' : 'You refused'}: ${what}`, status: d.approved ? 'ok' : 'denied' });
-    // "Always" is never chosen for the person.
+    // Jini keeps the standing yes itself. The agent is only ever told "this once".
     return d.approved ? yes?.optionId : no?.optionId;
   }
 

@@ -22,6 +22,10 @@ export interface RunStep {
   args?: unknown;
   status: string;
   note?: string;
+  startedAt?: number;
+  ms?: number;
+  /** All it answered, shortened. */
+  out?: string;
 }
 
 const KEEP_STEPS = 80;
@@ -68,8 +72,8 @@ export class RunLog {
     if (!r) return;
     const keyed = r.steps as (RunStep & { key?: string })[];
     const at = keyed.findIndex((x) => x.key === key);
-    if (at >= 0) keyed[at] = { ...keyed[at], ...s, key };
-    else keyed.push({ ...s, key });
+    if (at >= 0) keyed[at] = { ...keyed[at], ...s, key, ...(s.status !== 'running' && keyed[at]!.startedAt ? { ms: this.now() - keyed[at]!.startedAt! } : {}) };
+    else keyed.push({ startedAt: this.now(), ...s, key });
     if (keyed.length > KEEP_STEPS) keyed.splice(0, keyed.length - KEEP_STEPS);
     this.write(r);
     this.onChange?.(structuredClone(r));

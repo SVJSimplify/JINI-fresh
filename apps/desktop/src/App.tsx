@@ -1,3 +1,4 @@
+import { PanelLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { useToast } from "@astryxdesign/core/Toast";
@@ -82,6 +83,20 @@ export function App() {
   const { queue, drop } = usePermissionQueue();
   const { list } = useRemoteExtensions();
   const [find, setFind] = useState(false);
+  const [slim, setSlim] = useState(() => {
+    try {
+      return localStorage.getItem("side.slim") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("side.slim", slim ? "1" : "0");
+    } catch {
+      /* only a convenience */
+    }
+  }, [slim]);
   useCoreLink();
   useNews();
 
@@ -97,6 +112,9 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setFind((o) => !o);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSlim((o) => !o);
       } else if ((e.ctrlKey || e.metaKey) && e.key === ".") {
         e.preventDefault();
         void client.call("stop.everything").catch(() => undefined);
@@ -109,13 +127,16 @@ export function App() {
   const Screen = SCREENS[at];
   const ext = at.startsWith("ext:") ? list.find((x) => `ext:${x.id}` === at) : undefined;
   return (
-    <div className="shell">
+    <div className={`shell${slim ? " shell-slim" : ""}`}>
+      <button className="side-flip" onClick={() => setSlim(!slim)} title={`${slim ? "Show" : "Hide"} the sidebar (Ctrl B)`} aria-label={slim ? "Show the sidebar" : "Hide the sidebar"}>
+        <PanelLeft size={16} strokeWidth={1.7} aria-hidden />
+      </button>
       <Sidebar onSearch={() => setFind(true)} />
       <main className="stage">
         {/* Chat stays mounted, so a half-written message is still there after a look around. */}
         <div className="stage-in" hidden={at !== "home"}>
           <ErrorBoundary name="Chat">
-            <Home />
+            <Home queue={queue} drop={drop} />
           </ErrorBoundary>
         </div>
         {at !== "home" && (
@@ -125,7 +146,8 @@ export function App() {
         )}
       </main>
       <Palette isOpen={find} onOpenChange={setFind} />
-      <Approval queue={queue} drop={drop} />
+      {/* In the chat the question stands above the message box. Everywhere else it comes as a card in the corner. */}
+      {at !== "home" && <Approval queue={queue} drop={drop} />}
     </div>
   );
 }

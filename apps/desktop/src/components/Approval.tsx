@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { useToast } from "@astryxdesign/core/Toast";
+import { Hand, ShieldAlert, SquareTerminal } from "lucide-react";
 import { client, type PermissionRequest } from "../api";
 import { plain, useOnline } from "../hooks";
 import { scheduleWords, sentence } from "../words";
@@ -20,12 +21,12 @@ const nice = (type: string) => type.replace(/^(desktop|browser|mcp)[._]/, "").re
  * Questions come as a card in the corner. It never takes the keyboard or covers the chat, so the
  * person can finish what they were typing and answer when they like.
  */
-export function Approval({ queue, drop }: { queue: PermissionRequest[]; drop: (id: string) => void }) {
+export function Approval({ queue, drop, docked }: { queue: PermissionRequest[]; drop: (id: string) => void; docked?: boolean }) {
   const now = queue[0];
-  return <AnimatePresence>{now && <Card key={now.id} req={now} more={queue.length - 1} drop={drop} />}</AnimatePresence>;
+  return <AnimatePresence>{now && <Card key={now.id} req={now} more={queue.length - 1} drop={drop} docked={docked} />}</AnimatePresence>;
 }
 
-function Card({ req, more, drop }: { req: PermissionRequest; more: number; drop: (id: string) => void }) {
+function Card({ req, more, drop, docked }: { req: PermissionRequest; more: number; drop: (id: string) => void; docked?: boolean }) {
   const online = useOnline();
   const toast = useToast();
   const [armed, setArmed] = useState(false);
@@ -43,6 +44,7 @@ function Card({ req, more, drop }: { req: PermissionRequest; more: number; drop:
       const { id } = req;
       // The core answers false when the question has already expired.
       if ((await client.permissionRespond({ requestId: id, approved, always })) as unknown === false) toast({ body: "That question had already timed out, so nothing was done" });
+      else if (always) toast({ body: `Always allowed: ${req.remember ?? nice(req.action.type)}. You can take it back in Settings`, isAutoHide: true });
       drop(id);
     } catch (e) {
       toast({ body: plain(e), type: "error", isAutoHide: true });
@@ -51,36 +53,61 @@ function Card({ req, more, drop }: { req: PermissionRequest; more: number; drop:
   };
 
   const critical = req.risk === "critical";
-  const facts = Object.entries(req.action.params ?? {}).filter(([k, v]) => !SKIP.has(k) && v !== undefined && v !== null && v !== "" && typeof v !== "boolean");
-  const [head, ...rest] = sentence(req.action.description).split("\n");
+  const p = req.action.params ?? {};
+  const command = req.action.type === "run_command" && typeof p.command === "string" ? p.command : undefined;
+  const facts = Object.entries(p).filter(([k, v]) => !SKIP.has(k) && v !== undefined && v !== null && v !== "" && typeof v !== "boolean");
+  const [head, ...lines] = sentence(req.action.description).split("\n");
+  const why = lines.find((l) => /^I ask about this one/.test(l));
+  const rest = command ? [] : lines.filter((l) => l !== why);
+  const title = command ? head!.replace(/^Run this command:? ?/, "") || "Run a command" : head!;
   const off = !armed || !online || !!busy;
+  const can = req.canRemember !== false && !critical;
   return (
-    <motion.section className={`ask-card${critical ? " ask-critical" : ""}`} role="region" aria-label="Jini needs your OK" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.26, ease }}>
+    <motion.section
+      className={`ask-card${critical ? " ask-critical" : ""}${docked ? " ask-docked" : ""}`}
+      role="region"
+      aria-label="Jini needs your OK"
+      initial={{ opacity: 0, y: docked ? 14 : 0, x: docked ? 0 : 24 }}
+      animate={{ opacity: 1, y: 0, x: 0 }}
+      exit={{ opacity: 0, y: docked ? 8 : 0, x: docked ? 0 : 24 }}
+      transition={{ duration: 0.24, ease }}
+    >
       <header aria-live="polite">
-        <h2>{critical ? "This one needs care" : "Can I do this?"}</h2>
+        <small>
+          {critical ? <ShieldAlert size={14} aria-hidden /> : command ? <SquareTerminal size={14} aria-hidden /> : <Hand size={14} aria-hidden />}
+          {command ? "Jini wants to run a command" : "Jini asks first"}
+        </small>
         {more > 0 && <small>{more} more after this</small>}
       </header>
-      <div className="ask">
-        <p className="ask-what">{head}</p>
-        {rest.length > 0 && <pre>{rest.join("\n")}</pre>}
-        {!rest.length && facts.length > 0 && (
-          <dl>
-            {facts.slice(0, 6).map(([k, v]) => (
-              <div key={k}>
-                <dt>{LABEL[k] ?? nice(k)}</dt>
-                <dd>{show(v).slice(0, 600)}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {critical && <p className="ask-care">It touches passwords or security settings. Say yes only if you asked for it.</p>}
-        {!online && <p className="ask-care">The connection dropped. You can answer once it is back.</p>}
-        <div className="dialog-acts">
-          <Button label="No" onClick={() => void answer(false)} isDisabled={off} isLoading={busy === "no"} />
-          {req.canRemember !== false && !critical && <Button label={`Always allow ${nice(req.action.type)}`} variant="ghost" onClick={() => void answer(true, true)} isDisabled={off} isLoading={busy === "always"} />}
-          <Button label="Yes, do it" variant={critical ? "destructive" : "primary"} onClick={() => void answer(true)} isDisabled={off} isLoading={busy === "yes"} />
+      <h2>{title}</h2>
+      {command && (
+        <figure className="box">
+          <pre>{command}</pre>
+          {typeof p.folder === "string" && <figcaption>In {p.folder}</figcaption>}
+        </figure>
+      )}
+      {rest.length > 0 && <p className="ask-more">{rest.join("\n")}</p>}
+      {!command && !lines.length && facts.length > 0 && (
+        <dl>
+          {facts.slice(0, 6).map(([k, v]) => (
+            <div key={k}>
+              <dt>{LABEL[k] ?? nice(k)}</dt>
+              <dd>{show(v).slice(0, 600)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {why && <p className="ask-care">{why.replace(/^I ask about this one( every time)? because/, "I ask$1 because").replace(/ Window: .*$/, "")}</p>}
+      {critical && !why && <p className="ask-care">It touches passwords or security settings. Say yes only if you asked for it.</p>}
+      {!online && <p className="ask-care">The connection dropped. You can answer once it is back.</p>}
+      <footer>
+        {can && <p title={req.remember}>Always allow covers {req.remember ?? nice(req.action.type)}</p>}
+        <div>
+          <Button label="Don't allow" variant="ghost" size="sm" onClick={() => void answer(false)} isDisabled={off} isLoading={busy === "no"} />
+          {can && <Button label="Always allow" size="sm" onClick={() => void answer(true, true)} isDisabled={off} isLoading={busy === "always"} />}
+          <Button label={can ? "Allow once" : "Allow"} size="sm" variant={critical ? "destructive" : "primary"} onClick={() => void answer(true)} isDisabled={off} isLoading={busy === "yes"} />
         </div>
-      </div>
+      </footer>
     </motion.section>
   );
 }

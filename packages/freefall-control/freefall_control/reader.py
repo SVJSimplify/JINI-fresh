@@ -339,6 +339,14 @@ class Reader:
         self._once(p.DoDefaultAction)
         return True
 
+    def focused(self) -> tuple[int, int, int, int] | None:
+        """Where the thing with the cursor is on the screen."""
+        try:
+            r = self.uia.GetFocusedElement().CurrentBoundingRectangle
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:
+            return None
+
     def focus(self, it: Item) -> bool:
         try:
             it.el.SetFocus()
@@ -403,16 +411,23 @@ class Reader:
             step = 85 * view / max(1.0, 100 - view) * pages
             goal = max(0.0, min(100.0, start + (-step if up else step)))
             try:
+                # In small steps, so the person sees where it goes instead of a jump.
+                long = min(0.45, 0.18 + 0.05 * pages)
+                t0 = time.perf_counter()
+                while (t := (time.perf_counter() - t0) / long) < 1:
+                    now = start + (goal - start) * (1 - (1 - t) ** 3)
+                    target.SetScrollPercent(*((-1, now) if tall else (now, -1)))
+                    time.sleep(0.008)
                 target.SetScrollPercent(*((-1, goal) if tall else (goal, -1)))
             except self.COMError:
                 for _ in range(pages):
                     target.Scroll(*((2, amount) if tall else (amount, 2)))
                     time.sleep(0.12)
             last = at()
-            for k in range(24):
-                time.sleep(0.06)
+            for k in range(40):
+                time.sleep(0.03)
                 now = at()
-                if now == last and (now != start or k > 7):
+                if now == last and (now != start or k > 14):
                     break
                 last = now
             end = at()

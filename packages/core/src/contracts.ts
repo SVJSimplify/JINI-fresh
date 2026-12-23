@@ -16,6 +16,16 @@ export interface Action {
   type: string;
   description: string;
   params: Record<string, unknown>;
+  /** What "always allow" would cover, in words. Without it, every action of this type. */
+  label?: string;
+  /** "Always allow" covers only these, one rule each. `false`: this one is asked every time. */
+  scopes?: Scope[] | false;
+}
+
+/** The part of an action a standing yes is for, such as the "Send" button in WhatsApp. */
+export interface Scope {
+  key: string;
+  label: string;
 }
 
 export type StepStatus = 'pending' | 'running' | 'done' | 'failed' | 'denied' | 'skipped' | 'cancelled';
@@ -32,6 +42,20 @@ export interface PlanStep {
   error?: string;
   /** Exact tool outcome when the step was a tool call: ok, failed, rejected_args, denied, not_possible, unknown_tool. */
   outcome?: string;
+  /** The id the model gave this call, and when it ran. */
+  callId?: string;
+  startedAt?: number;
+  ms?: number;
+}
+
+/** What the model thought or said between two steps. */
+export interface Aside {
+  type: 'aside';
+  id: string;
+  kind: 'think' | 'say';
+  text: string;
+  at: number;
+  ms?: number;
 }
 
 export type GoalStatus = 'planning' | 'active' | 'blocked' | 'completed' | 'failed' | 'cancelled';
@@ -125,12 +149,19 @@ export interface PermissionRequest {
   actor: string;
   /** False when "always allow" is not offered: critical actions and installs. */
   canRemember?: boolean;
+  /** What "always allow" would cover, in words. */
+  remember?: string;
 }
 
 export type JiniEvent =
   | { type: 'goal.updated'; goal: Goal }
   | { type: 'step.started'; goalId: string; sessionId?: string; step: PlanStep }
   | { type: 'step.finished'; goalId: string; sessionId?: string; step: PlanStep }
+  /** A thought or a remark on the way. Sent again with the same id while it grows. */
+  | { type: 'aside'; sessionId?: string; aside: Aside }
+  /** What a running command prints. */
+  | { type: 'step.output'; sessionId?: string; callId: string; text: string }
+  | { type: 'commands.changed' }
   | { type: 'message.delta'; goalId: string; sessionId?: string; text: string }
   | { type: 'turn.started'; goalId: string; sessionId: string; text: string }
   | { type: 'turn.finished'; goalId: string; sessionId: string }
@@ -139,6 +170,8 @@ export type JiniEvent =
   | { type: 'apps.changed'; added: number }
   /** Which chat the live bar is working in. */
   | { type: 'live.started'; sessionId: string }
+  /** A plain command it carries out at once. */
+  | { type: 'live.step'; tool: string; args: unknown }
   | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
   | { type: 'plugins.changed' }
   | { type: 'reminder'; id: string; text: string }

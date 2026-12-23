@@ -5,7 +5,7 @@ import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod/v4';
 import { isPrivateUrl, normalizeUrl } from './tools/builtin.js';
 import type { PermissionBroker } from './permissions.js';
-import { stepWords, weighty } from './freefall.js';
+import { careScopes, siteName, stepWords, weighty } from './freefall.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 import { LABEL, type BrowserName, type Browsers } from './web.js';
 
@@ -471,7 +471,7 @@ export class OwnBrowser {
               const asked = { do: s.do, name: item?.name ?? '', role: item?.role ?? '', text: s.text ?? '', keys: s.keys ?? '' };
               const why = weighty(asked, { exe: 'msedge', title: now.title }, (t) => this.deps.personal(t)) ?? (this.deps.more() ? 'you want to be asked more often' : undefined);
               if (why && s.do !== 'scroll' && s.do !== 'wait' && s.do !== 'back') {
-                const d = await this.deps.broker.request({ type: 'app.careful', description: `In Jini's own browser: ${stepWords(asked)}\nI ask about this one because ${why}. Page: “${now.title.slice(0, 100)}” ${now.url.slice(0, 120)}`, params: { app: "Jini's browser", title: now.title, steps: [stepWords(asked)] } }, ctx.actor, 'controlled', item?.name ?? '');
+                const d = await this.deps.broker.request({ type: 'app.careful', description: `In Jini's own browser: ${stepWords(asked)}\nI ask about this one because ${why}. Page: “${now.title.slice(0, 100)}” ${now.url.slice(0, 120)}`, params: { app: "Jini's browser", title: now.title, steps: [stepWords(asked)] }, scopes: careScopes([asked], { app: "Jini's browser", exe: 'msedge', title: now.title, site: siteName(now.url) }, (t) => this.deps.personal(t)) }, ctx.actor, 'controlled', item?.name ?? '');
                 if (!d.approved) return deniedBy(`Not allowed: ${d.reason}${did.length ? `. Before that: ${did.join('; ')}` : ''}`);
               }
               await this.act(k, { ...s, item });

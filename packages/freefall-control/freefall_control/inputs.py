@@ -14,7 +14,7 @@ from ctypes import wintypes
 from .win32 import OUR_TAG
 
 PTR = ctypes.c_size_t
-TYPE_GAP_S = 0.015  # Freefall measured this as exact in Windows 11 Notepad; faster drops letters.
+TYPE_GAP_S = 0.012  # Freefall measured this as exact in Windows 11 Notepad; faster drops letters.
 
 VK = {c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"}
 VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
@@ -150,9 +150,10 @@ def click(x: int, y: int, button: str = "left", times: int = 1) -> None:
 
 def wheel(x: int, y: int, notches: int) -> None:
     _send([_at(x, y)])
-    for _ in range(abs(notches)):
-        _send([_mouse(0x0800, data=120 if notches > 0 else -120)])
-        time.sleep(0.03)
+    # Thirds of a notch, as a touchpad sends them. Apps that glide do so, others add them up.
+    for _ in range(abs(notches) * 3):
+        _send([_mouse(0x0800, data=40 if notches > 0 else -40)])
+        time.sleep(0.01)
 
 
 class StopWatch:
@@ -196,7 +197,8 @@ class StopWatch:
         # Offset of dwExtraInfo in KBDLLHOOKSTRUCT and MSLLHOOKSTRUCT on 64-bit Windows.
         def proc(offset: int, kinds: set[int]):
             def cb(code, wparam, lparam):
-                if code >= 0 and int(wparam) in kinds and PTR.from_address(lparam + offset).value != OUR_TAG:
+                # 0xE7 is text put in by dictation or a phone keyboard: words, not a hand on the keys.
+                if code >= 0 and int(wparam) in kinds and PTR.from_address(lparam + offset).value != OUR_TAG and not (offset == 16 and wintypes.DWORD.from_address(lparam).value == 0xE7):
                     self.hit.set()
                 return user32.CallNextHookEx(None, code, wparam, lparam)
 

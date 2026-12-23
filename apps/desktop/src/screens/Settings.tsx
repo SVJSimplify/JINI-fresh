@@ -5,9 +5,10 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { client } from "../api";
 import { Brain, modelName, type Service } from "../components/Brain";
-import { Dot, Offline, Page, Section } from "../components/Page";
+import { Dot, Offline, Page, Rows, RowText, Section } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { ADVANCED, LOOK_BACK } from "../nav";
+import { toolWords } from "../words";
 import { Links } from "./Advanced";
 
 export function Settings() {
@@ -19,6 +20,7 @@ export function Settings() {
           <Thinks />
           <You />
           <Asking />
+          <Allowed />
           <ScreenControl />
         </>
       ) : (
@@ -62,8 +64,39 @@ function Asking() {
   const r = useRpc(() => client.call<{ more: boolean }>("approvals.style"), [], ["approvals.style", "changed:settings"]);
   if (!r.data) return null;
   return (
-    <Section title="Asking first" about="Jini does everyday things by itself. It always asks before it sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
+    <Section title="Asking first" about="Jini does everyday things by itself. It asks before it runs a command that changes something, sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
       <Switch label="Ask me more often, also before Jini uses an app" value={r.data.more} changeAction={async (more) => void (await act(() => client.call("approvals.style", { more }), more ? "Jini asks more often" : "Jini only asks about the serious things").then(r.reload))} />
+    </Section>
+  );
+}
+
+interface Rule {
+  id: string;
+  tool: string;
+  match?: string;
+  effect: "allow" | "ask" | "deny";
+  label?: string;
+}
+
+/** Every "Always allow" the person gave, each with a way to take it back. */
+function Allowed() {
+  const act = useAct();
+  const r = useRpc(() => client.call<Rule[]>("permissions.rules"), [], ["changed:settings"]);
+  const rules = (r.data ?? []).filter((x) => x.effect === "allow");
+  return (
+    <Section title="Always allowed" about="What you answered with “Always allow”. Paying, passwords and security are asked about every time" flush>
+      {rules.length ? (
+        <Rows items={rules} id={(x) => x.id}>
+          {(x) => (
+            <>
+              <RowText title={(x.label ?? `${toolWords(x.tool)}${x.match ? `, when it mentions ${x.match.replace(/^\*|\*$/g, "")}` : ""}`).replace(/^./, (c) => c.toUpperCase())} />
+              <Button label="Ask again" size="sm" variant="ghost" onClick={() => void act(() => client.call("permissions.removeRule", { id: x.id }), "Jini asks about this again").then(r.reload)} />
+            </>
+          )}
+        </Rows>
+      ) : (
+        <p className="hush pad">Nothing yet. When Jini asks something, you can answer with “Always allow”</p>
+      )}
     </Section>
   );
 }
@@ -94,7 +127,7 @@ function You() {
   );
 }
 
-type Freefall = { state: string; reason?: string; error?: string; enabled?: boolean; mode?: string };
+type Freefall = { state: string; reason?: string; error?: string; enabled?: boolean; mode?: string; pointer?: boolean };
 const FF: Record<string, ["live" | "warn" | "off" | "bad", string]> = { ready: ["live", "Ready"], starting: ["warn", "Starting"], stopped: ["off", "Off"], unavailable: ["off", "Not available"], error: ["bad", "Not working"] };
 
 function ScreenControl() {
@@ -117,6 +150,7 @@ function ScreenControl() {
             <SegmentedControlItem value="drive" label="With mouse and keys" />
           </SegmentedControl>
         )}
+        {on && (f.mode ?? "drive") === "drive" && <Switch label="Show Jini's pointer, so I can follow what it does" value={f.pointer !== false} changeAction={async (v) => void (await act(() => client.call("freefall.pointer", { on: v })).then(r.reload))} />}
         {on && (f.reason || f.error) && <p className="hush">{f.reason ?? f.error}</p>}
         <p className="hush">Uses parts of Freefall, open source under the MIT licence. It never reads or fills in passwords</p>
       </div>

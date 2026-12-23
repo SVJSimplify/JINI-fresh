@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod/v4';
+import type { Scope } from './contracts.js';
 import { ruleFor, type PermissionBroker } from './permissions.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
@@ -136,7 +137,7 @@ export class FreefallBridge {
   }
 
   /** One request. Cancelling tells the helper to let go at once, and ends it if it does not. */
-  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle' | 'dictate', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
+  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle' | 'dictate' | 'window' | 'pointer', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
     if (signal?.aborted) throw new Error('cancelled');
     if (this.status.state !== 'ready') await this.start();
     const child = this.child;
@@ -227,6 +228,39 @@ export function weighty(s: Checked['steps'][number], at: Pick<Checked, 'exe' | '
   return undefined;
 }
 
+/** Money is asked about every time, whatever the user allowed before. */
+const MONEY = /\b(buy|pay|purchase|order|checkout|check out|donate|transfer|subscribe|book|reserve)\b/i;
+const site = (title: string): string | undefined => {
+  const t = title.replace(/(\s[-–—]\s(profile \d+|personal|work))?\s[-–—]\s(microsoft\S? edge|google chrome|brave|mozilla firefox|opera|vivaldi)\s*$/i, '').replace(/ and \d+ more pages?$/i, '');
+  const parts = t.split(/\s[-–—|·]\s/);
+  return parts.length > 1 ? parts.at(-1)!.trim().slice(0, 40) : undefined;
+};
+export const siteName = (url: string): string | undefined => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return undefined;
+  }
+};
+
+/** What "always allow" covers for steps that get their own question. `false` when they are asked about every time. */
+export function careScopes(steps: Checked['steps'], at: Pick<Checked, 'app' | 'exe' | 'title'> & { site?: string }, personal: (text: string) => boolean = () => false): Scope[] | false {
+  const web = BROWSER_EXE.test(at.exe);
+  if (TERMINAL.test(at.exe) || (at.exe === 'explorer' && at.title === 'Run') || (web && MONEY_TITLE.test(at.title))) return false;
+  const place = web ? (at.site ?? site(at.title)) : at.app;
+  // A page that does not say where it belongs could be any page.
+  if (!place) return false;
+  const out = new Map<string, Scope>();
+  for (const s of steps) {
+    const why = weighty(s, at, personal);
+    if (!why) continue;
+    if (MONEY.test(s.name) || /settings or an account/.test(why)) return false;
+    const [what, label] = /personal details/.test(why) ? ['personal', `typing your details in ${place}`] : s.do === 'keys' ? [`keys ${s.keys.toLowerCase()}`, `pressing ${s.keys} in ${place}`] : s.do === 'type' ? ['type lines', `typing messages in ${place}`] : [`${s.do} ${s.name.toLowerCase()}`, `${s.do === 'click' ? 'clicking' : s.do.replace('_click', '-clicking')} “${s.name.slice(0, 40)}” in ${place}`];
+    out.set(what, { key: `${place.toLowerCase()}|${what}`, label });
+  }
+  return out.size ? [...out.values()] : false;
+}
+
 // The approval window cuts braces out of descriptions, so typed text must not contain real ones.
 const quote = (s: string, n = 200) => `“${(s.length > n ? `${s.slice(0, n)}… (${s.length} characters)` : s).replace(/\{/g, '｛').replace(/\}/g, '｝').replace(/\n/g, ' ⏎ ')}”`;
 
@@ -302,7 +336,7 @@ export function cameraTool(ff: Pick<FreefallBridge, 'call'>, broker: Pick<Permis
     async run(_a, ctx) {
       const c = await plainly(ff.call<{ cameras: string[] }>('camera', {}, ctx.signal, 45000));
       if (c instanceof AppProblem) return notPossible(c.message);
-      const d = await broker.request({ type: 'camera.photo', description: `Take one photo with ${quote(c.cameras[0] ?? 'the camera', 80)}\nIt is saved in your Pictures, in the Jini folder.`, params: { camera: c.cameras[0] } }, ctx.actor, 'controlled');
+      const d = await broker.request({ type: 'camera.photo', description: `Take one photo with ${quote(c.cameras[0] ?? 'the camera', 80)}\nIt is saved in your Pictures, in the Jini folder.`, params: { camera: c.cameras[0] }, label: 'taking photos with the camera' }, ctx.actor, 'controlled');
       if (!d.approved) return deniedBy(`No photo was taken: ${d.reason}`);
       const p = await plainly(ff.call<{ path: string; shown: boolean }>('photo', {}, ctx.signal, 60000));
       if (p instanceof AppProblem) return notPossible(p.message);
@@ -382,21 +416,58 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
         const key = `${ctx.sessionId ?? ctx.origin}|${c.pid}`;
         const names = c.steps.map((s) => s.name).join(' ');
         if (why) {
-          const d = await broker.request({ type: 'app.careful', description: `In ${c.app}: ${list.join(', then ')}\nI ask about this one because ${why}. Window: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list } }, ctx.actor, 'controlled', names);
+          const d = await broker.request({ type: 'app.careful', description: `In ${c.app}: ${list.join(', then ')}\nI ask about this one because ${why}. Window: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list }, scopes: careScopes(c.steps, c, how.personal) }, ctx.actor, 'controlled', names);
           if (!d.approved) return deniedBy(`Not allowed: ${d.reason}`);
         } else if (rule?.effect === 'ask' || (rule?.effect !== 'allow' && how.more() && Date.now() - (yes.get(key) ?? 0) > YES_LASTS_MS)) {
-          const d = await broker.request({ type: `using ${c.app}`, description: `Use ${c.app} for this\nFirst: ${list.join(', then ')}\nWindow: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list } }, ctx.actor, 'controlled', names);
+          const d = await broker.request({ type: `using ${c.app}`, description: `Use ${c.app} for this\nFirst: ${list.join(', then ')}\nWindow: ${quote(c.title, 100)}`, params: { app: c.app, title: c.title, steps: list }, label: `using ${c.app}` }, ctx.actor, 'controlled', names);
           if (!d.approved) return deniedBy(`Not allowed: ${d.reason}`);
         }
         if (!why) yes.set(key, Date.now());
 
         const typed = steps.reduce((n, s) => n + (s.text?.length ?? 0), 0);
-        const r = await plainly(ff.call<{ done: string[]; problem: string; changed: boolean; text: string }>('act', { pid: c.pid, steps, mouse: mode() === 'drive' }, ctx.signal, 45000 + typed * 25));
+        const r = await plainly(ff.call<{ done: string[]; problem: string; changed: boolean; text: string }>('act', { pid: c.pid, steps, mouse: mode() === 'drive', ...(ctx.quick ? { quick: true } : {}) }, ctx.signal, 45000 + typed * 25));
         if (r instanceof AppProblem) return notPossible(r.message);
         const did = r.done.join('; ');
         if (r.problem) return notPossible(`${r.problem}.${did ? ` Before that: ${did}.` : ''}\n${CONTENT}\n${r.text}`);
         memory?.used(c.app, c.title, ctx.sessionId);
-        return ok(`In ${c.app}: ${did}.\n${CONTENT}\n${r.text}`);
+        return ok(`In ${c.app}: ${did}.${r.text ? `\n${CONTENT}\n${r.text}` : ''}`);
+      }
+    }),
+    defineTool({
+      name: 'switch_app',
+      summary: 'Switch between open apps, and minimize, maximize, close or arrange their windows.',
+      doc: 'Give the app name, or words from its window title. do "front" brings it up, "back" goes to the app used before, "left", "right", "top", "bottom" and "full" give it that part of the screen, "side_by_side" puts app and other next to each other, "desktop" puts everything away. Leave app out to mean the one in front. If the app is not open, use open_app. You do not need this before use_app, which brings the app up by itself.',
+      args: z
+        .object({
+          app: z.string().max(120).optional(),
+          do: z.enum(['front', 'back', 'minimize', 'maximize', 'restore', 'close', 'left', 'right', 'top', 'bottom', 'full', 'side_by_side', 'desktop']).default('front'),
+          other: z.string().max(120).optional().describe('For side_by_side')
+        })
+        .strict(),
+      examples: [
+        { say: 'switch to Spotify', call: { app: 'Spotify', do: 'front' } },
+        { say: 'put Edge and Notepad next to each other', call: { app: 'Edge', do: 'side_by_side', other: 'Notepad' } },
+        { say: 'go back to the last app', call: { do: 'back' } }
+      ],
+      risk: 'automatic',
+      asks: (a: { app?: string; do: string }) => `${a.do === 'front' ? 'Switch to' : a.do.replace(/_/g, ' ')} ${a.app ?? 'the app in front'}`,
+      timeoutMs: 30000,
+      async run({ app, do: what, other }, ctx) {
+        if (mode() === 'look') return notPossible('The user only lets me look at apps, not use them. They can change that under Screen control in Settings.');
+        const go = (a: string | undefined, d: string) => plainly(ff.call<{ app: string; title: string; did: string }>('window', { ...(a ? { app: a } : {}), do: d }, ctx.signal));
+        if (what === 'side_by_side') {
+          if (!app || !other) return notPossible('Name both apps, as app and other.');
+          const a = await go(app, 'left');
+          if (a instanceof AppProblem) return notPossible(a.message);
+          const b = await go(other, 'right');
+          if (b instanceof AppProblem) return notPossible(`${b.message}. ${a.app} is on the left`);
+          return ok(`${a.app} is on the left and ${b.app} on the right.`);
+        }
+        const r = await go(app, what);
+        if (r instanceof AppProblem) return notPossible(r.message);
+        if (what === 'desktop') return ok('Showed the desktop.');
+        if (what === 'front' || what === 'back') memory?.used(r.app, r.title, ctx.sessionId);
+        return ok(what === 'front' || what === 'back' ? `Switched to ${r.app}, "${r.title}".` : what === 'close' ? `Closed ${r.app}.` : what === 'minimize' ? `Minimized ${r.app}.` : `${r.app} is ${r.did}.`);
       }
     })
   ] as ToolDef[];

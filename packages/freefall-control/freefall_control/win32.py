@@ -202,12 +202,50 @@ def front_pid() -> int:
     return store_app_pid(int(hwnd), pid) if exe_of(pid) == "applicationframehost" else pid
 
 
-def bring_to_front(hwnd: int, pid: int) -> bool:
+def rect_of(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Left, top, width and height of what can be seen, without the invisible border Windows adds."""
+    r = wintypes.RECT()
+    if dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 9, ctypes.byref(r), ctypes.sizeof(r)) != 0 and not user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r)):
+        return None
+    return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def halves(area: tuple[int, int, int, int], where: str) -> tuple[int, int, int, int]:
+    """The part of a screen for a window: left, top, width, height."""
+    x, y, w, h = area
+    return {"left": (x, y, w // 2, h), "right": (x + w // 2, y, w - w // 2, h), "top": (x, y, w, h // 2), "bottom": (x, y + h // 2, w, h - h // 2), "full": area}[where]
+
+
+def place(hwnd: int, where: str) -> None:
+    class INFO(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+    user32.MonitorFromWindow.argtypes, user32.MonitorFromWindow.restype = [wintypes.HWND, wintypes.DWORD], wintypes.HANDLE
+    user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    i = INFO(ctypes.sizeof(INFO))
+    user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(i))
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    x, y, w, h = halves((i.work.left, i.work.top, i.work.right - i.work.left, i.work.bottom - i.work.top), where)
+    # Make up for the invisible border, so two windows side by side leave no gap.
+    out, seen = wintypes.RECT(), rect_of(hwnd)
+    user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(out))
+    if seen:
+        x, y, w, h = x - (seen[0] - out.left), y - (seen[1] - out.top), w + (out.right - out.left - seen[2]), h + (out.bottom - out.top - seen[3])
+    user32.SetWindowPos(hwnd, None, x, y, w, h, 0x4 | 0x10)
+
+
+def bring_to_front(hwnd: int, pid: int, exact: bool = False) -> bool:
+    """`exact` asks for this window, not just any window of the program."""
+
+    def there() -> bool:
+        return int(user32.GetForegroundWindow() or 0) == hwnd if exact else front_pid() == pid
+
     if user32.IsIconic(wintypes.HWND(hwnd)):
         user32.ShowWindow(hwnd, SW_RESTORE)
-        time.sleep(0.25)
+        time.sleep(0.2)
     for tap_alt in (False, True):
-        if front_pid() == pid:
+        if there():
             return True
         if tap_alt:
             # Windows only lets the program with the latest input take the front. A tap on Alt counts.
@@ -217,8 +255,9 @@ def bring_to_front(hwnd: int, pid: int) -> bool:
         user32.SetForegroundWindow(hwnd)
         for _ in range(10):
             time.sleep(0.03)
-            if front_pid() == pid:
+            if there():
                 return True
+    # One of its own dialogs may stand in front of it, and that is right.
     return front_pid() == pid
 
 

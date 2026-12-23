@@ -151,6 +151,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     // The bar over everything.
     'live.do': (p) => jini.liveDo(need(p.text, 'text')),
+    'commands.running': () => jini.terminal.list(),
+    'commands.stop': (p) => jini.terminal.kill(need(p.id, 'id')),
     'live.stop': () => (jini.liveStop(), true),
     'live.dictate': () => jini.freefall.call('dictate').then(() => true),
     // Connect a service by name or address, sign in to it, or give it a key.
@@ -173,7 +175,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'turn.cancel': (p) => jini.cancelTurn(typeof p.sessionId === 'string' ? p.sessionId : undefined),
     'turns.active': () => jini.activeTurns(),
     'tools.list': () => jini.tools.catalog(),
-    'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.screenControlOn(), mode: jini.screenMode() }),
+    'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.screenControlOn(), mode: jini.screenMode(), pointer: jini.pointerOn() }),
+    'freefall.pointer': (p) => jini.setPointer(p.on === true),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'look' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'memory.list': () => jini.memory.list(),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),

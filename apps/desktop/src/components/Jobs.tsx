@@ -3,9 +3,10 @@ import { motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { Check, ChevronRight, Minus, X } from "lucide-react";
 import { useAct } from "../hooks";
-import { count, isOpen, jobWord, stepWord, stopJob, tellJob, wantJob, type Job } from "../jobs";
+import { count, isOpen, itemsOf, jobWord, stepWord, stopJob, tellJob, wantJob, type Job } from "../jobs";
 import { go } from "../nav";
 import { ease } from "./Page";
+import { Steps } from "./Steps";
 
 /** A job, small, above the message box. The chat goes on underneath. */
 export function JobCard({ job, folded }: { job: Job; folded?: boolean }) {
@@ -34,15 +35,16 @@ export function JobCard({ job, folded }: { job: Job; folded?: boolean }) {
               {job.steps.map((s) => (
                 <li key={s.id} className={`todo job-step-${s.replaced ? "skipped" : s.state}`}>
                   <span aria-label={stepWord(s)}>{s.state === "done" ? <Check size={12} strokeWidth={2.6} /> : s.state === "failed" ? <X size={12} strokeWidth={2.6} /> : s.state === "skipped" ? <Minus size={12} strokeWidth={2.6} /> : null}</span>
-                  <p>
+                  <div className="todo-text">
                     {s.text}
                     {s.who !== "Jini" && <small>{s.who}</small>}
-                  </p>
+                    {(s.tools.length > 0 || !!s.asides?.length) && <Steps items={itemsOf(s)} live={s.state === "doing"} since={s.tools[0]?.startedAt} small />}
+                  </div>
                 </li>
               ))}
             </ol>
           ) : (
-            now?.tools.at(-1)?.note && <p className="hush">{now.tools.at(-1)!.note}</p>
+            now && <div className="job-steps"><Steps items={itemsOf(now)} live since={job.createdAt} small /></div>
           )}
           <div className="job-acts">
             {job.draft && <Button label="Start" size="sm" variant="primary" onClick={() => void act(() => tellJob(job.id, "yes"))} />}

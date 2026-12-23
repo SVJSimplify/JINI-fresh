@@ -35,6 +35,7 @@ def main() -> None:
                 continue
             if req.get("op") == "stop":
                 control.stop.set()  # taken at once, also in the middle of a job
+                control.pointer.hide()
                 say(dict(id=req.get("id"), ok=True, result=dict(stopped=True)))
             else:
                 todo.put(req)
@@ -55,6 +56,14 @@ def main() -> None:
                 r = control.check(**p)
             elif op == "act":
                 r = control.act(**p)
+            elif op == "window":
+                r = control.window(**p)
+            elif op == "pointer":
+                if "on" in p:
+                    control.pointer.on = bool(p["on"]) and sys.platform == "win32"
+                if p.get("hide") or not control.pointer.on:
+                    control.pointer.hide()
+                r = dict(on=control.pointer.on)
             elif op == "idle":
                 from .win32 import idle_seconds
 

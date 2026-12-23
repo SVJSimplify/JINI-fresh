@@ -153,6 +153,90 @@ def form(h: Helper) -> None:
         p.kill()
 
 
+def pointer(h: Helper) -> None:
+    """Jini's pointer glides in many small steps, lets clicks through, and leaves again."""
+    print("\n===== Pointer")
+    import ctypes
+    from ctypes import wintypes
+
+    u = ctypes.WinDLL("user32")
+    u.FindWindowW.restype = u.WindowFromPoint.restype = u.GetForegroundWindow.restype = wintypes.HWND
+    u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    p = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(HERE / "form.ps1")], creationflags=subprocess.CREATE_NO_WINDOW)
+    app = "Jini Test Form"
+    at: list[tuple[float, int, int]] = []
+    over = threading.Event()
+
+    def watch() -> None:
+        r, last = wintypes.RECT(), None
+        while not over.is_set():
+            w = u.FindWindowW("JiniPointer", None)
+            if w and u.IsWindowVisible(wintypes.HWND(w)) and u.GetWindowRect(wintypes.HWND(w), ctypes.byref(r)) and (r.left, r.top) != last:
+                last = (r.left, r.top)
+                at.append((time.perf_counter(), *last))
+            time.sleep(0.002)
+
+    try:
+        ck("form opens", has_window(h, app))
+        h.text(app)
+        threading.Thread(target=watch, daemon=True).start()
+        t = time.time()
+        a = h.act(app, dict(do="click", on="Shuffle"), dict(do="click", on="Full name"), dict(do="click", on="Add one"))
+        took = time.time() - t
+        ck("works while the pointer moves", not a["problem"] and "Count is 1" in a["text"], a)
+        gaps = [b[0] - c[0] for c, b in zip(at, at[1:])]
+        jumps = [((b[1] - c[1]) ** 2 + (b[2] - c[2]) ** 2) ** 0.5 for c, b in zip(at, at[1:])]
+        print(f"   {len(at)} positions, middle gap {sorted(gaps)[len(gaps) // 2] * 1000 if gaps else 0:.1f} ms, longest jump {max(jumps, default=0):.0f} px, three clicks in {took:.2f} s")
+        ck("the pointer glides", len(at) >= 25 and max(jumps, default=999) < 170, at[:8])
+        w = u.FindWindowW("JiniPointer", None)
+        ck("it stays between steps", w and u.IsWindowVisible(wintypes.HWND(w)))
+        r = wintypes.RECT()
+        u.GetWindowRect(wintypes.HWND(w), ctypes.byref(r))
+        under = u.WindowFromPoint(wintypes.POINT(r.left + 50, r.top + 50))
+        ck("clicks go through it", under != w and u.GetForegroundWindow() != w, (under, w))
+        if os.environ.get("JINI_PICS"):
+            import base64
+
+            shot = Path(tempfile.gettempdir()) / "jini-pointer.jpg"
+            subprocess.run(["powershell", "-NoProfile", "-Command", f"Add-Type -A System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $i.Save('{shot}',[Drawing.Imaging.ImageFormat]::Jpeg)"])
+            b = base64.b64encode(shot.read_bytes()).decode()
+            for i in range(0, len(b), 6000):
+                print(f"PIC pointer {b[i:i + 6000]}")
+        h("pointer", hide=True)
+        ck("it leaves when asked", until(lambda: not u.IsWindowVisible(wintypes.HWND(w)), 3))
+        h("pointer", on=False)
+        a = h.act(app, dict(do="click", on="Add one"))
+        ck("works with the pointer switched off", "Count is 2" in a["text"] and not u.IsWindowVisible(wintypes.HWND(w)), a)
+        h("pointer", on=True)
+    finally:
+        over.set()
+        p.kill()
+
+
+def windows_of_apps(h: Helper) -> None:
+    print("\n===== Switching apps")
+    a = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(HERE / "form.ps1")], creationflags=subprocess.CREATE_NO_WINDOW)
+    b = subprocess.Popen(["notepad.exe"])
+    now = lambda: h.wait(h.send("windows"))["result"]
+    front = lambda: next((w["app"] + " " + w["title"] for w in now() if w["front"]), "")
+    try:
+        ck("both open", has_window(h, "Jini Test Form") and has_window(h, "notepad"))
+        ck("brings one up", h("window", app="Jini Test Form")["ok"] and "Jini Test Form" in front(), front())
+        ck("brings the other up", h("window", app="Notepad")["ok"] and "otepad" in front(), front())
+        ck("goes back", h("window", do="back")["ok"] and "Jini Test Form" in front(), front())
+        ck("puts them side by side", h("window", app="Notepad", do="left")["ok"] and h("window", app="Jini Test Form", do="right")["ok"])
+        r = h("window", app="Notepad", do="minimize")
+        ck("minimizes", r["ok"] and any(w["minimized"] and "otepad" in w["app"] for w in now()), now())
+        ck("brings a minimized one back", h("window", app="Notepad")["ok"] and "otepad" in front(), front())
+        ck("maximizes", h("window", app="Notepad", do="maximize")["ok"])
+        ck("closes", h("window", app="Notepad", do="close")["ok"] and not any("otepad" in w["app"] for w in now()), now())
+        r = h("window", app="No Such App")
+        ck("says when it is not open", not r["ok"] and "no open window" in r["error"], r)
+    finally:
+        a.kill()
+        b.kill()
+
+
 def chrome(h: Helper) -> None:
     page(h, r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
@@ -219,7 +303,7 @@ def picture(h: Helper) -> None:
 
 def main() -> None:
     h = Helper()
-    for part in (form, notepad, chrome, edge, camera, picture):
+    for part in (pointer, windows_of_apps, form, notepad, chrome, edge, camera, picture):
         try:
             part(h)
         except Exception as e:

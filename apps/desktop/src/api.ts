@@ -98,7 +98,10 @@ export type RpcMethod =
   | "sessions.rename"
   | "sessions.delete"
   | "freefall.status"
-  | "freefall.set";
+  | "freefall.set"
+  | "freefall.pointer"
+  | "commands.running"
+  | "commands.stop";
 
 export interface SessionInfo {
   id: string;
@@ -110,7 +113,18 @@ export interface SessionInfo {
 
 export type MessagePart =
   | { type: "text"; text: string }
-  | { type: "tool"; callId: string; tool: string; args: unknown; status: string; message?: string };
+  | { type: "tool"; callId: string; tool: string; args: unknown; status: string; message?: string; startedAt?: number; ms?: number }
+  | Aside;
+
+/** What the model thought or said between two steps. */
+export interface Aside {
+  type: "aside";
+  id: string;
+  kind: "think" | "say";
+  text: string;
+  at: number;
+  ms?: number;
+}
 
 export interface ChatMessage {
   id: string;
@@ -128,6 +142,9 @@ export interface StepEvent {
   error?: string;
   result?: string;
   action?: { params?: Record<string, unknown> };
+  callId?: string;
+  startedAt?: number;
+  ms?: number;
 }
 
 export interface ActiveTurn {
@@ -136,6 +153,7 @@ export interface ActiveTurn {
   text: string;
   reply: string;
   steps: StepEvent[];
+  parts?: MessagePart[];
   startedAt: number;
 }
 
@@ -158,6 +176,8 @@ export interface PermissionRequest {
   risk: RiskLevel;
   actor: string;
   canRemember?: boolean;
+  /** What "always allow" would cover, in words. */
+  remember?: string;
 }
 
 export interface PermissionRespondParams {

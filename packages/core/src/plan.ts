@@ -1,3 +1,4 @@
+import type { Aside } from './contracts.js';
 import { generateText, type LanguageModel } from 'ai';
 import { firstJsonObject } from './llm.js';
 
@@ -23,7 +24,9 @@ export interface Step {
   state: StepState;
   result?: string;
   /** What was really done for it. */
-  tools: { key?: string; tool: string; args?: unknown; status: string; note?: string }[];
+  tools: { key?: string; tool: string; args?: unknown; status: string; note?: string; startedAt?: number; ms?: number; /** All it answered, shortened. */ out?: string }[];
+  /** What was thought and said on the way. */
+  asides?: Aside[];
   /** It failed, and another way was planned for it. */
   replaced?: boolean;
   /** The last step looks whether the goal was really met. */

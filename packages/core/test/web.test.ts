@@ -7,7 +7,7 @@ import { AppIndex, findAppTool } from '../src/apps.js';
 import { Fabric } from '../src/fabric.js';
 import { AppProblem, cameraTool } from '../src/freefall.js';
 import { MemoryGraph } from '../src/memory.js';
-import { NEVER_REMEMBER, PermissionBroker } from '../src/permissions.js';
+import { PermissionBroker } from '../src/permissions.js';
 import { hitList, pageText, readHits, SearchRefused, WebSearch } from '../src/search.js';
 import { SessionStore } from '../src/sessions.js';
 import { Store } from '../src/store.js';
@@ -280,12 +280,15 @@ describe('camera', () => {
     expect(await run(true, false)).toMatchObject({ r: { status: 'not_possible', reason: expect.stringContaining('no camera') }, asked: [] });
   });
 
-  it('"always allow" is never kept for it', async () => {
+  it('a general rule never covers it, only "always allow" on this very question', async () => {
     let n = 0;
-    const broker = new PermissionBroker(new Store(':memory:'), async (q) => (n++, expect(q.canRemember).toBe(false), { approved: true, always: true }));
+    let always = false;
+    const broker = new PermissionBroker(new Store(':memory:'), async () => (n++, { approved: true, always }));
     broker.addRule({ tool: '*', effect: 'allow' });
     for (let i = 0; i < 3; i++) await broker.request({ type: 'camera.photo', description: 'Take one photo', params: {} }, 'jini', 'controlled');
     expect(n).toBe(3);
-    expect(NEVER_REMEMBER.has('camera.photo')).toBe(true);
+    always = true;
+    for (let i = 0; i < 3; i++) await broker.request({ type: 'camera.photo', description: 'Take one photo', params: {} }, 'jini', 'controlled');
+    expect(n).toBe(4);
   });
 });
