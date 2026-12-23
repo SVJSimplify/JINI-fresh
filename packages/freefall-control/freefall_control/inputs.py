@@ -197,7 +197,8 @@ class StopWatch:
         # Offset of dwExtraInfo in KBDLLHOOKSTRUCT and MSLLHOOKSTRUCT on 64-bit Windows.
         def proc(offset: int, kinds: set[int]):
             def cb(code, wparam, lparam):
-                if code >= 0 and int(wparam) in kinds and PTR.from_address(lparam + offset).value != OUR_TAG:
+                # 0xE7 is text put in by dictation or a phone keyboard: words, not a hand on the keys.
+                if code >= 0 and int(wparam) in kinds and PTR.from_address(lparam + offset).value != OUR_TAG and not (offset == 16 and wintypes.DWORD.from_address(lparam).value == 0xE7):
                     self.hit.set()
                 return user32.CallNextHookEx(None, code, wparam, lparam)
 

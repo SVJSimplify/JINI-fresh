@@ -20,6 +20,8 @@ class Control:
         self.reader = Reader()
         self.stop = threading.Event()
         self.pointer = Pointer()
+        self.watch: inputs.StopWatch | None = None
+        self.show = False
         self.seen: dict[int, list[Item]] = {}  # last look, per program
 
     # ------------------------------------------------------------- looking
@@ -191,8 +193,18 @@ class Control:
         self.stop.clear()
         wins = self._wins(pid=pid)
         self.show = show and mouse and self.pointer.on
-        if self.show and front_pid() != pid and not is_elevated(pid):
-            bring_to_front(wins[0].hwnd, pid)
+        if not self.show:
+            return self._act(pid, wins, steps, mouse, quick)
+        # The person sees it happen, so a click or a key of theirs at any moment means "let me".
+        with inputs.StopWatch() as self.watch:
+            try:
+                if front_pid() != pid and not is_elevated(pid):
+                    bring_to_front(wins[0].hwnd, pid)
+                return self._act(pid, wins, steps, mouse, quick)
+            finally:
+                self.watch = None
+
+    def _act(self, pid: int, wins: list[Win], steps: list[dict], mouse: bool, quick: bool) -> dict:
         blind = quick and all(s.get("on") in (None, "") for s in steps)
         before = self.seen.get(pid) or ([] if blind else self._read(wins))
         plan = self._plan(steps, before)
@@ -249,7 +261,7 @@ class Control:
     def _check_stop(self, watch: inputs.StopWatch | None = None) -> None:
         if self.stop.is_set():
             raise Problem("stopped")
-        if watch and watch.hit.is_set():
+        if any(w and w.hit.is_set() for w in (watch, self.watch)):
             raise Problem("the user used the mouse or keyboard, so I let go")
 
     def _front(self, wins: list[Win], pid: int) -> None:
@@ -263,7 +275,7 @@ class Control:
         what = it.line() if it else ""
         if it and it.role != "words":
             r.check(it)
-        shown = getattr(self, "show", False)
+        shown = self.show
         if shown and it and do != "wait" and it.rect[2] > 0 and self._on_screen(*it.middle):
             self.pointer.go(*it.middle, self._check_stop)
 
@@ -346,6 +358,8 @@ class Control:
             if r.set_value(it, text if replace else whole + text):
                 return f'wrote "{short(text, 80)}" in {what}'
         by_hand("typing here")
+        if shown and not it:
+            self._to_cursor(wins)
         if it and it.role == "words":
             x, y = it.middle
             self._under(x, y, pid)
@@ -374,6 +388,14 @@ class Control:
     def _on_screen(x: int, y: int) -> bool:
         left, top, w, h = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
         return left <= x < left + w and top <= y < top + h
+
+    def _to_cursor(self, wins: list[Win]) -> None:
+        """To the field the text will go into, or at least to the app."""
+        area, r = rect_of(wins[0].hwnd), self.reader.focused()
+        if area and r and r[2] > 0 and area[0] <= r[0] + r[2] // 2 < area[0] + area[2] and area[1] <= r[1] + r[3] // 2 < area[1] + area[3]:
+            self.pointer.go(r[0] + min(r[2] // 2, 120), r[1] + min(r[3] // 2, 60), self._check_stop)
+        else:
+            self._to_middle(wins)
 
     def _to_middle(self, wins: list[Win]) -> None:
         r = rect_of(wins[0].hwnd)
@@ -427,7 +449,10 @@ class Control:
             place(w.hwnd, do)
         elif do != "front":
             raise Problem(f"I cannot do \"{do}\" with a window")
-        time.sleep(0.12)
+        area = rect_of(w.hwnd)
+        if area and self._on_screen(area[0] + area[2] // 2, area[1] + 18):
+            self.pointer.go(area[0] + area[2] // 2, area[1] + 18)
+        time.sleep(0.05)
         return dict(app=w.app, title=title_of(w.hwnd) or w.title, did={"front": "in front", "maximize": "maximized", "restore": "back to its size"}.get(do, f"on the {do}" if do != "full" else "over the whole screen"))
 
     @staticmethod

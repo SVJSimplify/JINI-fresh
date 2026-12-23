@@ -339,6 +339,14 @@ class Reader:
         self._once(p.DoDefaultAction)
         return True
 
+    def focused(self) -> tuple[int, int, int, int] | None:
+        """Where the thing with the cursor is on the screen."""
+        try:
+            r = self.uia.GetFocusedElement().CurrentBoundingRectangle
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:
+            return None
+
     def focus(self, it: Item) -> bool:
         try:
             it.el.SetFocus()
