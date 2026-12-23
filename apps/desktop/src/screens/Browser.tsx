@@ -13,7 +13,7 @@ export function BrowserScreen() {
   });
   const d = r.data;
   return (
-    <Page title="Browser" about="Lets Jini read and use pages it opened in your own browser" actions={online && d && <Dot tone={d.connected ? "live" : "off"}>{d.connected ? "Connected" : "Not connected"}</Dot>}>
+    <Page title="Browser extension" about="Lets Jini read and use pages it opened in your own browser" actions={online && d && <Dot tone={d.connected ? "live" : "off"}>{d.connected ? "Connected" : "Not connected"}</Dot>}>
       {!online ? (
         <Offline />
       ) : r.err ? (

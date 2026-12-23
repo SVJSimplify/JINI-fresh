@@ -1,19 +1,27 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { ChevronLeft } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@astryxdesign/core/Button";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
-import { go } from "../nav";
+import { above, go, usePlace } from "../nav";
 import { useOnline, useStatus, type Loaded } from "../hooks";
 import { Echo } from "./Echo";
 
 export const ease = [0.22, 1, 0.36, 1] as const;
 
 export function Page({ title, about, actions, children, wide }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
+  const up = above(usePlace());
   return (
     <div className={`page${wide ? " page-wide" : ""}`}>
       <header className="page-head">
         <div>
+          {up && (
+            <button className="page-up" onClick={() => go(up.id)}>
+              <ChevronLeft size={14} aria-hidden />
+              {up.label}
+            </button>
+          )}
           <h1>{title}</h1>
           {about && <p>{about}</p>}
         </div>
@@ -59,7 +67,7 @@ export function Offline() {
       tone="offline"
       title={wrong ? "The core turned down this token" : "Jini's core is offline"}
       hint={wrong ? "Paste the token the core printed when it started" : "This fills in by itself once it is back"}
-      action={<Button label="Connection settings" size="sm" onClick={() => go("settings")} />}
+      action={wrong && <Button label="Connection settings" size="sm" onClick={() => go("advanced")} />}
     />
   );
 }
@@ -147,7 +155,7 @@ export function Sure({ label, title, description, action = "Remove", onYes, isDi
   );
 }
 
-export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function when(v: number | string | null | undefined): string {
   if (v === null || v === undefined || v === "") return "never";

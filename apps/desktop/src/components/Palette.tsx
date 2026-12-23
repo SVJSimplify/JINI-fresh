@@ -4,7 +4,8 @@ import { createStaticSource, type SearchableItem } from "@astryxdesign/core/Type
 import * as chats from "../chat";
 import { toggleFullscreen } from "../fullscreen";
 import { useAct } from "../hooks";
-import { go, PLACES } from "../nav";
+import { client } from "../api";
+import { ALL, go } from "../nav";
 
 type Item = SearchableItem<{ also: string[]; group: string; run: () => void }>;
 
@@ -16,7 +17,8 @@ export function Palette({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChang
       { id: "new", label: "New chat", auxiliaryData: { also: ["start", "clear"], group: "Do", run: () => (go("home"), void act(chats.create)) } },
       { id: "mode", label: mode === "plan" ? "Switch to Act" : "Switch to Plan", auxiliaryData: { also: ["mode", "plan", "act"], group: "Do", run: () => void act(() => chats.setMode(mode === "plan" ? "act" : "plan")) } },
       { id: "full", label: "Full screen", auxiliaryData: { also: ["f11", "window"], group: "Do", run: () => void toggleFullscreen() } },
-      ...[...PLACES.work, ...PLACES.reach, ...PLACES.app].map((p) => ({ id: p.id, label: p.label, auxiliaryData: { also: p.also, group: "Go to", run: () => go(p.id) } })),
+      { id: "stop", label: "Stop everything", auxiliaryData: { also: ["halt", "cancel", "abort"], group: "Do", run: () => void act(() => client.call("stop.everything"), "Everything is stopped") } },
+      ...ALL.map((p) => ({ id: p.id, label: p.label, auxiliaryData: { also: p.also, group: "Go to", run: () => go(p.id) } })),
       ...sessions.filter((s) => s.messageCount > 0).map((s) => ({ id: `chat:${s.id}`, label: s.title, auxiliaryData: { also: [], group: "Chat", run: () => (go("home"), void act(() => chats.open(s.id))) } }))
     ],
     [sessions, mode, act]

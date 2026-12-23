@@ -4,6 +4,12 @@ export type RpcMethod =
   | "handle"
   | "auth"
   | "turn.cancel"
+  | "jobs.list"
+  | "jobs.stop"
+  | "jobs.tell"
+  | "talk.state"
+  | "approvals.say"
+  | "setup.services" | "setup.use" | "reach.list" | "reach.get" | "reach.signIn" | "reach.addPlugin" | "connect.known" | "connect.run" | "connect.signIn" | "connect.key" | "activity.list" | "undo.list" | "undo.run" | "stop.everything" | "memory.forgetAll" | "memory.learned" | "memory.ways" | "approvals.style"
   | "turns.active"
   | "sessions.open"
   | "plugins.failures"
@@ -36,6 +42,14 @@ export type RpcMethod =
   | "goals.list"
   | "employees.list"
   | "employees.create"
+  | "employees.update"
+  | "employees.remove"
+  | "runs.of"
+  | "runs.running"
+  | "coders.list"
+  | "coders.check"
+  | "coders.stop"
+  | "plugins.setValues"
   | "automations.list"
   | "audit.list"
   | "mindmap"
@@ -44,6 +58,9 @@ export type RpcMethod =
   | "provider.kinds"
   | "provider.models"
   | "permission.respond"
+  | "live.do"
+  | "live.stop"
+  | "live.dictate"
   | "system.stats"
   | "browser.status"
   | "browser.run"
@@ -66,6 +83,15 @@ export type RpcMethod =
   | "tools.list"
   | "memory.list"
   | "memory.forget"
+  | "memory.forgetOne"
+  | "memory.setLearning"
+  | "fabric.map"
+  | "fabric.about"
+  | "fabric.search"
+  | "fabric.forget"
+  | "fabric.setNote"
+  | "search.get"
+  | "search.set"
   | "sessions.list"
   | "sessions.get"
   | "sessions.new"
@@ -479,7 +505,7 @@ export class JiniClient {
     return this.call<{ current: string; sessions: SessionInfo[] }>("sessions.list");
   }
   openSession(id: string) {
-    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.open", { id });
+    return this.call<{ session: SessionInfo; messages: ChatMessage[]; foldedUpTo?: string }>("sessions.open", { id });
   }
   renameSession(id: string, title: string) {
     return this.call<boolean>("sessions.rename", { id, title });
@@ -491,7 +517,7 @@ export class JiniClient {
     return this.call<ActiveTurn[]>("turns.active");
   }
   session(id: string) {
-    return this.call<{ session: SessionInfo; messages: ChatMessage[] }>("sessions.get", { id });
+    return this.call<{ session: SessionInfo; messages: ChatMessage[]; foldedUpTo?: string }>("sessions.get", { id });
   }
   newSession() {
     return this.call<SessionInfo>("sessions.new");

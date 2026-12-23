@@ -1,0 +1,54 @@
+/**
+ * What Jini can do, in words a person would use, worked out from what is really there at this moment. The model
+ * gets it with every message, "what can you do" is answered from it, and it is used to catch a reply that says
+ * "I can't" about something that is on the list.
+ */
+export interface Ability {
+  id: string;
+  /** For the user and the model alike. */
+  say: string;
+  /** Any one of these makes it possible. */
+  tools: string[];
+  /** How to start, for the model. */
+  how: string;
+  /** Words in a request that call for it. */
+  when: RegExp;
+}
+
+export const ABILITIES: Ability[] = [
+  { id: 'browser', say: "Use the user's own Edge, Chrome, Brave or Firefox, with their tabs and sign-ins", tools: ['use_browser'], how: 'use_browser', when: /\b(browser|edge|chrome|brave|firefox|tabs?|web ?page|web ?site|this page|url|link|gmail|youtube)\b/i },
+  { id: 'web', say: 'Search the web and read pages', tools: ['web_search', 'read_webpage'], how: 'web_search, then read_webpage', when: /\b(search|look up|google|find out|latest|news|price|weather|who is|what is the)\b/i },
+  { id: 'ownweb', say: 'Work on websites by itself in the background', tools: ['web_open'], how: 'web_open and web_use', when: /\b(fill (in|out)|form|book|sign up|compare|shop)\b/i },
+  { id: 'apps', say: 'Open any app on this PC, read what is in it, click and type in it', tools: ['use_app', 'open_app'], how: 'open_app, look_at_app, then use_app', when: /\b(open|launch|start|close|click|type|press|app|window|screen|notepad|excel|word|spotify|whatsapp|settings|calculator)\b/i },
+  { id: 'see', say: "See what is on the user's screen, as text", tools: ['look_at_app'], how: 'look_at_app', when: /\b(see|look at|read) (my|the|this|what)\b|\bon (my|the) screen\b|\bwhat('s| is) (open|this|on)\b/i },
+  { id: 'play', say: 'Play songs and videos', tools: ['play_video'], how: 'play_video', when: /\b(play|song|music|video|listen)\b/i },
+  { id: 'photo', say: 'Take a photo with the camera', tools: ['take_photo'], how: 'take_photo', when: /\b(photo|picture|selfie|camera|webcam)\b/i },
+  { id: 'files', say: 'Write, read and change files', tools: ['save_file', 'read_file'], how: 'save_file or read_file', when: /\b(file|document|save|write (it )?down|folder|pdf|notes?)\b/i },
+  { id: 'remind', say: 'Set reminders and do things on a schedule', tools: ['schedule_task'], how: 'schedule_task', when: /\b(remind|reminder|every (day|morning|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|hour)|schedule|alarm|tomorrow at|later today)\b/i },
+  { id: 'memory', say: 'Remember facts, people and earlier chats', tools: ['remember', 'recall'], how: 'recall, or remember to save', when: /\b(remember|memory|forget|earlier|last time|yesterday|other chat|do you know (my|who|what)|about me)\b/i },
+  { id: 'code', say: 'Give coding work to Claude Code, Codex, OpenCode or Hermes on this PC', tools: ['code_task'], how: 'code_task', when: /\b(claude code|codex|open ?code|hermes|code|program|repo|bug|website for|build me)\b/i },
+  { id: 'agents', say: "Make agents with a job of their own and give them work", tools: ['create_agent', 'delegate'], how: 'create_agent or delegate', when: /\b(agents?|helper|delegate|assistant for)\b/i },
+  { id: 'jobs', say: 'Do bigger jobs in the background with a plan, while you keep talking', tools: ['background_job'], how: 'background_job', when: /\b(in the background|meanwhile|research|plan (a|my)|report)\b/i },
+  { id: 'connect', say: 'Connect new services, tools, plugins and coding agents to itself', tools: ['connect', 'jini_setup'], how: 'connect', when: /\b(connect|integrate|integration|plugin|add .{1,30} to (you|jini)|sign in|link my|notion|linear|github|slack|figma)\b/i }
+];
+
+export const able = (has: (tool: string) => boolean): Ability[] => ABILITIES.filter((a) => a.tools.some(has));
+
+/** For the instructions: every ability with the tools that start it. */
+export function abilityPage(has: (tool: string) => boolean): string {
+  return able(has).map((a) => `- ${a.say}: ${a.tools.filter(has).join(', ') || a.how}`).join('\n');
+}
+
+const GIVES_UP =
+  /\b(?:I|Jini)(?: |(?='|’))(?:really |currently |simply |just )?(?:can(?:'|’)?t|can ?not|am (?:not able|unable)|(?:'|’)?m (?:not able|unable)|do(?:n(?:'|’)t| not) have (?:the )?(?:ability|access|a way|any way|a tool|tools|permission|capability)|have no (?:way|access|ability))\b|\bas an? (?:AI|language model)\b|\b(?:isn(?:'|’)t|is not|not) (?:something I|within my|possible for me)\b|\bbeyond my (?:abilities|capabilities)\b/i;
+
+/**
+ * A reply that gives up without having tried, although the thing is possible. Returns what to tell the model
+ * before the user sees that reply. Saying no for a good reason (it was tried, or the user forbids it) passes.
+ */
+export function gaveUp(reply: string, asked: string, tried: number, has: (tool: string) => boolean): string | undefined {
+  if (tried > 0 || !GIVES_UP.test(reply)) return undefined;
+  const fits = able(has).filter((a) => a.when.test(asked));
+  if (!fits.length) return undefined;
+  return `(Not from the user. You said you cannot, without trying. You can: ${fits.map((a) => `${a.say.charAt(0).toLowerCase()}${a.say.slice(1)} (${a.how})`).join('; ')}. Do it now with the tool. Only if the tool says it is not possible, tell the user why in one sentence. If it would be harmful or is not allowed, say that instead.)`;
+}

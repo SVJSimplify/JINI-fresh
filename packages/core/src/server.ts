@@ -142,13 +142,22 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     // Getting ready: a language model, and everything else Jini can use.
     'setup.services': () => jini.setup.services(),
     'setup.use': (p) => jini.setup.use(need(p.service, 'service'), String(p.key ?? ''), typeof p.model === 'string' ? p.model : undefined),
-    'reach.list': () => jini.setup.reach(),
+    'reach.list': () => (jini.coders.freshen(), jini.setup.reach()),
     'reach.get': (p) => jini.setup.getCoder(need(p.coder, 'coder') as never),
     'reach.signIn': async (p) => {
       if (p.coder) return jini.setup.signInCoder(String(p.coder) as never);
       await jini.own.show(/^https?:/i.test(String(p.url ?? '')) ? String(p.url) : `https://${String(p.url ?? 'www.google.com')}`);
       return 'The window is open. Sign in there, then close it.';
     },
+    // The bar over everything.
+    'live.do': (p) => jini.liveDo(need(p.text, 'text')),
+    'live.stop': () => (jini.liveStop(), true),
+    'live.dictate': () => jini.freefall.call('dictate').then(() => true),
+    // Connect a service by name or address, sign in to it, or give it a key.
+    'connect.known': () => jini.connector.known(),
+    'connect.run': (p) => jini.connector.connect(need(p.what, 'what')),
+    'connect.signIn': (p) => jini.connector.signIn(need(p.id, 'id')),
+    'connect.key': (p) => jini.connector.setKey(need(p.id, 'id'), need(p.key, 'key')),
     'reach.addPlugin': (p) => jini.setup.addPlugin(need(p.name, 'name')),
     'activity.list': () => activity(jini.store.listAudit(1200) as never),
     'undo.list': () => jini.undo.list().filter((u) => !u.undone).slice(0, 12),
@@ -223,7 +232,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
         status: p.status === 'idle' || p.status === 'disabled' ? p.status : undefined
       }),
     'employees.remove': (p) => jini.removeAgent(need(p.id, 'id')),
-    'coders.list': () => jini.coders.list(),
+    'coders.list': () => (jini.coders.freshen(), jini.coders.list()),
     'coders.check': (p) => {
       const id = jini.coders.find(need(p.id, 'id'));
       if (!id) throw new Error('no such coding agent');

@@ -26,12 +26,12 @@ describe('live state and honest replies, end to end', () => {
     const { m, systems } = model('Sure.');
     const j = new Jini({ dbPath: ':memory:', env: {}, model: m, launcher: async () => undefined });
     await j.handle('hi');
-    expect(systems[0]).toMatch(/Browser extension: not connected/);
+    expect(systems[0]).toMatch(/What you can do \(true right now\)/);
     const s = socket();
     j.browser.handleMessage(s, JSON.stringify({ method: 'browser.hello', params: { bridgeToken: j.bridgeToken } }));
     j.browser.handleMessage(s, JSON.stringify({ method: 'browser.tabs', params: { tabs: [{ id: 1, title: 'YouTube', url: 'https://www.youtube.com/', active: true }] } }));
     await j.handle('now use my browser');
-    expect(systems[1]).toMatch(/Browser extension: connected, 1 tab\(s\) open/);
+    expect(systems[1]).toMatch(/optional browser extension is connected, 1 tab\(s\) open/);
     j.close();
   });
 
@@ -71,9 +71,9 @@ describe('live state and honest replies, end to end', () => {
     const { m, systems } = model('Sure.');
     const j = new Jini({ dbPath: ':memory:', env: {}, model: m, launcher: async () => undefined });
     await j.handle('what can you do?');
-    expect(systems[0]).toMatch(/What you can do \(live list of your tools\):/);
+    expect(systems[0]).toMatch(/What you can do \(true right now\):/);
     expect(systems[0]).toMatch(/open_url/);
-    expect(systems[0]).not.toMatch(/tools\): .*\buse_app\b/);
+    expect(systems[0]).not.toMatch(/click and type in it: .*\buse_app\b/);
     j.tools.register({
       name: 'use_app', summary: 'Do something inside a desktop app or on screen.', doc: 'Screen control.',
       args: z.object({ task: z.string() }), examples: [{ call: { task: 'a' }, note: 'a' }, { call: { task: 'b' }, note: 'b' }],

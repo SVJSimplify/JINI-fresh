@@ -32,9 +32,9 @@ import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
 import { appNoteTool, Fabric, recallTool } from './fabric.js';
 import { AppIndex, findAppTool } from './apps.js';
-import { learn } from './learn.js';
+import { learn, learnAtOnce, recap } from './learn.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
-import { Browsers, LABEL, PageCheck, videoIdsIn } from './web.js';
+import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
 import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import type { LanguageModel } from 'ai';
@@ -59,6 +59,12 @@ import { hashOf, undoFile, UndoLog } from './undo.js';
 import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
+import { Live, type LiveAnswer } from './live.js';
+import { Connector } from './connect.js';
+import type { Pass } from './mcp-auth.js';
+import { ABILITIES, abilityPage, gaveUp } from './abilities.js';
+import { userBrowserTool } from './user-browser.js';
+import { ChangeWatch, type Topic } from './watch.js';
 import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 
 export { htmlToText, parseSearchResults };
@@ -69,7 +75,9 @@ export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 /** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */
 const MAX_STEPS = 40;
 /** A chat this quiet is over for now, and worth learning from. */
-const LEARN_AFTER_MS = 90000;
+const LEARN_AFTER_MS = 30000;
+/** Old chats are read one at a time and slowly, so a free model still has room for the user. */
+const CATCH_UP_MS = 3 * 60000;
 
 export interface JiniOptions {
   /** Stream reply text to the UI as it is written (message.delta events). */
@@ -221,8 +229,15 @@ export class Jini extends EventEmitter {
   /** Jini's own browser window, for work in the background. */
   readonly own: OwnBrowser;
   readonly setup: Setup;
+  readonly connector: Connector;
+  readonly live: Live;
   readonly undo: UndoLog;
+  /** The browser Windows opens links in. */
+  private usualBrowser?: BrowserName;
   private worldTimer?: NodeJS.Timeout;
+  private traceTimer?: NodeJS.Timeout;
+  private catchTimer?: NodeJS.Timeout;
+  private changes?: ChangeWatch;
   private worldSeen = '';
   private readonly bg?: { detachMs: number; quietMs: number; planMs: number };
   private readonly newsTimers = new Map<string, NodeJS.Timeout>();
@@ -389,6 +404,28 @@ export class Jini extends EventEmitter {
       env: this.env,
       show: (place) => this.emitEvent({ type: 'ui.go', place })
     });
+    this.mcp.passes = {
+      get: (id) => (this.store.getSetting<Record<string, Pass>>('mcp.passes') ?? {})[id],
+      set: (id, p) => {
+        const { [id]: _, ...rest } = this.store.getSetting<Record<string, Pass>>('mcp.passes') ?? {};
+        this.store.setSetting('mcp.passes', p ? { ...rest, [id]: p } : rest);
+      }
+    };
+    this.connector = new Connector({
+      mcp: this.mcp,
+      add: (c) => this.addMcpServer(c),
+      remove: (id) => this.removeMcpServer(id),
+      broker: this.broker,
+      fetch: this.webFetch as typeof fetch,
+      open: (url) => this.launcher(url, 'url').then(() => undefined),
+      show: (place) => this.emitEvent({ type: 'ui.go', place }),
+      app: (name) => {
+        const hit = this.apps.lookup(name);
+        return 'app' in hit ? hit.app.name : undefined;
+      },
+      plugin: (name) => this.setup.addPlugin(name),
+      ready: () => this.refreshMcpTools()
+    });
     this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
     this.memoryTimer.unref?.();
@@ -437,6 +474,31 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(this.files.tools());
     this.tools.register(this.undo.tool());
     this.tools.register(this.setup.tool());
+    this.tools.register(this.connector.tool());
+    this.live = new Live({
+      ff: this.freefall,
+      on: () => this.screenControlOn(),
+      // While a step uses the screen, work in the background keeps its hands off it. The model's own steps see to that themselves.
+      call: async (name, args, ctx) => {
+        const free = await this.site.screen.enter(ctx.signal);
+        try {
+          return await this.tools.call(name, args, ctx);
+        } finally {
+          free();
+        }
+      },
+      isApp: (name) => 'app' in this.apps.lookup(name),
+      keep: (said, did) => {
+        const chat = this.liveChat();
+        this.sessions.append(chat, 'user', [{ type: 'text', text: said }]);
+        this.tell(chat, did);
+      },
+      think: async (text, note) => {
+        const chat = this.liveChat();
+        this.notes.set(chat, note);
+        return this.handle(text, { sessionId: chat });
+      }
+    });
     if (this.own.which()) this.tools.registerAll(this.own.tools());
     this.oldWindowTools = builtins.filter((t) => OLD_WINDOW_TOOLS.has(t.name));
     this.browserTools = builtins.filter((t) => t.name.startsWith('browser_'));
@@ -447,6 +509,7 @@ export class Jini extends EventEmitter {
     this.offerAppTools();
     this.offerBrowserTools(this.browser.status().connected);
     this.syncFabric();
+    this.changes = new ChangeWatch(this.store.db, (t) => this.onChanged(t));
     // Work that was cut off goes on where it can.
     if (this.bg) {
       this.jobs.resume();
@@ -531,13 +594,74 @@ export class Jini extends EventEmitter {
     this.learning.clear();
   }
 
+  private readonly notes = new Map<string, string>();
+  /** Goes with one message to the model and is not kept. */
+  private takeNote(sessionId?: string): string {
+    const n = (sessionId && this.notes.get(sessionId)) || '';
+    if (sessionId) this.notes.delete(sessionId);
+    return n;
+  }
+
+  /** The chat that belongs to the live bar. A new one starts after a quiet night. */
+  liveChat(): string {
+    const id = this.store.getSetting<string>('live.session');
+    const s = id ? this.sessions.get(id) : undefined;
+    if (s && Date.now() - s.updatedAt < 8 * 3600000) return s.id;
+    const now = this.store.getSetting<string>('session.current');
+    const fresh = this.sessions.create('Live');
+    this.store.setSetting('live.session', fresh.id);
+    if (now) this.store.setSetting('session.current', now);
+    return fresh.id;
+  }
+
+  private readonly liveStops = new Set<AbortController>();
+  /** Something said to the live bar. */
+  async liveDo(text: string): Promise<LiveAnswer> {
+    const chat = this.liveChat();
+    if (/^(stop|cancel|enough|halt)[.! ]*$/i.test(text.trim())) {
+      this.liveStop();
+      return { say: 'Stopped', by: 'jini', ok: true, ms: 0, stay: true };
+    }
+    const ac = new AbortController();
+    this.liveStops.add(ac);
+    this.emitEvent({ type: 'live.started', sessionId: chat });
+    try {
+      return await this.live.do(text, ac.signal, chat);
+    } finally {
+      this.liveStops.delete(ac);
+    }
+  }
+
+  liveStop(): void {
+    for (const a of this.liveStops) a.abort(new Error('stopped'));
+    this.freefall.letGo();
+    const chat = this.store.getSetting<string>('live.session');
+    if (chat) this.cancelTurn(chat);
+  }
+
+  /** What was said in plain words is known at once, without asking a model. */
+  private learnNow(said: string, sessionId: string): void {
+    if (!this.learningOn()) return;
+    const got = learnAtOnce(this.memory, said);
+    for (const f of got) {
+      this.memory.from(f.id, 'chat', sessionId);
+      for (const name of [f.subject, f.object]) {
+        const t = this.fabric.named(name);
+        if (t && t.id !== 'you') this.fabric.tie(`chat:${sessionId}`, 'about', t.id);
+      }
+    }
+    if (got.length) this.broker.audit('jini', 'memory.learn', 'automatic', 'executed', `Learned: ${got.map((f) => `${f.subject} ${f.predicate} ${f.object}`).join('; ')}`.slice(0, 500));
+  }
+
   /** Once a chat has been quiet for a while, note what the user said about themselves in it. */
   private learnLater(sessionId: string, model: LanguageModel): void {
     clearTimeout(this.learning.get(sessionId));
     if (!this.learningOn()) return;
     const t = setTimeout(() => {
       this.learning.delete(sessionId);
-      void this.learnFrom(sessionId, model).catch((e: Error) => this.broker.audit('jini', 'memory.learn', 'automatic', 'failed', e.message.slice(0, 200)));
+      void this.learnFrom(sessionId, model)
+        .then(() => this.recapChat(sessionId, model))
+        .catch((e: Error) => this.broker.audit('jini', 'memory.learn', 'automatic', 'failed', e.message.slice(0, 200)));
     }, this.learnAfterMs);
     t.unref?.();
     this.learning.set(sessionId, t);
@@ -560,6 +684,39 @@ export class Jini extends EventEmitter {
       if (t && t.id !== 'you') this.fabric.tie(`chat:${sessionId}`, 'about', t.id);
     }
     return got.facts.length;
+  }
+
+  private lastMessageAt(sessionId: string): number {
+    return this.sessions.messages(sessionId).at(-1)?.createdAt ?? 0;
+  }
+
+  /** Writes down what a chat was about, once there is something to say and only when it moved on since. */
+  async recapChat(sessionId: string, model: LanguageModel): Promise<boolean> {
+    if (!this.learningOn() || this.turns.has(sessionId)) return false;
+    const last = this.lastMessageAt(sessionId);
+    if (!last || last <= (this.store.getSetting<number>(`recap.upto.${sessionId}`) ?? 0)) return false;
+    const lines = this.sessions.messages(sessionId).map((m) => ({ role: m.role, text: m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n') })).filter((l) => l.text.trim());
+    const enough = lines.filter((l) => l.role === 'user').reduce((n, l) => n + l.text.length, 0) > 40;
+    const note = enough ? await recap(lines, model, this.closed.signal) : undefined;
+    if (!this.sessions.get(sessionId) || this.closed.signal.aborted) return false;
+    this.store.setSetting(`recap.upto.${sessionId}`, last);
+    if (!note) return false;
+    this.syncChat(sessionId);
+    this.fabric.setNote(`chat:${sessionId}`, note);
+    this.fabric.mention(`chat:${sessionId}`, note);
+    return true;
+  }
+
+  /** Reads one older chat that was closed before Jini could learn from it. True when there was one. */
+  async catchUp(): Promise<boolean> {
+    if (!this.learningOn() || this.turns.size || Date.now() - this.lastTalk < 20000 || this.jobs.open().some((j) => j.state === 'working')) return false;
+    const seen = (k: string, id: string) => this.store.getSetting<number>(`${k}.upto.${id}`) ?? 0;
+    const next = this.sessions.list(200).find((s) => s.messageCount > 0 && !this.learning.has(s.id) && Date.now() - s.updatedAt < 60 * 86400000 && this.lastMessageAt(s.id) > seen('recap', s.id));
+    const model = next && (await this.workModel());
+    if (!next || !model) return false;
+    await this.learnFrom(next.id, model);
+    await this.recapChat(next.id, model);
+    return true;
   }
 
   /** Work cut off by a crash or shutdown is closed, so nothing looks like it is still running. */
@@ -587,6 +744,7 @@ export class Jini extends EventEmitter {
     this.cancelTurn(id);
     this.store.deleteSetting(`todos.${id}`);
     this.store.deleteSetting(`learn.upto.${id}`);
+    this.store.deleteSetting(`recap.upto.${id}`);
     clearTimeout(this.learning.get(id));
     this.learning.delete(id);
     this.compactor.forget(id);
@@ -678,6 +836,9 @@ export class Jini extends EventEmitter {
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     clearInterval(this.worldTimer);
+    clearInterval(this.traceTimer);
+    clearInterval(this.catchTimer);
+    this.changes?.stop();
     this.scheduler.stop();
     this.cancelTurn();
     this.workforce.queue.cancelAll();
@@ -847,7 +1008,7 @@ export class Jini extends EventEmitter {
   /** The model gets one way to use apps: app control when it runs, the older window tools when it cannot, none when switched off. */
   private offerAppTools(): void {
     if (!this.tools) return;
-    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || n === 'take_photo' || OLD_WINDOW_TOOLS.has(n));
+    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || n === 'use_browser' || n === 'take_photo' || OLD_WINDOW_TOOLS.has(n));
     if (!this.screenControlOn()) return;
     const state = this.freefall.getStatus().state;
     if (state !== 'ready' && state !== 'starting') return this.tools.registerAll(this.oldWindowTools);
@@ -858,7 +1019,12 @@ export class Jini extends EventEmitter {
         if (t) this.appUsed(t.id, sessionId);
       }
     };
-    this.tools.registerAll([...appTools(this.freefall, this.broker, () => this.screenMode(), memory, { more: () => this.asksMore(), personal: (t) => this.isPersonal(t) }), cameraTool(this.freefall, this.broker)]);
+    const both = appTools(this.freefall, this.broker, () => this.screenMode(), memory, { more: () => this.asksMore(), personal: (t) => this.isPersonal(t) });
+    this.tools.registerAll([...both, cameraTool(this.freefall, this.broker)]);
+    const open = this.tools.get('open_url');
+    const pick = (n: string) => both.find((t) => t.name === n);
+    if (open && pick('look_at_app') && pick('use_app'))
+      this.tools.register(userBrowserTool({ ff: this.freefall, look: pick('look_at_app')!, use: pick('use_app')!, open, usual: () => this.usualBrowser, installed: () => this.browsers.installed(), asked: (actor) => this.broker.whyFor?.(actor) }));
   }
 
   /** Tools for browser tabs exist for the model only while the extension that carries them out is there. */
@@ -887,12 +1053,14 @@ export class Jini extends EventEmitter {
   private runtimeContext(allow: (tool: string) => boolean = () => true): string {
     const b = this.browser.status();
     const ff = this.freefall.getStatus();
+    const has = (n: string) => allow(n) && !!this.tools.get(n);
     const lines = [
-      `- Browser extension: ${b.connected ? `connected, ${b.tabs.length} tab(s) open (use browser_* tools)` : `not connected. To use a page that is open in a browser, use ${this.tools.get('use_app') ? 'look_at_app and use_app on the browser window' : 'open_url and open_search'}`}`,
-      `- App control (look_at_app, use_app): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
+      `- App control (look_at_app, use_app, use_browser): ${!this.screenControlOn() ? 'turned off by the user in Settings' : ff.state === 'ready' || ff.state === 'starting' ? { look: 'ready, but only to look', background: 'ready, without the mouse and keyboard', drive: 'ready' }[this.screenMode()] : ff.state === 'unavailable' ? `unavailable: ${ff.reason}` : 'not working right now'}`,
+      ...(b.connected ? [`- The optional browser extension is connected, ${b.tabs.length} tab(s) open (browser_* tools)`] : [])
     ];
-    const can = this.tools.catalog().filter((t) => allow(t.name)).map((t) => t.name);
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (live list of your tools): ${can.join(', ')}`;
+    const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
+    const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */
@@ -1145,9 +1313,30 @@ export class Jini extends EventEmitter {
       this.syncFabric();
       if (!first) this.emitEvent({ type: 'world.changed' });
     };
-    setTimeout(() => void look(), 4000).unref?.();
+    setTimeout(() => void look(), 1500).unref?.();
     this.worldTimer = setInterval(() => void look(), WORLD_MS);
     this.worldTimer.unref?.();
+    const read = () => void this.catchUp().catch(() => undefined);
+    setTimeout(read, 60000).unref?.();
+    this.catchTimer = setInterval(read, CATCH_UP_MS);
+    this.catchTimer.unref?.();
+    if (this.onWindows()) void usualBrowser().then((b) => (this.usualBrowser = b));
+    // Signing in or installing something leaves a trace on the disk. Seeing it takes a few seconds instead of minutes.
+    let trace = this.coders.trace();
+    this.traceTimer = setInterval(() => {
+      const now = this.coders.trace();
+      if (now === trace) return;
+      trace = now;
+      void look();
+    }, 3000);
+    this.traceTimer.unref?.();
+  }
+
+  /** Something that is kept changed. Memory mirrors it first, so every screen then shows the same. */
+  private onChanged(topics: Topic[]): void {
+    if (this.closed.signal.aborted) return;
+    if (topics.some((t) => t === 'agents' || t === 'schedule' || t === 'jobs' || t === 'settings')) this.syncFabric();
+    this.emitEvent({ type: 'changed', topics });
   }
 
   /** A job that asks for permission waits for the answer, and says so. */
@@ -1337,8 +1526,9 @@ export class Jini extends EventEmitter {
         registry: this.tools,
         history,
         // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
-        text: `${text}\n\n(Now: ${nowText()})${this.fabric.forMessage(text, page.ids, session?.id)}`,
+        text: `${text}\n\n(Now: ${nowText()})${this.fabric.forMessage(text, page.ids, session?.id)}${this.takeNote(session?.id)}`,
         maxSteps: MAX_STEPS,
+        secondLook: (reply: string, done: ToolOutcome[]) => gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))),
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
         system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
@@ -1431,6 +1621,7 @@ export class Jini extends EventEmitter {
       this.emitEvent({ type: 'message', goalId: goal.id, sessionId: session?.id, text: reply, spoken: spoken(reply) });
     }
     if (session && !signal.aborted) {
+      if (!fromAutomation) this.learnNow(said, session.id);
       this.learnLater(session.id, model);
       if (!fromAutomation) this.notice(said, history, session.id, model);
     }
@@ -2005,6 +2196,7 @@ export class Jini extends EventEmitter {
 
   async removeMcpServer(id: string): Promise<boolean> {
     this.store.setSetting('mcp.user', (this.store.getSetting<McpServerConfig[]>('mcp.user') ?? []).filter((c) => c.id !== id));
+    this.mcp.passes?.set(id, undefined);
     return this.mcp.remove(id);
   }
 

@@ -28,7 +28,8 @@ export async function mcpToolDefs(mcp: Pick<McpManager, 'list' | 'listTools' | '
         args: z.record(z.string(), z.unknown()),
         jsonSchema: schema,
         examples: [],
-        risk: 'controlled',
+        // Reading in a service the user signed in to goes ahead, like reading anywhere else. Everything else asks.
+        risk: server.own && t.readOnly ? 'automatic' : 'controlled',
         async run(args, ctx) {
           const r = await mcp.callTool(server.id, t.name, args as Record<string, unknown>, undefined, ctx.signal);
           const isError = typeof r === 'object' && r !== null && (r as { isError?: boolean }).isError === true;

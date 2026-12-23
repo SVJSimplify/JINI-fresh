@@ -35,6 +35,8 @@ export interface Chat {
   /** Typed while Jini was working. Sent when the current reply ends. */
   queued?: string;
   todos: Todo[];
+  /** Messages up to this one reach the model as a summary. */
+  foldedUpTo?: string;
   loaded: boolean;
 }
 
@@ -103,8 +105,8 @@ async function refresh() {
 
 /** Read a chat back from the core, which is the record of what was really said and done. */
 async function reload(id: string, p: Partial<Chat> = {}) {
-  const [{ messages }, todos] = await Promise.all([client.session(id), client.call<Todo[]>("todos.get", { sessionId: id }).catch(() => [])]);
-  patch(id, { lines: toLines(messages), todos, loaded: true, ...p });
+  const [{ messages, foldedUpTo }, todos] = await Promise.all([client.session(id), client.call<Todo[]>("todos.get", { sessionId: id }).catch(() => [])]);
+  patch(id, { lines: toLines(messages), foldedUpTo, todos, loaded: true, ...p });
 }
 
 async function settle(id: string) {
@@ -117,6 +119,19 @@ async function settle(id: string) {
     void send(next, id);
   }
 }
+
+export const hasModel = () => state.hasModel;
+
+let listSoon = 0;
+client.onEvent((e) => {
+  const topics = e.type === "changed" ? ((e.topics as string[] | undefined) ?? []) : [];
+  if (e.type === "world.changed" || topics.includes("settings")) void checkModel();
+  // Renamed, deleted or started somewhere else, for example on the phone.
+  if (topics.includes("chats")) {
+    window.clearTimeout(listSoon);
+    listSoon = window.setTimeout(() => void refresh().catch(() => undefined), 600);
+  }
+});
 
 export async function checkModel() {
   const k = await client.providerKinds().catch(() => null);
@@ -167,8 +182,15 @@ client.onEvent((e) => {
 
 export async function send(text: string, id = state.current) {
   const q = text.trim();
+  if (making && id === state.current) id = await making.catch(() => id);
   if (!q || !id) return;
   if (chat(id).live) {
+    // A plain yes or no while Jini waits for an OK is the answer to that, not the next message.
+    if (q.length < 30) {
+      const r = await client.call<{ answer: string | null }>("approvals.say", { text: q }).catch(() => null);
+      if (r?.answer === "yes" || r?.answer === "no") return;
+    }
+    if (!chat(id).live) return send(text, id);
     patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
     return;
   }
@@ -191,17 +213,47 @@ export const unqueue = (id = state.current) => patch(id, { queued: undefined });
 export async function open(id: string) {
   set({ current: id });
   const r = await client.openSession(id);
-  patch(id, (c) => ({ lines: c.live ? c.lines : toLines(r.messages), loaded: true }));
+  patch(id, (c) => ({ lines: c.live ? c.lines : toLines(r.messages), foldedUpTo: r.foldedUpTo, loaded: true }));
   void client.call<Todo[]>("todos.get", { sessionId: id }).then((todos) => patch(id, { todos }), () => undefined);
 }
 
+/** What is written but not sent yet, for each chat. */
+const drafts = new Map<string, string>();
+export const draft = (id: string) => drafts.get(id) ?? "";
+export const setDraft = (id: string, text: string) => void (text ? drafts.set(id, text) : drafts.delete(id));
+
+/** Set while a new chat is on its way. What is sent meanwhile belongs to it. */
+let making: Promise<string> | undefined;
+
 /** An unused chat is reused, so the list does not fill up with empty ones. */
 export async function create() {
-  const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
-  if (blank) return open(blank.id);
-  const s = await client.newSession();
-  patch(s.id, { ...EMPTY, loaded: true });
-  set({ current: s.id });
+  if (making) return void (await making);
+  const from = state.current;
+  const had = draft(from);
+  // Whoever types right after pressing New chat means the new one.
+  const move = (to: string) => {
+    if (to === from || draft(from) === had) return;
+    setDraft(to, draft(from));
+    setDraft(from, had);
+  };
+  making = (async () => {
+    const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
+    if (blank) {
+      move(blank.id);
+      await open(blank.id);
+      return blank.id;
+    }
+    const s = await client.newSession();
+    move(s.id);
+    patch(s.id, { ...EMPTY, loaded: true });
+    set({ current: s.id });
+    return s.id;
+  })();
+  try {
+    await making;
+  } finally {
+    making = undefined;
+  }
   await refresh();
 }
 

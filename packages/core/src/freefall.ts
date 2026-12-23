@@ -136,7 +136,7 @@ export class FreefallBridge {
   }
 
   /** One request. Cancelling tells the helper to let go at once, and ends it if it does not. */
-  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
+  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle' | 'dictate', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
     if (signal?.aborted) throw new Error('cancelled');
     if (this.status.state !== 'ready') await this.start();
     const child = this.child;

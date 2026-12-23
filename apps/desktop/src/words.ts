@@ -1,37 +1,62 @@
 import type { ToolRun } from "./chat";
 
 /** What a tool does, in words: while it runs, and once it has. */
-const DOING: Record<string, [string, string]> = {
-  open_url: ["Opening", "Opened"],
-  open_search: ["Searching", "Searched"],
-  open_app: ["Opening", "Opened"],
-  web_search: ["Searching the web for", "Searched the web for"],
-  read_webpage: ["Reading", "Read"],
-  browser_tabs: ["Looking at your tabs", "Looked at your tabs"],
-  browser_read: ["Reading the page", "Read the page"],
-  browser_click: ["Clicking", "Clicked"],
-  browser_type: ["Typing", "Typed"],
-  list_windows: ["Looking at your windows", "Looked at your windows"],
-  use_app: ["Working in the app", "Worked in the app"],
-  schedule_task: ["Scheduling", "Scheduled"],
-  remember: ["Making a note", "Made a note"],
-  recall: ["Checking what I know", "Checked what I know"],
-  todo_write: ["Writing the plan", "Wrote the plan"],
-  create_agent: ["Creating agent", "Created agent"],
-  delegate: ["Handing over", "Handed over"],
-  save_routine: ["Saving routine", "Saved routine"],
-  skill: ["Learning the steps for", "Learned the steps for"]
+const DOING: Record<string, [now: string, done: string, base: string]> = {
+  open_url: ["Opening", "Opened", "open"],
+  open_search: ["Searching for", "Searched for", "search for"],
+  open_app: ["Opening", "Opened", "open"],
+  play_video: ["Playing", "Looked up on YouTube", "play"],
+  find_app: ["Looking for the app", "Looked for the app", "find the app"],
+  note_app: ["Noting a tip for", "Noted a tip for", "note a tip for"],
+  take_photo: ["Taking a photo", "Took a photo", "take a photo"],
+  web_search: ["Searching the web for", "Searched the web for", "search the web for"],
+  read_webpage: ["Reading", "Read", "read"],
+  result_query: ["Reading on", "Read on", "read on"],
+  browser_tabs: ["Looking at your tabs", "Looked at your tabs", "look at your tabs"],
+  browser_read: ["Reading the page", "Read the page", "read the page"],
+  browser_click: ["Clicking", "Clicked", "click"],
+  browser_type: ["Typing", "Typed", "type"],
+  list_windows: ["Looking at your windows", "Looked at your windows", "look at your windows"],
+  look_at_app: ["Looking at", "Looked at", "look at"],
+  use_app: ["Working in", "Worked in", "work in"],
+  use_browser: ["Working in your browser", "Worked in your browser", "work in your browser"],
+  schedule_task: ["Scheduling", "Scheduled", "schedule"],
+  remember: ["Making a note", "Made a note", "make a note"],
+  recall: ["Checking what I know about", "Checked what I know about", "check what I know about"],
+  forget: ["Forgetting", "Forgot", "forget"],
+  todo_write: ["Writing the plan", "Wrote the plan", "write the plan"],
+  create_agent: ["Creating the agent", "Created the agent", "create the agent"],
+  list_agents: ["Looking at your agents", "Looked at your agents", "look at your agents"],
+  update_agent: ["Changing the agent", "Changed the agent", "change the agent"],
+  remove_agent: ["Deleting the agent", "Deleted the agent", "delete the agent"],
+  coding_agents: ["Looking at your coding agents", "Looked at your coding agents", "look at your coding agents"],
+  code_task: ["Handing to a coding agent:", "Handed to a coding agent:", "hand to a coding agent:"],
+  delegate: ["Handing over:", "Handed over:", "hand over:"],
+  save_routine: ["Saving the routine", "Saved the routine", "save the routine"],
+  install_capability: ["Installing", "Installed", "install"],
+  skill: ["Learning the steps for", "Learned the steps for", "learn the steps for"]
 };
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const plainName = (tool: string) => tool.replace(/^mcp_/, "").replace(/[._]/g, " ");
+/** "Searching the web for" needs something after it. Without it, the sentence ends earlier. */
+const whole = (s: string, target?: string) => (target ? s : s.replace(/ ?(for|at|in|about|:)$/, "").replace(/:$/, ""));
+
 export function toolWords(tool: string, running = false): string {
   const w = DOING[tool];
-  return w ? w[running ? 0 : 1] : cap(tool.replace(/^mcp_/, "").replace(/[._]/g, " "));
+  return w ? w[running ? 0 : 1] : cap(plainName(tool));
 }
 
-/** Past tense only for what really happened. */
-export const stepWords = (r: ToolRun) => toolWords(r.tool, r.status !== "ok");
+/** The name of a step in words. Past tense only for what really happened, and a failure never sounds like it is still going. */
+export function stepName(tool: string, status: string, target?: string): string {
+  const w = DOING[tool];
+  if (status === "running") return whole(w ? w[0] : `Using ${plainName(tool)}`, target);
+  if (status === "ok") return whole(w ? w[1] : `Used ${plainName(tool)}`, target);
+  return whole(`${status === "denied" || status === "cancelled" ? "Did not" : "Could not"} ${w ? w[2] : `use ${plainName(tool)}`}`, target);
+}
+
+export const stepWords = (r: ToolRun) => stepName(r.tool, r.status, r.target);
 
 /** The core adds a tool's raw input to its description for the log. People get the sentence. */
 export const sentence = (s: string) => cap(s.replace(/\s*\{[\s\S]*\}(?=\s*(\(|$))/, "").trim());

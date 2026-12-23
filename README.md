@@ -2,6 +2,15 @@
 
 A personal AI operator you can chat with. Jini turns plain-language goals into plans, delegates them to AI "employees", and runs them under an explicit permission model. One core process holds all state; the desktop and Android apps are thin clients.
 
+## Get it on Windows
+
+1. Take the newest `Jini_…_x64-setup.exe` from [Releases](https://github.com/SVJSimplify/JINI-fresh/releases) and open it. It is not signed with a Windows certificate yet, so Windows may say it does not know the publisher: choose More info, then Run anyway.
+2. Press Start free, or choose I have my own key. That is the whole setup.
+
+New versions are fetched quietly. Restart to update appears in the menu once one is ready, and waits for work that is still running.
+
+Everyday screens are Chat, Agents, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
+
 ## Layout
 
 | Path | Role |
@@ -64,7 +73,7 @@ CI (`.github/workflows/ci.yml`) runs core, desktop web, Windows Tauri build, and
 Implemented:
 - Core: intent routing, goals, employees, automations, permission broker with audit log, LLM provider (any OpenAI-compatible or Anthropic endpoint)
 - Browser control: `BrowserBridge` plus the Chromium extension in `apps/browser-extension`; owned background tabs, permission-gated clicks and typing, no password-field input
-- Desktop automation (Windows): app listing and launch, window tree, UI Automation invoke/type/keys, screenshots, all through the permission broker
+- App control (Windows): apps are read as text through UI Automation (no screenshots, so any model that can call tools works), then clicked, typed and scrolled in. Asks once per app and again before steps such as Send, Delete or Pay. Never reads or fills passwords. Built from parts of Freefall in `packages/freefall-control`; apps that describe nothing are read with Windows text recognition
 - Capability discovery and install: search the MCP registry, npm and GitHub, risk scoring, sandboxed npm install, skill install, MCP connect
 - Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
 - UI extensions: generated sandboxed tabs with versioning and rollback
@@ -75,19 +84,19 @@ Implemented:
 - CI for core, extension, desktop web, Windows installer and Android
 
 Not verified:
-- Android and desktop automation have not been exercised on real devices from CI; CI compiles and unit-tests only
+- Android has not been exercised on a real device from CI; it is compiled and unit-tested only. App control is tested in CI on Windows against Notepad, a form, a browser page and a picture-only window
 - Android release signing and store distribution
 
 ## Setup
 
 Browser extension:
 1. Open `chrome://extensions` in a Chromium browser and enable Developer mode.
-2. Choose Load unpacked and select `apps/browser-extension` (the installed app ships it under its `resources/browser-extension` folder; the Browser screen shows the exact path).
-3. Open the extension popup and paste the bridge token from the Browser screen.
+2. Choose Load unpacked and select `apps/browser-extension` (the installed app ships it under its `resources/browser-extension` folder; Settings, Advanced, Browser extension shows the exact path).
+3. Open the extension popup and paste the bridge token from that screen.
 
 Phone pairing:
 1. Install the desktop app. It bundles `cloudflared`, which opens a free Cloudflare quick tunnel to a local pairing port (7778) only; the control port 7777 is never exposed.
-2. In the Phone screen choose Show a code and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
+2. In Settings, Phone choose Show a code and scan the QR code from the Android app. The QR carries the current `https://*.trycloudflare.com` address.
 3. A quick tunnel gets a new random address each time the desktop restarts. When that happens the Phone screen says so; scan a new code with each phone to reconnect.
 
 Core environment: `JINI_PORT`, `JINI_DATA_DIR`, `JINI_SKILLS`, `JINI_CLOUDFLARED` (path to cloudflared, set by the desktop app), `JINI_PAIR_PORT`, `JINI_EXTENSION_DIR`.
@@ -110,24 +119,38 @@ Without the signing secret CI still builds the installer but skips the release a
 Jini reads plugins in the Claude Code layout, so existing plugins work as they are:
 `.claude-plugin/plugin.json`, `skills/*/SKILL.md`, `commands/*.md` (slash commands with `$ARGUMENTS`),
 `agents/*.md` (helpers for the `delegate` tool), `hooks/hooks.json` (PreToolUse, PostToolUse,
-UserPromptSubmit, SessionStart) and `.mcp.json`. Install from the Plugins screen with `owner/repo`,
+UserPromptSubmit, SessionStart) and `.mcp.json`. Install from Settings, Advanced, Plugins and servers with `owner/repo`,
 `plugin@owner/marketplace` or a folder path. Jini lists every command and server a plugin would run
 and asks before installing it. MCP servers can also be added by hand and reconnect on their own.
 
 Other agent features: Act and Plan modes, a to-do list per chat, permission rules (allow, ask or
 never, with wildcards, plus "Always allow" on approvals), retries and backup models, chat
 summaries for long conversations, helper agents, routines (Goose recipe format) and streamed
-replies. Settings, Engine can switch the loop to Cline's open-source agent runtime.
+replies. Settings, Advanced, Engine can switch the loop to Cline's open-source agent runtime.
 
 ## Agent and tools
 
 Jini's core runs an agent loop: the model picks from a fixed set of typed tools (`packages/core/src/tools/`), fills in their arguments, sees each result and continues until the request is done. Every tool has a schema, a usage doc and examples. Arguments are checked in code before anything runs; a bad call is sent back to the model with the tool's doc instead of running. Each call ends as `ok`, `failed`, `rejected_args`, `denied`, `not_possible` or `unknown_tool`, and the app shows which. Tools from connected MCP servers are added automatically. Conversations are saved in the local SQLite database and earlier turns are sent as context.
 
-Long-term memory is a layered fact graph in SQLite (`packages/core/src/memory.ts`): `working` facts for the current task expire after a day, `episodic` facts fade if unused, and `core` facts (what the user asks Jini to remember, or facts recalled often) stay. Updating a fact closes the old one instead of deleting it. Relevant and core facts are added to each turn's prompt. The layering follows ideas from Letta/MemGPT and Graphiti; the code is Jini's own.
+Long-term memory is a layered fact graph in SQLite (`packages/core/src/memory.ts`): `working` facts for the current task expire after a day, `episodic` facts fade if unused, and `core` facts (what the user asks Jini to remember, or facts recalled often) stay. Updating a fact closes the old one instead of deleting it. A page of the main facts goes with every message; it only changes when something new is learned, so providers can bill it at the cached price. The layering follows ideas from Letta/MemGPT and Graphiti; the code is Jini's own.
 
-Large tool outputs (over about 1.5 KB) are stored in SQLite with full-text search, and the model receives a short reference plus a preview; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.
+One memory ties everything together (`packages/core/src/fabric.ts`): facts, people, chats, apps, reminders, agents, skills, plugins and routines are things, and ties say how they belong together. Searching it needs no model and no network. Earlier chats are searchable too. When a chat has been quiet for 90 seconds, one small model call (`learn.ts`) lists lasting facts the user stated; each is checked in code against the user's own words, and passwords, PINs and card numbers are never kept. It can be switched off on the Memory screen, which also shows, searches and forgets what is known.
 
-Server methods: `turn.cancel`, `turns.active`, `memory.list`, `memory.forget`, `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
+Apps on Windows come from an index built from the Start menu (`apps.ts`), so nothing has to be set up. It is read at start, when the Start menu changes, every 30 minutes, and once more when an app is not found. Tips on how to use an app are kept with it. `open_url` and `play_video` (`web.ts`) can use a named browser and profile, look at what the window shows afterwards, and say a video plays only when it does. `take_photo` uses the Windows camera and asks every single time.
+
+The user's own agents are real workers: each has a job and instructions, is listed to the model, does its work through the same tools and rules, and its past work is kept (`runs.ts`) and tied into memory. Claude Code, Codex, OpenCode and Hermes are found on the PC and driven through the Agent Client Protocol (`acp.ts`, `coders.ts`). They keep their own sign-in, are always put in a mode that asks, and every question they have is a normal approval that cannot be made permanent. Starting one in a folder asks first. For Claude Code and Codex a small open source adapter is fetched from npm once, after asking.
+
+Bigger requests get a real plan (`plan.ts`: one small model call in a fixed shape, checked in code) and are carried out in the background (`jobs.ts`, `background.ts`) while the chat stays free. Each step has somebody who does it, steps that fail are planned around, the last step looks whether the goal was met, and the result is told when the conversation pauses. Jobs survive a restart. Only one of them uses the screen at a time, and only when nobody is using the PC. A free model's hourly limit makes jobs wait, never the chat (`gate.ts`).
+
+Jini does everyday things by itself. Sending, paying, deleting, installing, changing security or account settings, taking photos and giving out personal details always ask, every time (`permissions.ts`, `weighty` in `freefall.ts`). How a voice plugs in: `docs/voice.md`.
+
+Long chats are folded before they outgrow the model (`compact.ts`): sized by the model's own context, tried with the backup models, with growing pauses after failures, and with the user's own sentences when no model answers. The full messages stay visible and searchable.
+
+Web search (`search.ts`) goes to Exa, then Parallel, then DuckDuckGo, and says which one answered. The first two work without a key up to a daily limit; an Exa key can be added in Settings, Advanced.
+
+Large tool outputs (over about 4 KB) are stored in SQLite with full-text search, and the model receives the first part with a reference; it reads more with the `result_query` tool. This keeps page reads and window trees from filling the context.
+
+Server methods: `turn.cancel`, `turns.active`, `memory.list`, `memory.forget`, `memory.forgetOne`, `memory.setLearning`, `fabric.map`, `fabric.about`, `fabric.search`, `fabric.forget`, `search.get`, `search.set`, `tools.list`, `sessions.list`, `sessions.get`, `sessions.new`, `sessions.rename`, `sessions.delete`; `handle` accepts an optional `sessionId`.
 
 ## License
 

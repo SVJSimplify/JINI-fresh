@@ -14,7 +14,9 @@ export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the
 - The "Current state" section below is live. Trust it over anything said earlier in the conversation.
 - You can see the whole conversation so far. Use it: refer back to what the user said and what you did earlier.
 - When the user tells you a lasting fact or preference (their name, likes, people, plans), save it with remember. What you know about them is listed below. Use recall for more: earlier chats, people, apps and reminders.
-- The "What you can do" section below lists every tool you have right now. When asked what you can do, answer from it.
+- The "What you can do" section below is true right now. When asked what you can do, answer from it in plain words, without tool names. Never say you cannot do something that is on it: try it, and say what happened.
+- If something needs a service or tool you do not have yet, offer to connect it, and use connect when the user agrees.
+- The user's browser is open to you without any extension: use_browser reads and uses the page in front of them.
 - If you need information you do not have, ask one short question.`;
 
 export interface AgentInput {
@@ -34,6 +36,8 @@ export interface AgentInput {
   allowTools?: (name: string) => boolean;
   /** Tokens one turn may take before old tool results are shortened. */
   roomForTurn?: number;
+  /** Looks at a finished reply. What it returns is told to the model, which then gets one more turn. */
+  secondLook?: (text: string, outcomes: ToolOutcome[]) => string | undefined;
   retry?: RetryPolicy;
   stallMs?: number;
 }
@@ -54,7 +58,7 @@ const STALL_WITH_BACKUP_MS = 45000;
 /** Looking again is right once something has been done in between. */
 const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
 /** Pressing Next or scrolling down several times is normal. */
-const PATIENT = new Map([['use_app', 8]]);
+const PATIENT = new Map([['use_app', 8], ['use_browser', 8]]);
 
 /** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
 export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
@@ -219,6 +223,13 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
       messages = [...messages, ...r.answer, { role: 'user', content: NUDGE }];
       r = await pass();
     }
+    const more = r.text && !r.hitStepLimit && used < maxSteps ? input.secondLook?.(r.text, outcomes) : undefined;
+    if (more) {
+      const before = r;
+      messages = [...messages, ...r.answer, { role: 'user', content: more }];
+      r = await pass();
+      if (!r.text) r = { ...before, hitStepLimit: r.hitStepLimit };
+    }
     return { text: r.text, outcomes, steps: used, hitStepLimit: r.hitStepLimit };
   } catch (e) {
     stalled();
@@ -270,6 +281,7 @@ const TRIED: Record<string, string> = {
   play_video: 'play that',
   look_at_app: 'look at the app',
   use_app: 'use the app',
+  use_browser: 'use your browser',
   take_photo: 'take a photo',
   schedule_task: 'set the reminder',
   delegate: 'get that done by a helper',

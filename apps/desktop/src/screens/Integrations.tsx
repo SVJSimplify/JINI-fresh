@@ -16,7 +16,7 @@ interface PluginInfo {
   commands: string[];
   agents: string[];
   hooks: unknown[];
-  mcp: unknown[];
+  mcp: { id: string; summary: string; needs: string[] }[];
 }
 
 interface McpRow {
@@ -26,11 +26,12 @@ interface McpRow {
   connected: boolean;
   tools?: number;
   error?: string;
+  needsSignIn?: boolean;
 }
 
 export function Integrations() {
   return (
-    <Page title="Plugins" about="Teach Jini new skills and connect it to other services">
+    <Page title="Plugins and servers" about="Every way to add something, also by address or command">
       <Finder />
       <Plugins />
       <Mcp />
@@ -169,6 +170,7 @@ function Plugins() {
           <Rows items={d} id={(p) => p.name}>
             {(p) => {
               const has = [p.skills.length && count(p.skills.length, "skill"), p.commands.length && count(p.commands.length, "command"), p.agents.length && count(p.agents.length, "helper"), p.hooks.length && count(p.hooks.length, "hook"), p.mcp.length && count(p.mcp.length, "MCP server")].filter(Boolean);
+              const needs = [...new Set(p.mcp.flatMap((m) => m.needs))];
               return (
                 <>
                   <RowText title={<>{p.name} {p.version && <small>{p.version}</small>}</>} meta={has.join(", ")}>
@@ -176,6 +178,7 @@ function Plugins() {
                   </RowText>
                   <Switch label={`Use ${p.name}`} isLabelHidden value={p.enabled} changeAction={async (on) => void (await act(() => client.call("plugins.setEnabled", { name: p.name, enabled: on }), on ? `${p.name} is on` : `${p.name} is off`).then(r.reload))} />
                   <Sure label={`Remove ${p.name}`} title={`Remove ${p.name}?`} description="Its skills, commands and servers go with it." onYes={() => act(() => client.call("plugins.remove", { name: p.name }), `${p.name} is removed`).then(r.reload)} />
+                  {needs.length > 0 && p.enabled && <Keys plugin={p.name} needs={needs} onDone={r.reload} />}
                 </>
               );
             }}
@@ -183,6 +186,27 @@ function Plugins() {
         )}
       </Gate>
     </Section>
+  );
+}
+
+/** A plugin's server waits until it has the values it asks for. */
+export function Keys({ plugin, needs, onDone }: { plugin: string; needs: string[]; onDone: () => void }) {
+  const act = useAct();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const ready = needs.every((n) => values[n]?.trim());
+  return (
+    <form
+      className="inline-form row-extra"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) void act(() => client.call("plugins.setValues", { name: plugin, values }), "Saved. It connects by itself").then(onDone);
+      }}
+    >
+      {needs.map((n) => (
+        <TextInput key={n} label={n.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())} type="password" value={values[n] ?? ""} onChange={(v) => setValues((x) => ({ ...x, [n]: v }))} placeholder="Needed before it can start" width="100%" containerClassName="grow" autoComplete="off" />
+      ))}
+      <Button label="Save" type="submit" isDisabled={!ready} />
+    </form>
   );
 }
 
@@ -236,7 +260,7 @@ function Mcp() {
                 <Dot tone={m.connected ? "live" : m.error ? "bad" : "off"} />
                 <RowText title={m.name} meta={m.connected ? count(m.tools ?? 0, "tool") : m.error ? `Not connected. ${m.error}` : "Not connected"} />
                 {!m.connected && <Button label={`Reconnect ${m.name}`} size="sm" variant="ghost" clickAction={async () => void (await act(() => client.call("mcp.reconnect", { id: m.id }, 90000)).then(r.reload))}>Reconnect</Button>}
-                {!m.id.startsWith("plugin_") && m.id !== "freefall" && <Sure label={`Remove ${m.name}`} title={`Remove ${m.name}?`} description="Jini loses the tools it brings." onYes={() => act(() => client.call("mcp.remove", { id: m.id }), `${m.name} is removed`).then(r.reload)} />}
+                {!m.id.startsWith("plugin_") && <Sure label={`Remove ${m.name}`} title={`Remove ${m.name}?`} description="Jini loses the tools it brings." onYes={() => act(() => client.call("mcp.remove", { id: m.id }), `${m.name} is removed`).then(r.reload)} />}
               </>
             )}
           </Rows>

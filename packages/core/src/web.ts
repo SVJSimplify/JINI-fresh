@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FreefallBridge } from './freefall.js';
@@ -24,7 +24,7 @@ const WHERE: Record<BrowserName, { exe: string[]; data?: string[] }> = {
   brave: { exe: ['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'], data: ['BraveSoftware', 'Brave-Browser', 'User Data'] },
   firefox: { exe: ['Mozilla Firefox', 'firefox.exe'] }
 };
-const BROWSER_EXE = /^(msedge|chrome|brave|firefox|opera|vivaldi|arc|zen|librewolf)$/;
+export const BROWSER_EXE = /^(msedge|chrome|brave|firefox|opera|vivaldi|arc|zen|librewolf)$/;
 
 export class Browsers {
   constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
@@ -88,6 +88,16 @@ export class Browsers {
     const all = this.profiles().filter((p) => !b || p.browser === b);
     return all.length ? `The profiles here are: ${all.map((p) => `${LABEL[p.browser]} ${p.name}`).join(', ')}. Ask the user which one.` : 'No browser profiles were found on this PC.';
   }
+}
+
+/** The browser links open in, from the user's own choice in Windows. */
+export function usualBrowser(): Promise<BrowserName | undefined> {
+  return new Promise((done) => {
+    execFile('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'], { windowsHide: true, timeout: 8000 }, (e, out) => {
+      const id = String(out ?? '').toLowerCase();
+      done(e ? undefined : id.includes('msedge') ? 'edge' : id.includes('chrome') ? 'chrome' : id.includes('brave') ? 'brave' : id.includes('firefox') ? 'firefox' : undefined);
+    });
+  });
 }
 
 /** Starts the browser itself with the address as one argument, so nothing in the address can run a command. */

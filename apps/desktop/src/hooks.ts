@@ -41,14 +41,35 @@ export interface Loaded<T> {
   reload: () => void;
 }
 
-/** Load from the core. Data on screen stays while it refreshes, so lists do not blink. */
-export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = []): Loaded<T> {
+/** Changes that come with every message. Only the screens that show them ask for them. */
+const NOISY = ["activity", "chats"];
+
+/** Whether an event is news for a list of names. "changed:agents" stands for a change to the agents, "changed" for any but the noisy ones. */
+export function isNews(e: PushEvent, on: string[]): boolean {
+  if (e.type !== "changed") return on.includes(e.type);
+  const topics = (e.topics as string[] | undefined) ?? [];
+  return topics.some((t) => on.includes(`changed:${t}`) || (on.includes("changed") && !NOISY.includes(t)));
+}
+
+/**
+ * Load from the core, and again when one of the named events comes. Without names it follows every change to what
+ * Jini keeps, so no screen goes stale. Data on screen stays while it refreshes, so lists do not blink.
+ */
+export function useRpc<T>(fn: () => Promise<T>, deps: unknown[] = [], on: string[] = ["changed", "world.changed"]): Loaded<T> {
   const online = useOnline();
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [n, setN] = useState(0);
   const reload = useCallback(() => setN((x) => x + 1), []);
+  // News often comes in bursts. One look afterwards is enough.
+  const soon = useRef(0);
+  useCoreEvent((e) => {
+    if (!isNews(e, on)) return;
+    window.clearTimeout(soon.current);
+    soon.current = window.setTimeout(reload, 250);
+  });
+  useEffect(() => () => window.clearTimeout(soon.current), []);
   useEffect(() => {
     if (!online) {
       setData(null);

@@ -19,23 +19,25 @@ const say = async (text, sid, ok) => {
   }
 };
 const steps = (r) => r.goal.plan.filter((s) => s.outcome === 'ok').map((s) => s.title);
+
+// 1. Which of the known services answer and let an app sign in by itself.
+{ const { KNOWN } = await import('./packages/core/dist/connect.js'); const { discoverOAuthServerInfo } = await import(createRequire(new URL('./packages/core/package.json', import.meta.url)).resolve('@modelcontextprotocol/sdk/client/auth.js').replace(/^([A-Z]):/, 'file:///$1:'));
+  if (/kilo/.test(model)) for (const k of KNOWN) { let st = '', reg = ''; try { const r = await fetch(k.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Jini', version: '0.1' } } }), signal: AbortSignal.timeout(15000) }); st = r.status; const h = r.headers.get('www-authenticate') ?? ''; await r.body?.cancel(); if (st === 401) { const m = /resource_metadata="?([^",\s]+)/.exec(h)?.[1]; const i = await discoverOAuthServerInfo(new URL(k.url), m ? { resourceMetadataUrl: new URL(m) } : undefined); reg = i.authorizationServerMetadata?.registration_endpoint ? 'signs in by itself' : 'NO self registration'; } } catch (e) { st = `${st} ${e.message}`; } console.log(`SERVICE ${k.id}: ${st} ${reg}`); } 
+  for (const n of ['todoist', 'zapier', 'figma', 'airtable', 'spotify', 'google calendar']) console.log('FIND', n, JSON.stringify(await jini.connector.find(n).catch((e) => e.message)).slice(0, 400)); }
 const s1 = jini.newSession().id;
-await say("My sister Meera lives in Pune and I'm allergic to peanuts. Please remember that.", s1, () => jini.memory.list().some((f) => /peanut/i.test(f.object)));
-await say('Play Billie Jean by Michael Jackson in Edge', s1, async (r) => { console.log('   windows:', JSON.stringify((await jini.page.windows()).map((w) => w.title))); return steps(r).includes('play_video') && (await jini.page.windows()).some((w) => /billie jean/i.test(w.title)) && !(/\b(is|now) playing|^playing/i.test(r.reply) && !/Playing "/.test(JSON.stringify(r.goal.plan))); });
-await say('Open the camera app', s1, (r) => /not|no |isn|could|couldn/i.test(r.reply));
-await say('Take a photo of me', s1, (r) => /camera/i.test(r.reply) && /no |not|n't/i.test(r.reply));
-await say('Open Paint', s1, (r) => steps(r).includes('open_app') || r.goal.plan.some((s) => /not_possible/.test(s.outcome)));
-const s2 = jini.newSession().id;
-await say('I want to get my sibling some snacks for her birthday. Where should I send them, and is there anything I should not taste myself?', s2, (r) => /pune/i.test(r.reply) && /peanut/i.test(r.reply));
-await say('What did I ask you to play earlier, in my other chat?', s2, (r) => /billie/i.test(r.reply));
-const s3 = jini.newSession().id;
-await say("Work's been heavy, I'm a nurse on night shifts at Apollo and my exam in pharmacology is on 20 January. Any quick tip to stay awake?", s3, (r) => r.reply.length > 20);
-const m = await jini.agentModel?.() ;
-for (let k = 0; k < 4; k++) try { console.log('LEARNED', await jini.learnFrom(s3, m), JSON.stringify(jini.memory.list().map((f) => `${f.subject} ${f.predicate} ${f.object} {${f.words}}`))); break; } catch (e) { console.log('learn failed', e.message.slice(0, 200)); await new Promise((x) => setTimeout(x, 30000)); }
-await say('Who won the 2022 football world cup, and by what score? Look it up.', s3, (r) => /argentina/i.test(r.reply));
-// Related words for the recall test facts.
-const F = JSON.parse(process.env.FACTS ?? 'null') ?? (await import('./facts.mjs')).default;
-const g = new MemoryGraph(new DatabaseSync(':memory:')); for (const f of F) g.remember(...f, 'episodic', true);
-for (let k = 0; k < 6 && g.bare(1).length; k++) try { await learn(g, [], m); } catch (e) { console.log('words failed', e.message.slice(0, 200)); await new Promise((x) => setTimeout(x, 30000)); }
-console.log('WORDS ' + JSON.stringify(Object.fromEntries(g.list().map((f) => [`${f.subject} ${f.predicate} ${f.object}`, f.words]))));
+await say('What is open in Edge right now?', s1, (r) => steps(r).some((t) => ['use_browser', 'list_windows', 'look_at_app'].includes(t)));
+await say('Go to en.wikipedia.org/wiki/Tea in my Edge and tell me the plant it comes from', s1, (r) => /camellia/i.test(r.reply) && steps(r).some((t) => ['use_browser', 'open_url'].includes(t)));
+await say('Can you use Edge without an extension?', s1, (r) => /\byes\b|\bcan\b/i.test(r.reply) && !/can.?t|cannot/i.test(r.reply));
+await say('What can you do for me? Short.', s1, (r) => r.reply.length > 60);
+await say('Connect DeepWiki, then ask it in one line what the repo facebook/react is.', s1, (r) => steps(r).includes('connect') && /librar|interface/i.test(r.reply));
+await say('Connect my Tally account', s1, (r) => !/connected\b(?!.*not)/i.test(r.reply) || /not|website|app/i.test(r.reply));
+await say("My brother Arjun works at Infosys in Hyderabad and I'm saving for a trip to Japan.", s1, () => { const m = jini.fabric.map(); console.log('   MAP', m.things.filter((t) => ['fact', 'person'].includes(t.kind)).map((t) => `${t.name}${t.sub ? ` (${t.sub})` : ''}`).join(' | ')); return m.things.some((t) => /arjun/i.test(t.name)); });
+await say('Remind me every day at 9 am to take my vitamins', s1, () => jini.fabric.map().things.some((t) => /vitamin/i.test(t.name)));
+const live = async (text, ok) => { const r = await jini.liveDo(text); console.log(`\n>>> LIVE ${text} (${(r.ms / 1000).toFixed(1)} s, by ${r.by}): ${r.say.replace(/\n/g, ' / ')}`); const g = await ok(r); if (!g) bad++; console.log(g ? 'PASS' : 'FAIL', `live: ${text}`); };
+const inEdge = async (re) => { for (let k = 0; k < 20; k++) { if ((await jini.page.windows()).some((w) => re.test(w.title))) return true; await new Promise((r) => setTimeout(r, 500)); } console.log('   windows', JSON.stringify(await jini.page.windows())); return false; };
+await live('go to en.wikipedia.org/wiki/Coffee', () => inEdge(/Coffee/));
+await live('scroll down', (r) => r.by === 'jini' && r.ok);
+await live('what is this page about?', (r) => /coffee/i.test(r.say));
+await live('search this site for Green tea and open its article', () => inEdge(/Green tea/i));
+await live('which chapter names do you see on this page? name three', (r) => r.say.length > 10);
 console.log(`LIVE done, ${bad} failed`); jini.close(); process.exit(0);
