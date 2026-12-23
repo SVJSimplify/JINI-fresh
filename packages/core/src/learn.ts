@@ -145,7 +145,8 @@ export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: strin
     if (rel) p = rel[1]!.toLowerCase();
     else if (of && known) [s, p] = [known, PLACE[of[2]!.toLowerCase()] ?? of[2]!];
   }
-  const two = you(s) && new RegExp(`^(${REL})$`, 'i').test(p) ? HAS_VERB.exec(o) : null;
+  // Models also write the name small: sister = "meera lives in Pune".
+  const two = you(s) && new RegExp(`^(${REL})$`, 'i').test(p) ? HAS_VERB.exec(o.replace(/^\p{Ll}/u, (c) => c.toUpperCase())) : null;
   return two ? [[s, p, two[1]!], [two[1]!, two[2]!, two[3]!]] : [[s, p, o]];
 }
 

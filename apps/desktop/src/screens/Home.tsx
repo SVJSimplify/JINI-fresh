@@ -3,22 +3,27 @@ import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Markdown } from "@astryxdesign/core/Markdown";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Minus, Square, X } from "lucide-react";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
+import { ArrowDown, ArrowUp, AudioLines, Bot, Brain as BrainIcon, Check, ChevronDown, ChevronRight, Copy, Ellipsis, FolderClock, ListChecks, Mic, Minus, PanelRight, Pencil, Plug, Plus, RotateCcw, ScrollText, Search, Slash, Sparkles, Square, Trash2, Volume2, X } from "lucide-react";
 import { client, type PermissionRequest } from "../api";
 import * as chats from "../chat";
 import type { Chat, Line, Live, Mode, Todo } from "../chat";
 import { Approval } from "../components/Approval";
 import { Beside, useBeside } from "../components/Beside";
 import { Brain, modelName } from "../components/Brain";
+import { useChatDialogs } from "../components/ChatDialogs";
 import { Echo, SPOUT, type EchoMood } from "../components/Echo";
-import { ease } from "../components/Page";
+import { Lamp } from "../components/Lamp";
+import { ease, when } from "../components/Page";
 import { JobCard } from "../components/Jobs";
 import { Smoke } from "../components/Smoke";
 import { Steps } from "../components/Steps";
+import { Dictating, VoiceBar, VoiceSetup, VoiceTrouble } from "../components/Voice";
+import { useGlowIn, useSteady } from "../flow";
 import { isTauri, plain, useAct, useCoreEvent, useOnline, useRpc, useStatus } from "../hooks";
 import { isOpen, useJobs } from "../jobs";
 import { go } from "../nav";
+import * as voice from "../voice";
 
 interface SlashCommand {
   name: string;
@@ -27,7 +32,20 @@ interface SlashCommand {
 }
 
 // Things Jini's own tools can do today.
-const STARTERS = ["Open YouTube and search for lo-fi beats", "Compare three good phones under 20,000 rupees", "Remind me every Friday at 5 to send the report"];
+const STARTERS = [
+  { icon: Search, tint: "blue", title: "Compare for me", say: "Compare three good phones under 20,000 rupees" },
+  { icon: AudioLines, tint: "plum", title: "Play something", say: "Play some lo-fi beats on YouTube" },
+  { icon: FolderClock, tint: "moss", title: "Never forget", say: "Remind me every Friday at 5 to send the report" }
+];
+
+/** The panel on the right can be put away. */
+const kept = () => {
+  try {
+    return localStorage.getItem("beside.shut") === "1";
+  } catch {
+    return false;
+  }
+};
 
 export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: string) => void }) {
   const online = useOnline();
@@ -36,7 +54,18 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   const empty = chat.lines.length === 0 && !live;
   const mood: EchoMood = !online ? "offline" : live ? "thinking" : "idle";
   const beside = useBeside();
-  const side = online && hasModel !== false && beside.any;
+  const [shut, setShut] = useState(kept);
+  const can = online && hasModel !== false && beside.any;
+  const side = can && !shut && !empty;
+  const flip = () => {
+    setShut(!shut);
+    try {
+      localStorage.setItem("beside.shut", shut ? "0" : "1");
+    } catch {
+      /* only a convenience */
+    }
+  };
+  const fresh = !online || hasModel === false;
   // One puff of smoke each time a reply lands.
   const [puff, setPuff] = useState(0);
   const was = useRef(false);
@@ -44,35 +73,101 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
     if (was.current && !live) setPuff((n) => n + 1);
     was.current = !!live;
   }, [!!live]);
-
-  const title = sessions.find((s) => s.id === current)?.title;
+  const { start, dialogs } = useChatDialogs();
+  const session = sessions.find((s) => s.id === current);
+  const calm = empty && !fresh;
   return (
-    <div className={`home${empty ? " home-empty" : ""}${side ? " home-side" : ""}`}>
-      <header className="chat-bar">{!empty && <h1 title={title}>{title}</h1>}</header>
+    <div className={`home${empty ? " home-empty" : ""}${calm ? " home-new" : ""}${side ? " home-side" : ""}`}>
+      <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
+        {!empty && session && (
+          <>
+            <h1 title={session.title}>{session.title}</h1>
+            <DropdownMenu
+              renderTrigger={(p) => <button {...p} className="tool" aria-label="Options for this chat" title="Options"><Ellipsis size={17} /></button>}
+              alignment="start"
+              items={[
+                { label: "Rename", icon: <Pencil size={16} />, onClick: () => start("rename", session) },
+                { label: "Copy the whole chat", icon: <Copy size={16} />, onClick: () => void navigator.clipboard?.writeText(chat.lines.filter((l) => l.role !== "note").map((l) => `${l.role === "you" ? "You" : "Jini"}: ${l.text}`).join("\n\n")) },
+                { type: "divider" },
+                { label: "Delete", icon: <Trash2 size={16} />, variant: "destructive", onClick: () => start("delete", session) }
+              ]}
+            />
+          </>
+        )}
+        <span className="grow" />
+        {can && !empty && (
+          <button className={`tool tool-side${side ? " on" : ""}`} onClick={flip} aria-pressed={side} title={side ? "Hide what is going on" : "Show what is going on"} aria-label="What is going on">
+            <PanelRight size={17} />
+          </button>
+        )}
+      </header>
       <AnimatePresence mode="popLayout" initial={false}>
-        {empty ? (
+        {calm ? (
+          <Hello key="hello" />
+        ) : empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.26, ease }}>
             <Hero mood={mood} hasModel={hasModel} puff={puff} />
           </motion.div>
         ) : (
-          <motion.div key={current} className="thread" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18, ease }}>
+          <motion.div key={current} className="thread" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.22, ease }}>
             <Thread chat={chat} />
           </motion.div>
         )}
       </AnimatePresence>
+      {/* One box for both: with the first message it glides from the middle of the room to its place at the bottom. */}
+      <motion.div layout="position" className="dock-slot" transition={{ type: "spring", stiffness: 320, damping: 36, mass: 0.9 }}>
+        <Dock key={current} current={current} chat={chat} mode={mode} empty={empty} queue={queue} drop={drop} />
+      </motion.div>
+      <AnimatePresence mode="popLayout" initial={false}>{calm && <Starters key="try" />}</AnimatePresence>
       {side && <Beside {...beside} />}
-      <Dock key={current} current={current} chat={chat} mode={mode} empty={empty} queue={queue} drop={drop} />
+      {dialogs}
+      <VoiceSetup onReady={(m) => window.dispatchEvent(new CustomEvent("voice-ready", { detail: m }))} />
     </div>
   );
 }
 
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 5 ? "Still up" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Up late";
+}
+
+/** A new chat: a hello, the message box in the middle of the room, and a few things to try. */
+function Hello() {
+  const me = useRpc(() => client.call<{ callMe: string }>("profile.get"), [], ["world.changed", "changed:settings"]).data?.callMe;
+  return (
+    <motion.h1 className="hello" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} transition={{ duration: 0.36, ease }}>
+      <Lamp size={52} />
+      {me ? `${greeting()}, ${me}` : greeting() === "Still up" || greeting() === "Up late" ? `${greeting()}?` : greeting()}
+    </motion.h1>
+  );
+}
+
+function Starters() {
+  return (
+    <motion.section className="try" aria-label="Things to try" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.45, delay: 0.1, ease } }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.18, ease }}>
+      <h2>Things to try</h2>
+      <ul>
+        {STARTERS.map(({ icon: I, tint, title, say }) => (
+          <li key={say}>
+            <button onClick={() => void chats.send(say)}>
+              <span className={`tile tile-${tint}`} aria-hidden><I size={26} strokeWidth={1.5} /></span>
+              <strong>{title}</strong>
+              <small>{say}</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </motion.section>
+  );
+}
+
+/** Before Jini can answer: no model yet, or its core is not running. */
 function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | null; puff: number }) {
   const echo = useRef<HTMLSpanElement>(null);
   const status = useStatus();
   const online = status === "connected";
   const wrong = status === "unauthorized";
   const fresh = online && hasModel === false;
-  const me = useRpc(() => client.call<{ callMe: string }>("profile.get"), [hasModel], ["world.changed"]).data?.callMe;
   return (
     <>
       <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={-0.95} />
@@ -80,15 +175,13 @@ function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | nu
         <Echo ref={echo} size={250} mood={mood} rise label="Echo, Jini's genie, rising from a lamp" />
       </div>
       <div className="hero-text">
-        <h1>{wrong ? "The core turned down this token" : !online ? "The lamp's gone cold" : fresh ? "Hi, I'm Jini" : me ? `What should I do, ${me}?` : "What should I do on this PC?"}</h1>
+        <h1>{wrong ? "The core turned down this token" : !online ? "The lamp's gone cold" : "Hi, I'm Jini"}</h1>
         <p>
           {wrong
             ? "Paste the token the core printed when it started"
             : !online
               ? "Jini's core isn't running. I'll be back the moment it is"
-              : fresh
-                ? "I open apps, work on websites and look after bigger jobs in the background. One choice and we can start"
-                : "I open apps, work in your browser and on screen, and remember what you tell me"}
+              : "I open apps, work on websites and look after bigger jobs in the background. One choice and we can start"}
         </p>
         {wrong && (
           <div>
@@ -96,18 +189,6 @@ function Hero({ mood, hasModel, puff }: { mood: EchoMood; hasModel: boolean | nu
           </div>
         )}
         {fresh && <Brain first />}
-        {online && hasModel !== false && (
-          <ul className="starters">
-            {STARTERS.map((s) => (
-              <li key={s}>
-                <button onClick={() => void chats.send(s)}>
-                  <CornerDownRight size={15} strokeWidth={1.6} aria-hidden />
-                  {s}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     </>
   );
@@ -167,9 +248,9 @@ function Thread({ chat }: { chat: Chat }) {
         }}
       >
         <div className="log-in">
-          {chat.lines.map((l) => (
+          {chat.lines.map((l, i) => (
             <Fragment key={l.id}>
-              <Message l={l} />
+              <Message l={l} last={!chat.live && i === chat.lines.length - 1} before={chat.lines.slice(0, i).filter((x) => x.role === "you").at(-1)} />
               {l.id === chat.foldedUpTo && <p className="folded">Jini keeps a summary of everything above, so there is room to go on. Nothing is deleted</p>}
             </Fragment>
           ))}
@@ -202,20 +283,67 @@ function Words({ text, streaming }: { text: string; streaming?: boolean }) {
   );
 }
 
-function Message({ l }: { l: Line }) {
+function Act({ icon: I, label, onClick, done }: { icon: typeof Copy; label: string; onClick: () => void; done?: boolean }) {
+  const [ok, setOk] = useState(false);
   return (
-    <motion.article className={`msg msg-${l.role}`} initial={{ opacity: 0, y: l.role === "you" ? 22 : 8, scale: l.role === "you" ? 0.97 : 1 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease }}>
+    <button
+      className="mini"
+      title={label}
+      aria-label={label}
+      onClick={() => {
+        onClick();
+        if (!done) return;
+        setOk(true);
+        window.setTimeout(() => setOk(false), 1300);
+      }}
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span key={ok ? "ok" : "do"} initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.5, opacity: 0 }} transition={{ duration: 0.12 }}>
+          {ok ? <Check size={15} /> : <I size={15} strokeWidth={1.7} />}
+        </motion.span>
+      </AnimatePresence>
+    </button>
+  );
+}
+
+const copy = (t: string) => void navigator.clipboard?.writeText(t);
+
+function Message({ l, last, before }: { l: Line; last: boolean; before?: Line }) {
+  const id = chats.useChats().current;
+  return (
+    <motion.article className={`msg msg-${l.role}${last ? " msg-last" : ""}`} initial={{ opacity: 0, y: l.role === "you" ? 18 : 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease }}>
       {l.items.length > 0 && <Steps items={l.items} />}
-      {l.role === "jini" ? <Words text={l.text} /> : <p>{l.text}</p>}
+      {l.role === "jini" ? <Words text={l.text} /> : <p className="bubble">{l.text}</p>}
+      {l.role !== "note" && l.text && (
+        <div className="acts">
+          {l.role === "you" ? (
+            <>
+              {l.at && <small>{when(l.at)}</small>}
+              <Act icon={RotateCcw} label="Ask again" onClick={() => void chats.send(l.text)} />
+              <Act icon={Pencil} label="Change and ask again" onClick={() => window.dispatchEvent(new CustomEvent("compose", { detail: { id, text: l.text } }))} />
+              <Act icon={Copy} label="Copy" done onClick={() => copy(l.text)} />
+            </>
+          ) : (
+            <>
+              <Act icon={Copy} label="Copy" done onClick={() => copy(l.text)} />
+              <Act icon={Volume2} label="Read aloud" onClick={() => void voice.aloud(l.text)} />
+              {last && before && <Act icon={RotateCcw} label="Try again" onClick={() => void chats.send(before.text)} />}
+            </>
+          )}
+        </div>
+      )}
     </motion.article>
   );
 }
 
 function Writing({ live }: { live: Live }) {
+  const text = useSteady(live.text);
+  const box = useRef<HTMLDivElement>(null);
+  useGlowIn(box, text.length, true);
   return (
-    <article className="msg msg-jini">
-      <Steps items={live.items} live since={live.startedAt} />
-      {live.text && <Words text={live.text} streaming />}
+    <article className="msg msg-jini msg-now">
+      {live.items.length > 0 ? <Steps items={live.items} live since={live.startedAt} /> : !text && <span className="embers" role="status" aria-label="Thinking"><i /><i /></span>}
+      {text && <div ref={box}><Words text={text} streaming /></div>}
     </article>
   );
 }
@@ -270,12 +398,14 @@ function Dock({ chat, current, mode, empty, queue, drop }: { chat: Chat; current
       {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
       <Approval queue={queue} drop={drop} docked />
       {says && <p className="dock-says" role="status">{says}</p>}
-      <Composer chat={chat} id={current} mode={mode} />
+      <VoiceTrouble />
+      <Composer chat={chat} id={current} mode={mode} tall={empty} />
     </div>
   );
 }
 
-function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
+function Composer({ chat, id, mode, tall }: { chat: Chat; id: string; mode: Mode; tall: boolean }) {
+  const v = voice.useVoice();
   const act = useAct();
   const online = useOnline();
   const [text, put] = useState(() => chats.draft(id));
@@ -316,8 +446,43 @@ function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
   }, [text, commands, shut]);
   useEffect(() => setPick(0), [menu.length, text]);
 
+  // Speaking: into the box, or a conversation.
+  const now = useRef(text);
+  now.current = text;
+  const dictating = v.state !== "off" && v.mode === "dictate";
+  const talk = (m: voice.VoiceMode) =>
+    void voice.start(m, id, (said) => {
+      setText(`${now.current.trimEnd()}${now.current.trim() ? " " : ""}${said}`);
+      input.current?.focus();
+    });
+  useEffect(() => {
+    const ready = (e: Event) => talk((e as CustomEvent<voice.VoiceMode>).detail);
+    const put = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; text: string }>).detail;
+      if (d.id !== id) return;
+      setText(d.text);
+      input.current?.focus();
+    };
+    window.addEventListener("voice-ready", ready);
+    window.addEventListener("compose", put);
+    return () => {
+      window.removeEventListener("voice-ready", ready);
+      window.removeEventListener("compose", put);
+    };
+  }, [id]);
+  // The microphone never stays on in a chat nobody looks at any more.
+  useEffect(() => () => voice.stop(), []);
+  // The box grows with what is written.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+  }, [text, tall, v.state === "off"]);
+
   const send = () => {
     if (!text.trim() || !online) return;
+    if (dictating) voice.stop();
     void chats.send(text);
     setText("");
     typing(false);
@@ -329,6 +494,7 @@ function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape" && dictating) return voice.stop();
     if (menu.length) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -357,8 +523,11 @@ function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
           </motion.div>
         )}
       </AnimatePresence>
+      <AnimatePresence mode="popLayout" initial={false}>
+      {v.state !== "off" && v.mode === "talk" ? <VoiceBar key="voice" /> : (
       <form
-        className="composer"
+        key="write"
+        className={`composer${tall ? " composer-tall" : ""}${dictating ? " composer-dictating" : ""}`}
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -396,7 +565,7 @@ function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
             typing(!!e.target.value.trim());
           }}
           onKeyDown={onKey}
-          placeholder={!online ? "Waiting for the core" : live ? "Add the next thing" : commands.length ? "Message Jini, or / for commands" : "Message Jini"}
+          placeholder={!online ? "Waiting for the core" : dictating ? (v.heard || (v.state === "waking" ? "Waking up" : "Listening")) : live ? "Add the next thing" : tall ? "What can I do for you?" : "Reply"}
           aria-label="Message"
           aria-controls={menu.length ? "slash-menu" : undefined}
           aria-activedescendant={menu.length ? `slash-${pick}` : undefined}
@@ -404,16 +573,51 @@ function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
           autoFocus={chats.hasModel() !== false}
         />
         <div className="composer-bar">
-          <SegmentedControl label="Mode" size="sm" value={mode} onChange={(m) => void act(() => chats.setMode(m as Mode))} isDisabled={!online || live}>
-            <SegmentedControlItem value="act" label="Act" />
-            <SegmentedControlItem value="plan" label="Plan" />
-          </SegmentedControl>
-          <Model />
+          <DropdownMenu
+            renderTrigger={(p) => <button {...p} type="button" className="tool" aria-label="Add and more" title="Add and more" disabled={!online}><Plus size={19} strokeWidth={1.8} /></button>}
+            alignment="start"
+            placement="above"
+            items={[
+              { label: mode === "plan" ? "Do it right away" : "Plan first, then ask me", icon: <ListChecks size={17} />, isDisabled: live, onClick: () => void act(() => chats.setMode(mode === "plan" ? "act" : "plan")) },
+              { label: "Commands", icon: <Slash size={17} />, isDisabled: !commands.length, onClick: () => (setText("/"), setShut(false), window.setTimeout(() => input.current?.focus(), 60)) },
+              { type: "divider" },
+              { label: "Agents", icon: <Bot size={17} />, onClick: () => go("agents") },
+              { label: "What Jini can use", icon: <Plug size={17} />, onClick: () => go("reach") },
+              { label: "What Jini knows", icon: <BrainIcon size={17} />, onClick: () => go("memory") },
+              { label: "What Jini did", icon: <ScrollText size={17} />, onClick: () => go("activity") }
+            ]}
+          />
           <span className="grow" />
-          {live && <IconButton label="Stop" tooltip="Stop (Esc)" icon={<Square size={12} fill="currentColor" />} onClick={() => void act(() => chats.stop())} />}
-          {(!live || text.trim()) && <IconButton label={live ? "Send after this" : "Send"} icon={<ArrowUp size={17} strokeWidth={2.2} />} variant={text.trim() ? "primary" : "secondary"} type="submit" isDisabled={!online || !text.trim()} />}
+          {dictating ? (
+            <Dictating onDone={voice.stop} />
+          ) : (
+            <button type="button" className="tool" onPointerEnter={voice.warm} onClick={() => talk("dictate")} disabled={!online} title="Dictate" aria-label="Dictate"><Mic size={18} strokeWidth={1.8} /></button>
+          )}
+          {!dictating && !live && <button type="button" className="tool" onPointerEnter={voice.warm} onClick={() => talk("talk")} disabled={!online} title="Talk with Jini" aria-label="Talk with Jini"><AudioLines size={19} strokeWidth={1.8} /></button>}
+          <AnimatePresence initial={false} mode="popLayout">
+            {live && !text.trim() ? (
+              <motion.button key="stop" type="button" className="go go-stop" onClick={() => void act(() => chats.stop())} title="Stop (Esc)" aria-label="Stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.16, ease }}><Square size={12} fill="currentColor" /></motion.button>
+            ) : text.trim() ? (
+              <motion.button key="go" type="submit" className="go" disabled={!online} title={live ? "Send after this (Enter)" : "Send (Enter)"} aria-label={live ? "Send after this" : "Send"} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.16, ease }}><ArrowUp size={18} strokeWidth={2.3} /></motion.button>
+            ) : null}
+          </AnimatePresence>
         </div>
       </form>
+      )}
+      </AnimatePresence>
+      <div className="under">
+        <span>{tall ? "" : "Jini can make mistakes. It asks before anything serious"}</span>
+        <Model />
+        <DropdownMenu
+          renderTrigger={(p) => <button {...p} type="button" className="under-pick" disabled={!online || live} title="How Jini goes to work">{mode === "plan" ? "Plan first" : "Auto"}<ChevronDown size={14} aria-hidden /></button>}
+          alignment="end"
+          placement="above"
+          items={[
+            { label: "Auto", description: "Does it right away, asks before anything serious", icon: <Sparkles size={17} />, endContent: mode === "act" ? <Check size={16} /> : undefined, onClick: () => void act(() => chats.setMode("act")) },
+            { label: "Plan first", description: "Shows you the plan and waits for your yes", icon: <ListChecks size={17} />, endContent: mode === "plan" ? <Check size={16} /> : undefined, onClick: () => void act(() => chats.setMode("plan")) }
+          ]}
+        />
+      </div>
     </div>
   );
 }
@@ -424,7 +628,7 @@ function Model() {
   const model = kinds.data?.active && kinds.data.kinds[kinds.data.active].model;
   if (!model) return null;
   return (
-    <button type="button" className="composer-model" title={`${model}. Click to change`} onClick={() => go("settings")}>
+    <button type="button" className="under-pick" title={`${model}. Click to change`} onClick={() => go("settings")}>
       {/^kilo-auto\/free$/.test(model) ? "Free model" : modelName(model)}
     </button>
   );

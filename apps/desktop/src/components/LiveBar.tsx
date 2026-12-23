@@ -9,9 +9,9 @@ import { shell } from "../shell";
 import { sentence } from "../words";
 import { stepLine } from "./Steps";
 import { ease } from "./Page";
+import { Wave } from "./Voice";
+import * as voice from "../voice";
 
-/** After this pause, what was spoken is taken as finished. */
-const PAUSE_MS = 1500;
 /** Typed or spoken, these end what is going on, also in the middle of it. */
 const STOP = /^(stop|cancel|enough|halt)[.! ]*$/i;
 const HINTS = ["Scroll down", "Open Spotify", "Click Sign in", "What does this page say?", "Type hello there"];
@@ -38,7 +38,6 @@ export function LiveBar() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
   const [say, setSay] = useState<{ text: string; ok: boolean } | null>(null);
-  const [mic, setMic] = useState(false);
   const [aloud, setAloud] = useState(() => remembered("live.aloud"));
   const [hint, setHint] = useState(0);
   const box = useRef<HTMLInputElement>(null);
@@ -46,8 +45,9 @@ export function LiveBar() {
   const chat = useRef("");
   const run = useRef(0);
   const escaped = useRef(0);
-  /** Windows ends voice typing when another window gets the keyboard. */
-  const lost = useRef(true);
+  const busyNow = useRef(false);
+  busyNow.current = busy;
+  const sendNow = useRef<(t: string) => Promise<void>>(async () => undefined);
   const ask = queue[0];
 
   useCoreEvent((e) => {
@@ -59,21 +59,20 @@ export function LiveBar() {
     if (e.type === "live.step") setStep(lineOf(String(e.tool), e.args));
   });
 
-  const listen = useCallback(async () => {
-    box.current?.focus();
-    if (!lost.current) return;
-    lost.current = false;
-    await client.call("live.dictate").catch((e: unknown) => {
-      setMic(false);
-      setSay({ text: plain(e), ok: false });
+  const v = voice.useVoice();
+  const mic = v.state !== "off";
+  const listen = () =>
+    void voice.start("dictate", undefined, (said) => {
+      // While it works, only "stop" is for now. The rest would be about something that is not there yet.
+      if (busyNow.current && !STOP.test(said)) return;
+      void sendNow.current(said);
     });
-  }, []);
 
   const stop = useCallback(() => {
     run.current++;
     setBusy(false);
     setStep("");
-    speechSynthesis?.cancel();
+    voice.interrupt();
     void client.call("live.stop").catch(() => undefined);
   }, []);
 
@@ -96,13 +95,8 @@ export function LiveBar() {
         if (mine !== run.current) return;
         setSay({ text: r.say, ok: r.ok });
         // The keyboard goes back to the bar, unless the person asked to be somewhere else.
-        const next = () => (r.stay || mic ? shell("live_focus").then(() => (mic ? listen() : box.current?.focus())) : undefined);
-        if (aloud && r.say) {
-          const u = new SpeechSynthesisUtterance(r.say.slice(0, 400));
-          // It does not listen while it speaks, or it would answer itself.
-          u.onend = () => void next();
-          speechSynthesis.speak(u);
-        } else void next();
+        if (r.stay) void shell("live_focus").then(() => box.current?.focus());
+        if (aloud && r.say) void voice.aloud(r.say.slice(0, 600));
       } catch (e) {
         if (mine === run.current) setSay({ text: plain(e), ok: false });
       } finally {
@@ -112,27 +106,26 @@ export function LiveBar() {
         }
       }
     },
-    [aloud, listen, mic, stop]
+    [aloud, stop]
   );
+  sendNow.current = send;
 
-  // Spoken words arrive as if typed. A short silence sends them.
   useEffect(() => {
-    if (!mic || !text.trim()) return;
-    const t = window.setTimeout(() => void send(text), PAUSE_MS);
-    return () => window.clearTimeout(t);
-  }, [mic, text, send]);
+    if (v.error) setSay({ text: v.error, ok: false });
+  }, [v.error]);
 
   useEffect(() => {
     const t = window.setInterval(() => setHint((h) => (h + 1) % HINTS.length), 4000);
-    const left = () => (lost.current = true);
-    const came = () => box.current?.focus();
-    window.addEventListener("blur", left);
+    const came = () => {
+      box.current?.focus();
+      voice.warm();
+    };
     window.addEventListener("focus", came);
     came();
     return () => {
       window.clearInterval(t);
-      window.removeEventListener("blur", left);
       window.removeEventListener("focus", came);
+      voice.stop();
     };
   }, []);
 
@@ -154,7 +147,7 @@ export function LiveBar() {
 
   const close = () => {
     stop();
-    setMic(false);
+    voice.stop();
     setSay(null);
     void shell("live_hide");
   };
@@ -175,11 +168,25 @@ export function LiveBar() {
       .catch((e: unknown) => setSay({ text: plain(e), ok: false }));
   };
 
+  const setup = v.asking ? v.setup : null;
+  useEffect(() => {
+    if (v.asking && v.setup?.state === "ready") {
+      const what = v.asking;
+      voice.askSetup("");
+      if (what !== "aloud") listen();
+    }
+  }, [v.asking, v.setup?.state]);
   const line = busy ? step || "Working on it" : say?.text;
   return (
     <div className="live" ref={frame} onKeyDown={onKey}>
       <AnimatePresence initial={false} mode="popLayout">
-        {ask ? (
+        {setup ? (
+          <motion.div key="setup" className="live-ask" role="alertdialog" aria-label="Set up the voice" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+            <p>{setup.state === "getting" ? `${setup.what} ${Math.round((setup.progress ?? 0) * 100)}%` : setup.state === "failed" ? setup.error : `Jini can listen by itself after one download of ${setup.megabytes} MB. Everything stays on this PC.`}</p>
+            <button className="live-no" onClick={() => voice.askSetup("")}>{setup.state === "getting" ? "Hide" : "Not now"}</button>
+            {setup.state !== "getting" && <button className="live-yes" onClick={() => void voice.install()}>Download</button>}
+          </motion.div>
+        ) : ask ? (
           <motion.div key={ask.id} className={`live-ask${ask.risk === "critical" ? " crit" : ""}`} role="alertdialog" aria-label="Jini needs your OK" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
             <p>{sentence(ask.action.description).slice(0, 700)}</p>
             <button className="live-no" onClick={() => answer(false)}>No</button>
@@ -196,15 +203,12 @@ export function LiveBar() {
       </AnimatePresence>
       <div className={`live-row${busy ? " busy" : ""}`}>
         <img src={mark} alt="" width={22} height={22} data-tauri-drag-region />
-        <input ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder={!online ? "Starting up" : mic ? "Listening" : HINTS[hint]} aria-label="Tell Jini what to do in the app underneath" disabled={!online} autoFocus spellCheck={false} />
-        <button className={mic ? "on" : ""} title={mic ? "Stop listening" : "Speak (Windows voice typing)"} aria-label="Speak" aria-pressed={mic} onClick={() => {
-          setMic(!mic);
-          if (!mic) void listen();
-          else void client.call("live.dictate").catch(() => undefined).then(() => (lost.current = true));
-        }}><Mic size={17} /></button>
+        {mic && <Wave bars={12} height={20} quiet={v.state === "waking"} />}
+        <input ref={box} value={mic && v.heard ? v.heard : text} onChange={(e) => setText(e.target.value)} placeholder={!online ? "Starting up" : v.state === "waking" ? "Waking up" : mic ? "Listening" : HINTS[hint]} aria-label="Tell Jini what to do in the app underneath" disabled={!online} readOnly={mic && !!v.heard} autoFocus spellCheck={false} />
+        <button className={mic ? "on" : ""} title={mic ? "Stop listening" : "Speak"} aria-label="Speak" aria-pressed={mic} disabled={!online} onClick={() => (mic ? voice.stop() : listen())}><Mic size={17} /></button>
         <button title={aloud ? "Stop reading answers aloud" : "Read answers aloud"} aria-label="Read answers aloud" aria-pressed={aloud} className={aloud ? "on" : ""} onClick={() => {
           setAloud(!aloud);
-          if (aloud) speechSynthesis?.cancel();
+          if (aloud) voice.interrupt();
           try {
             localStorage.setItem("live.aloud", aloud ? "0" : "1");
           } catch {

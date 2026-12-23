@@ -27,6 +27,7 @@ export interface Line {
   role: "you" | "jini" | "note";
   text: string;
   items: Item[];
+  at?: number;
 }
 
 /** A reply being written. It belongs to one chat, wherever the person has gone since. */
@@ -96,6 +97,7 @@ function toLines(msgs: ChatMessage[]): Line[] {
   return msgs.map((m) => ({
     id: m.id,
     role: m.role === "user" ? "you" : "jini",
+    at: m.createdAt,
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n"),
     items: toItems(m.parts)
   }));
@@ -221,7 +223,7 @@ export async function send(text: string, id = state.current) {
     patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
     return;
   }
-  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, items: [] }], live: { text: "", items: [], startedAt: Date.now() } }));
+  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, items: [], at: Date.now() }], live: { text: "", items: [], startedAt: Date.now() } }));
   try {
     await client.handle(q, id);
     await settle(id);

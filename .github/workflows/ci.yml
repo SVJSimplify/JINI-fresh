@@ -80,9 +80,16 @@ jobs:
           New-Item -ItemType Directory -Force "$res/node_modules" | Out-Null
           Copy-Item "$nodeRoot/node_modules/npm" "$res/node_modules/npm" -Recurse -Force
           if (-not (Test-Path "$res/node_modules/npm/bin/npm-cli.js")) { throw 'npm-cli.js missing from staged resources' }
+          # Jini's ears and voice: the engine as a native module, next to the process that uses it.
+          Copy-Item packages/core/dist-bundle/speech-worker.mjs "$res/speech-worker.mjs"
+          foreach ($m in 'sherpa-onnx-node', 'sherpa-onnx-win-x64') { Copy-Item "node_modules/$m" "$res/node_modules/$m" -Recurse -Force }
           Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
           if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
+          Push-Location $res
+          & ./node.exe -e "const s=require('sherpa-onnx-node'); if(!s.OfflineRecognizer||!s.Vad) process.exit(1); console.log('speech engine loads')"
+          if ($LASTEXITCODE -ne 0) { throw 'the speech engine does not load' }
+          Pop-Location
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

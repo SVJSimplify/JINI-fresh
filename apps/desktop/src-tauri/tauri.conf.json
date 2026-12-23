@@ -20,7 +20,7 @@
         "resizable": true,
         "center": true,
         "theme": "Dark",
-        "backgroundColor": "#0e0f10"
+        "backgroundColor": "#1a1a19"
       }
     ],
     "security": {
@@ -31,7 +31,7 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
-    "resources": ["resources/node.exe", "resources/cloudflared.exe", "resources/jini-core.mjs", "resources/node_modules/npm/**/*", "resources/freefall/**/*", "resources/browser-extension/**/*"],
+    "resources": ["resources/node.exe", "resources/cloudflared.exe", "resources/jini-core.mjs", "resources/speech-worker.mjs", "resources/node_modules/sherpa-onnx-node/**/*", "resources/node_modules/sherpa-onnx-win-x64/**/*", "resources/node_modules/npm/**/*", "resources/freefall/**/*", "resources/browser-extension/**/*"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": { "nsis": { "installerHooks": "hooks.nsh" } }
   },

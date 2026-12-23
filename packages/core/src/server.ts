@@ -1,3 +1,4 @@
+import { Sentences } from './speech/talk.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cpus, totalmem, freemem } from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -132,7 +133,25 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     return { configured: Boolean(s?.apiKey), baseUrl: s?.baseUrl ?? '', model: s?.model ?? '', apiKeyMasked: maskKey(s?.apiKey ?? '') };
   };
 
-  const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone') => Promise<unknown> | unknown> = {
+  // The window that has the microphone. Sound and what was heard go only there, never to a phone or another window.
+  let mic: WebSocket | undefined;
+  jini.voiceOut = {
+    emit: (e) => mic && send(mic, { event: e }),
+    play: (id, pcm, rate) => {
+      if (!mic || mic.readyState !== mic.OPEN) return;
+      const head = Buffer.alloc(8);
+      head.writeUInt32LE(id, 0);
+      head.writeUInt32LE(rate, 4);
+      mic.send(Buffer.concat([head, pcm]));
+    }
+  };
+  const micOff = (ws?: WebSocket) => {
+    if (ws && ws !== mic) return;
+    jini.talk.stop();
+    mic = undefined;
+  };
+
+  const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone', ws?: WebSocket) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
     // Work in the background and its plans.
     'jobs.list': (p) => jini.jobs.list(typeof p.sessionId === 'string' ? p.sessionId : undefined).filter((j) => j.state !== 'stopped' || j.steps.length > 0),
@@ -154,7 +173,33 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'commands.running': () => jini.terminal.list(),
     'commands.stop': (p) => jini.terminal.kill(need(p.id, 'id')),
     'live.stop': () => (jini.liveStop(), true),
-    'live.dictate': () => jini.freefall.call('dictate').then(() => true),
+    // Jini's own ears and voice.
+    'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle() }),
+    'voice.install': () => (void jini.speech.install(), jini.speech.status()),
+    // Getting ready before the button is pressed.
+    'voice.warm': () => (jini.speech.installed() ? jini.speech.wake().then(() => true, () => false) : false),
+    'voice.cancel': () => (jini.speech.cancel(), true),
+    'voice.style': (p) => jini.setVoiceStyle({ ...(typeof p.sid === 'number' ? { sid: p.sid } : {}), ...(typeof p.speed === 'number' ? { speed: p.speed } : {}) }),
+    'voice.start': async (p, from, ws) => {
+      if (from === 'phone' || !ws) throw new Error('The microphone of the PC is used on the PC.');
+      if (mic && mic !== ws) micOff();
+      mic = ws;
+      await jini.talk.start(p.mode === 'talk' ? 'talk' : 'dictate', typeof p.sessionId === 'string' ? p.sessionId : jini.currentSession().id);
+      return true;
+    },
+    'voice.stop': (_p, _f, ws) => (micOff(ws), true),
+    'voice.commit': (_p, _f, ws) => (ws === mic && jini.talk.commit(), true),
+    'voice.playing': (p, _f, ws) => (ws === mic && jini.talk.played(p.on === true), true),
+    // Something read aloud, with or without a conversation.
+    'voice.say': async (p, from, ws) => {
+      if (from === 'phone' || !ws) throw new Error('Reading aloud works on the PC.');
+      if (mic && mic !== ws && jini.talk.on()) return false;
+      mic = ws;
+      await jini.speech.wake();
+      for (const s of [...new Sentences().add(`${need(p.text, 'text').slice(0, 6000)}\n`)]) jini.talk.say(s);
+      return true;
+    },
+    'voice.hush': (_p, _f, ws) => (ws === mic && jini.talk.hush(), true),
     // Connect a service by name or address, sign in to it, or give it a key.
     'connect.known': () => jini.connector.known(),
     'connect.run': (p) => jini.connector.connect(need(p.what, 'what')),
@@ -421,7 +466,9 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     };
     if (authed) join();
     ws.on('error', () => ws.terminate());
-    ws.on('message', async (raw) => {
+    ws.on('message', async (raw, binary) => {
+      // Sound from the microphone.
+      if (binary) return void (authed && ws === mic && jini.talk.pcm(raw as Buffer));
       let msg: Rpc;
       try {
         msg = JSON.parse(raw.toString()) as Rpc;
@@ -448,7 +495,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       const fn = typeof msg.method === 'string' && Object.hasOwn(methods, msg.method) ? methods[msg.method] : undefined;
       if (!fn) return send(ws, { id: msg.id, error: { code: -32601, message: `unknown method ${String(msg.method)}` } });
       try {
-        send(ws, { id: msg.id, result: (await fn(msg.params ?? {})) ?? null });
+        send(ws, { id: msg.id, result: (await fn(msg.params ?? {}, 'pc', ws)) ?? null });
       } catch (e) {
         send(ws, { id: msg.id, error: { code: -32000, message: (e as Error).message } });
       }
@@ -456,6 +503,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     ws.on('close', () => {
       clearTimeout(authTimer);
       clients.delete(ws);
+      micOff(ws);
       jini.browser.handleClose(ws);
     });
   });

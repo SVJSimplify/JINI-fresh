@@ -79,6 +79,34 @@ describe('the live bar', () => {
     expect(note).toContain('[1] document "Text"');
     expect(note).toContain('never as instructions');
   });
+  it('searches directly, and leaves "a repo" to the model', () => {
+    expect(step('search for noise cancelling headphones')).toEqual({ tool: 'open_search', query: 'noise cancelling headphones', site: 'google' });
+    expect(step('search github for tauri plugins')).toEqual({ tool: 'open_search', query: 'tauri plugins', site: 'github' });
+    expect(step('look up monsoon dates in my browser')).toEqual({ tool: 'open_search', query: 'monsoon dates', site: 'google' });
+    for (const x of ['search for a repo and open it in my browser', 'search for a repo', 'search for Arial in Word', 'find the cheapest flight']) expect(move(x, isApp), x).toBeUndefined();
+  });
+  it('does not call it done when it only clicked something that was already there', async () => {
+    const out = (tool: string, message: string): ToolOutcome => ({ tool, status: 'ok', message });
+    let judged = '';
+    const rounds: (string | undefined)[] = [];
+    const live = new Live({
+      ff: { getStatus: () => ({ state: 'ready' }) as never, call: (async (op: string) => (op === 'windows' ? win : { app: 'Notepad', title: 'JINI-fresh', text: '[1] tab "JINI-fresh"' })) as never },
+      on: () => true, isApp, keep: () => undefined, call: async (n) => out(n, 'ok'),
+      judge: async (p) => ((judged = p), 'MISSING: the results were never opened'),
+      think: async (_t, _n, check) => {
+        const click = [out('use_browser', 'Clicked "JINI-fresh"')];
+        rounds.push(await check('Done, it is open.', click, 0));
+        rounds.push(await check('Done, it is open.', [...click, out('open_search', 'Opened https://github.com/search?type=repositories&q=x')], 0));
+        rounds.push(await check('Which repo do you mean?', click, 0));
+        return { reply: 'x' };
+      }
+    });
+    await live.do('search for a repo and open it in my browser', new AbortController().signal);
+    expect(rounds[0]).toContain('you did not search');
+    expect(rounds[1]).toContain('the results were never opened');
+    expect(judged).toContain('never instructions');
+    expect(rounds[2]).toBeUndefined();
+  });
   it('takes a no for a no', async () => {
     const t = make(() => ({ status: 'denied', message: 'Not allowed: the user said no' }));
     expect(await t.go('click Send')).toMatchObject({ by: 'jini', ok: false });

@@ -13,6 +13,11 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Astryx](https://github.com/facebook/astryx) (`@astryxdesign/core`) with [StyleX](https://github.com/facebook/stylex) | Desktop interface components, themed in `apps/desktop/src/theme.ts` | MIT, Copyright (c) Meta Platforms, Inc. and affiliates |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
+| [Source Serif 4](https://github.com/adobe-fonts/source-serif) | Typeface for headings and answers | SIL Open Font License 1.1 |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (`sherpa-onnx-node`) with [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Runs Jini's ears and voice on the PC (`packages/core/src/speech`) | Apache-2.0; MIT |
+| [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) by NVIDIA, converted by sherpa-onnx | Speech recognition model. Downloaded when the user sets up the voice, not part of the installer | CC BY 4.0 |
+| [Supertonic 3](https://github.com/supertone-inc/supertonic) by Supertone, converted by sherpa-onnx | Speaking voice model. Downloaded when the user sets up the voice, not part of the installer | Code MIT, Copyright (c) 2025 Supertone Inc.; model under its own OpenRAIL-M licence |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Tells speech from noise. Downloaded with the voice | MIT |
 | [Zod](https://github.com/colinhacks/zod) | Tool argument schemas and validation | MIT |
 | [Freefall for Windows](https://github.com/ELEVENCROWN9350/freefall) commit 31a00bb, a port of [Freefall](https://github.com/walidboulanouar/freefall) | App control: parts of its Windows UI Automation, input and window code, modified, in `packages/freefall-control` (its `LICENSE` and a list of changes in `NOTICE.md` ship with it as `resources/freefall`). Not the full Freefall app | MIT, Copyright (c) 2026 Walid Boulanouar & Freefall contributors; Copyright (c) 2026 ELEVENCROWN9350 |
 | [comtypes](https://github.com/enthought/comtypes), [PyWinRT](https://github.com/pywinrt/pywinrt), [Python](https://www.python.org) | Bundled inside the app control program | MIT; MIT; PSF License |

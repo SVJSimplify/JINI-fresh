@@ -43,8 +43,8 @@ export interface AgentInput {
   allowTools?: (name: string) => boolean;
   /** Tokens one turn may take before old tool results are shortened. */
   roomForTurn?: number;
-  /** Looks at a finished reply. What it returns is told to the model, which then gets one more turn. */
-  secondLook?: (text: string, outcomes: ToolOutcome[]) => string | undefined;
+  /** Looks at a finished reply. What it returns is told to the model, which then gets one more turn, twice at most. */
+  secondLook?: (text: string, outcomes: ToolOutcome[], round: number) => string | undefined | Promise<string | undefined>;
   retry?: RetryPolicy;
   stallMs?: number;
 }
@@ -275,8 +275,9 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
       messages = [...messages, ...r.answer, { role: 'user', content: NUDGE }];
       r = await pass();
     }
-    const more = r.text && !r.hitStepLimit && used < maxSteps ? input.secondLook?.(r.text, outcomes) : undefined;
-    if (more) {
+    for (let round = 0; round < 2; round++) {
+      const more = r.text && !r.hitStepLimit && used < maxSteps ? await input.secondLook?.(r.text, outcomes, round) : undefined;
+      if (!more) break;
       const before = r;
       messages = [...messages, ...r.answer, { role: 'user', content: more }];
       r = await pass();

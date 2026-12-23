@@ -6,20 +6,21 @@ import { toggleFullscreen } from "../fullscreen";
 import { useAct } from "../hooks";
 import { client } from "../api";
 import { ALL, go } from "../nav";
+import { CircleStop, ListChecks, Maximize, MessageCircle, Plus, type LucideIcon } from "lucide-react";
 
-type Item = SearchableItem<{ also: string[]; group: string; run: () => void }>;
+type Item = SearchableItem<{ also: string[]; group: string; icon: LucideIcon; key?: string; run: () => void }>;
 
 export function Palette({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChange: (o: boolean) => void }) {
   const act = useAct();
   const { sessions, mode } = chats.useChats();
   const items = useMemo<Item[]>(
     () => [
-      { id: "new", label: "New chat", auxiliaryData: { also: ["start", "clear"], group: "Do", run: () => (go("home"), void act(chats.create)) } },
-      { id: "mode", label: mode === "plan" ? "Switch to Act" : "Switch to Plan", auxiliaryData: { also: ["mode", "plan", "act"], group: "Do", run: () => void act(() => chats.setMode(mode === "plan" ? "act" : "plan")) } },
-      { id: "full", label: "Full screen", auxiliaryData: { also: ["f11", "window"], group: "Do", run: () => void toggleFullscreen() } },
-      { id: "stop", label: "Stop everything", auxiliaryData: { also: ["halt", "cancel", "abort"], group: "Do", run: () => void act(() => client.call("stop.everything"), "Everything is stopped") } },
-      ...ALL.map((p) => ({ id: p.id, label: p.label, auxiliaryData: { also: p.also, group: "Go to", run: () => go(p.id) } })),
-      ...sessions.filter((s) => s.messageCount > 0).map((s) => ({ id: `chat:${s.id}`, label: s.title, auxiliaryData: { also: [], group: "Chat", run: () => (go("home"), void act(() => chats.open(s.id))) } }))
+      ...[...sessions].sort((a, b) => b.updatedAt - a.updatedAt).filter((s) => s.messageCount > 0).map((s) => ({ id: `chat:${s.id}`, label: s.title, auxiliaryData: { also: [], group: "Recents", icon: MessageCircle, run: () => (go("home"), void act(() => chats.open(s.id))) } })),
+      { id: "new", label: "New chat", auxiliaryData: { also: ["start", "clear"], group: "Actions", icon: Plus, run: () => (go("home"), void act(chats.create)) } },
+      { id: "mode", label: mode === "plan" ? "Work right away" : "Plan first", auxiliaryData: { also: ["mode", "plan", "act"], group: "Actions", icon: ListChecks, run: () => void act(() => chats.setMode(mode === "plan" ? "act" : "plan")) } },
+      { id: "full", label: "Full screen", auxiliaryData: { also: ["f11", "window"], group: "Actions", icon: Maximize, key: "F11", run: () => void toggleFullscreen() } },
+      { id: "stop", label: "Stop everything", auxiliaryData: { also: ["halt", "cancel", "abort"], group: "Actions", icon: CircleStop, key: "Ctrl .", run: () => void act(() => client.call("stop.everything"), "Everything is stopped") } },
+      ...ALL.map((p) => ({ id: p.id, label: p.label, auxiliaryData: { also: p.also, group: "Go to", icon: p.icon, run: () => go(p.id) } }))
     ],
     [sessions, mode, act]
   );
@@ -48,6 +49,17 @@ export function Palette({ isOpen, onOpenChange }: { isOpen: boolean; onOpenChang
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       searchSource={source}
+      width={680}
+      renderItem={(i) => {
+        const I = i.auxiliaryData!.icon;
+        return (
+          <span className="find-row">
+            <I size={17} strokeWidth={1.7} aria-hidden />
+            <span>{i.label}</span>
+            {i.auxiliaryData!.key && <kbd>{i.auxiliaryData!.key}</kbd>}
+          </span>
+        );
+      }}
       onValueChange={run}
       emptySearchText="Nothing by that name"
     />
