@@ -425,7 +425,7 @@ function Model() {
   if (!model) return null;
   return (
     <button type="button" className="composer-model" title={`${model}. Click to change`} onClick={() => go("settings")}>
-      {/^free$/i.test(modelName(model)) ? "Free model" : modelName(model)}
+      {/^kilo-auto\/free$/.test(model) ? "Free model" : modelName(model)}
     </button>
   );
 }

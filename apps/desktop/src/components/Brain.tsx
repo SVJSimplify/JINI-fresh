@@ -17,7 +17,8 @@ const TERMS = "https://kilo.ai/terms";
 const open = (url: string) => void client.call("link.open", { url }).catch(() => window.open(url, "_blank", "noopener"));
 
 /** "nvidia/nemotron-3-ultra-550b-a55b:free" is an address. People get the name in it. */
-export const modelName = (id: string) => id.replace(/^.*\//, "").replace(/:free$/, "").replace(/-\d+b(-a\d+b)?$/i, "").replace(/-(\d{8})$/, "");
+export const modelName = (id: string) => (/^kilo-auto\/free$/.test(id) ? "picked for each question" : plainModel(id));
+const plainModel = (id: string) => id.replace(/^.*\//, "").replace(/:free$/, "").replace(/-\d+b(-a\d+b)?$/i, "").replace(/-(\d{8})$/, "");
 
 /** Choosing what Jini thinks with. The same steps for the first start and in Settings. */
 export function Brain({ first, onDone }: { first?: boolean; onDone?: () => void }) {

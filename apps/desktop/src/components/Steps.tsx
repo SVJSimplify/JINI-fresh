@@ -13,14 +13,14 @@ const argsOf = (r: ToolRun): Args => (r.args && typeof r.args === "object" ? (r.
 
 // ---------------------------------------------------------------- what kind of step
 
-const KINDS: [RegExp, typeof Wrench, (n: number) => string][] = [
+const KINDS: [RegExp, typeof Wrench, (n: number, names: string[]) => string][] = [
   [/^(run_command|command_output)$/, SquareTerminal, (n) => `ran ${n === 1 ? "a command" : `${n} commands`}`],
-  [/^(use_app|click_control|type_into_control|send_keys)$/, MousePointerClick, (n) => `worked in apps${n > 1 ? ` ${n} times` : ""}`],
+  [/^(use_app|click_control|type_into_control|send_keys)$/, MousePointerClick, (n, names) => `worked in ${named(names, "apps")}${n > 1 ? ` ${n} times` : ""}`],
   [/^(use_browser|web_use|browser_)/, Globe, (n) => `used the browser${n > 1 ? ` ${n} times` : ""}`],
   [/^(web_search)$/, Search, (n) => `searched the web${n > 1 ? ` ${n} times` : ""}`],
   [/^(read_webpage|web_open)$/, Globe, (n) => `read ${n === 1 ? "a page" : `${n} pages`}`],
   [/^(look_at_app|list_windows|inspect_window)$/, AppWindow, (n) => `looked at the screen${n > 1 ? ` ${n} times` : ""}`],
-  [/^(open_|play_video|switch_app|focus_window)/, AppWindow, (n) => `opened ${n === 1 ? "something" : `${n} things`}`],
+  [/^(open_|play_video|switch_app|focus_window)/, AppWindow, (n, names) => `opened ${named(names, n === 1 ? "something" : `${n} things`)}`],
   [/^(save_file)$/, FileText, (n) => `wrote ${n === 1 ? "a file" : `${n} files`}`],
   [/^(read_file|pdf)$/, FileText, (n) => `read ${n === 1 ? "a file" : `${n} files`}`],
   [/^(remember|recall|forget|note_app)$/, NotebookPen, (n) => `used its memory${n > 1 ? ` ${n} times` : ""}`],
@@ -29,6 +29,11 @@ const KINDS: [RegExp, typeof Wrench, (n: number) => string][] = [
   [/^(connect|install_capability|jini_setup|mcp_)/, Plug, (n) => `used ${n === 1 ? "a service" : `services ${n} times`}`],
   [/^todo_write$/, ListChecks, () => "kept the plan up to date"]
 ];
+/** One or two names are said, more are counted. */
+function named(names: string[], or: string): string {
+  const u = [...new Set(names.map((x) => x.slice(0, 32)))];
+  return u.length === 1 || u.length === 2 ? u.join(" and ") : or;
+}
 const kindOf = (tool: string) => KINDS.findIndex(([re]) => re.test(tool));
 
 const took = (ms?: number): string => {
@@ -42,7 +47,7 @@ const took = (ms?: number): string => {
 export function summary(tools: ToolRun[]): string {
   const n = new Map<number, number>();
   for (const t of tools) if (t.tool !== "todo_write") n.set(kindOf(t.tool), (n.get(kindOf(t.tool)) ?? 0) + 1);
-  const all = [...n].sort((a, b) => b[1] - a[1]).map(([k, c]) => (k < 0 ? `took ${c} other step${c > 1 ? "s" : ""}` : KINDS[k]![2](c)));
+  const all = [...n].sort((a, b) => b[1] - a[1]).map(([k, c]) => (k < 0 ? `took ${c} other step${c > 1 ? "s" : ""}` : KINDS[k]![2](c, tools.filter((t) => kindOf(t.tool) === k).flatMap((t) => [argsOf(t).app, argsOf(t).url].filter((x): x is string => typeof x === "string" && !!x).slice(0, 1).map((x) => x.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, ""))))));
   const said = all.length > 3 ? [...all.slice(0, 3), "more"] : all;
   const s = said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : (said[0] ?? "Kept the plan up to date");
   return s.charAt(0).toUpperCase() + s.slice(1);

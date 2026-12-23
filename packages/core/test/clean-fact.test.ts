@@ -26,6 +26,8 @@ describe('a fact stands with the person it is about, however the model writes it
     [['user', "brother's workplace", 'Infosys'], [['Arjun', 'works at', 'Infosys']]],
     [['user', 'brother', 'Arjun works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
     [['sister Meera', 'lives in', 'Pune'], [['user', 'sister', 'Meera'], ['Meera', 'lives in', 'Pune']]],
+    [['user', 'sister', 'Meera, my sister, lives in Pune'], [['user', 'sister', 'Meera'], ['Meera', 'lives in', 'Pune']]],
+    [['user', 'sister', 'Meera (sister) lives in Pune'], [['user', 'sister', 'Meera'], ['Meera', 'lives in', 'Pune']]],
     [["user's boss", 'is named', 'Priya'], [['user', 'boss', 'Priya']]],
     [['Arjun', 'is brother of user', 'works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
     [['Arjun', 'is', "user's brother"], [['user', 'brother', 'Arjun']]],

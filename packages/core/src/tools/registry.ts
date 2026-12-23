@@ -5,6 +5,9 @@ import type { PermissionBroker } from '../permissions.js';
 import type { ToolOutputStore } from './output-store.js';
 import type { ToolCtx, ToolDef, ToolOutcome } from './types.js';
 
+/** What "always allow" covers for Jini's own tools, in words. */
+const LABEL: Record<string, string> = { remove_agent: 'deleting any of your agents', schedule_task: 'setting up work that runs by itself', forget: 'forgetting things about you', read_webpage: 'reading pages on your own network' };
+
 const NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_DATA_CHARS = 8000;
 
@@ -134,7 +137,7 @@ export class ToolRegistry {
 
     if (def.risk !== 'self') {
       const risk = typeof def.risk === 'function' ? def.risk(args) : def.risk;
-      const decision = await this.broker.request({ type: name, description: (def.asks?.(args as never) ?? `${def.summary} ${JSON.stringify(args)}`).slice(0, 500), params: args as Record<string, unknown>, label: def.summary.replace(/\.$/, '').slice(0, 90) }, ctx.actor, risk, def.summary);
+      const decision = await this.broker.request({ type: name, description: (def.asks?.(args as never) ?? `${def.summary} ${JSON.stringify(args)}`).slice(0, 500), params: args as Record<string, unknown>, label: LABEL[name] ?? (/^mcp_/.test(name) ? `“${name.replace(/^mcp_[^_]+_/, '').replace(/_/g, ' ')}” in ${name.split('_')[1]}` : `this: ${def.summary.replace(/\.$/, '').slice(0, 90)}`) }, ctx.actor, risk, def.summary);
       if (!decision.approved) return finish({ tool: name, status: 'denied', message: `Not allowed: ${decision.reason}` });
     }
 

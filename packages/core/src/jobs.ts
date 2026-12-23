@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Aside } from './contracts.js';
 import type { MessagePart } from './sessions.js';
+import { onlyShows } from './terminal.js';
 import { ready, skipBlocked, type Draft, type Step } from './plan.js';
 
 /**
@@ -65,8 +66,9 @@ export type LooksOnly = (tool: string) => boolean;
 const MAX_CHANGES = 3;
 const KEEP = 200;
 
-/** Doing these a second time changes nothing: a page opened in the background, a file read, a fact saved. */
-const AGAIN = new Set(['web_open', 'read_file', 'open_search', 'remember', 'note_app']);
+/** Doing these a second time changes nothing: a page opened in the background, a file read or written once more, a fact saved. */
+const AGAIN = new Set(['web_open', 'read_file', 'save_file', 'open_search', 'remember', 'note_app', 'command_output']);
+const again = (t: Step['tools'][number]) => AGAIN.has(t.tool) || (t.tool === 'run_command' && onlyShows(String((t.args as { command?: string } | undefined)?.command ?? '')));
 
 export class Jobs {
   private readonly live = new Map<string, { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string }>();
@@ -372,7 +374,7 @@ export class Jobs {
       const j = JSON.parse(r.data) as Job;
       if (this.live.has(j.id) || j.asks) continue;
       const cut = j.steps.filter((s) => s.state === 'doing');
-      const risky = cut.find((s) => s.tools.some((t) => !this.looksOnly(t.tool) && !AGAIN.has(t.tool)));
+      const risky = cut.find((s) => s.tools.some((t) => !this.looksOnly(t.tool) && !again(t)));
       for (const s of cut) {
         s.state = 'todo';
         for (const t of s.tools) if (t.status === 'running') t.status = 'cancelled';
