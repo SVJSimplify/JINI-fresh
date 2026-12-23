@@ -32,7 +32,7 @@ import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
 import { appNoteTool, Fabric, recallTool } from './fabric.js';
 import { AppIndex, findAppTool } from './apps.js';
-import { learn, learnAtOnce, recap } from './learn.js';
+import { learn, learnAtOnce, recap, tidyFacts } from './learn.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
 import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
 import { appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
@@ -361,6 +361,10 @@ export class Jini extends EventEmitter {
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
     this.fabric = new Fabric(this.store.db, this.memory, this.sessions);
+    if (!this.store.getSetting('facts.tidied')) {
+      tidyFacts(this.memory);
+      this.store.setSetting('facts.tidied', true);
+    }
     this.fabric.onChange = () => this.emitEvent({ type: 'memory.changed' });
     this.experience = new Experience(this.fabric, () => this.learningOn());
     this.experience.trim();

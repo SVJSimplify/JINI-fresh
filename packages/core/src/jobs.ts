@@ -63,6 +63,9 @@ export type LooksOnly = (tool: string) => boolean;
 const MAX_CHANGES = 3;
 const KEEP = 200;
 
+/** Doing these a second time changes nothing: a page opened in the background, a file read, a fact saved. */
+const AGAIN = new Set(['web_open', 'read_file', 'open_search', 'remember', 'note_app']);
+
 export class Jobs {
   private readonly live = new Map<string, { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string }>();
   onChange?: (j: Job) => void;
@@ -358,7 +361,7 @@ export class Jobs {
       const j = JSON.parse(r.data) as Job;
       if (this.live.has(j.id) || j.asks) continue;
       const cut = j.steps.filter((s) => s.state === 'doing');
-      const risky = cut.find((s) => s.tools.some((t) => !this.looksOnly(t.tool)));
+      const risky = cut.find((s) => s.tools.some((t) => !this.looksOnly(t.tool) && !AGAIN.has(t.tool)));
       for (const s of cut) {
         s.state = 'todo';
         for (const t of s.tools) if (t.status === 'running') t.status = 'cancelled';

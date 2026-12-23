@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
 import { Button } from "@astryxdesign/core/Button";
@@ -241,6 +241,14 @@ export function Memory() {
     const t = window.setTimeout(() => void flow?.fitView(pick ? { nodes: [{ id: pick }, ...[...close].map((id) => ({ id }))], maxZoom: 1.1, padding: 0.25, duration: 320 } : { maxZoom: 1.1, padding: 0.08, duration: 320 }), 380);
     return () => window.clearTimeout(t);
   }, [pick, flow]);
+  // New things come into view by themselves, unless the person moved the map to look at something.
+  const moved = useRef(false);
+  const shown = m?.things.length ?? 0;
+  useEffect(() => {
+    if (!flow || pick || moved.current) return;
+    const t = window.setTimeout(() => void flow.fitView({ maxZoom: 1.1, padding: 0.12, duration: 320 }), 120);
+    return () => window.clearTimeout(t);
+  }, [shown, flow]);
   const have = GROUPS.map(([g, kinds]) => [g, (all?.things ?? []).filter((t) => kinds.includes(t.kind)).length] as const).filter(([, n]) => n > 0);
   const spots = useMemo(() => (m ? place(m) : null), [m]);
   const nodes = useMemo<Dotted[]>(
@@ -317,7 +325,7 @@ export function Memory() {
                     </button>
                   ))}
                 </div>
-                <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
+                <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onMoveStart={(e) => void (e && (moved.current = true))} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
                   <Background color="#262b29" gap={24} size={1} />
                   <Controls showInteractive={false} />
                 </ReactFlow>

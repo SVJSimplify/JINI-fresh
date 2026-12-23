@@ -124,7 +124,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       <div className="side-scroll">
         <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id || above(at)?.id === p.id} />)}</div>
         {isTauri() && (
-          <button className="nav side-live" onClick={() => void act(() => shell("live_show"))} title="A small bar over your other windows. Say what to do in the app underneath">
+          <button className="nav side-live" onClick={() => void act(() => shell("live_show"))} title={`A small bar over your other windows. Say what to do in the app underneath (${LIVE_KEYS})`}>
             <Zap size={17} strokeWidth={1.8} aria-hidden />
             <span>Live control</span>
             <kbd>{LIVE_KEYS}</kbd>

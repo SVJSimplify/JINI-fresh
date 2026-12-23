@@ -4,7 +4,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { z } from 'zod/v4';
 import { guardClaims, runAgent } from '../src/agent.js';
 import { MemoryGraph, memoryTools } from '../src/memory.js';
-import { cleanFact } from '../src/learn.js';
+import { cleanFact, tidyFacts } from '../src/learn.js';
 import { ToolRegistry } from '../src/tools/registry.js';
 import { defineTool, ok } from '../src/tools/types.js';
 
@@ -25,6 +25,7 @@ describe('a fact stands with the person it is about, however the model writes it
     [['user', 'has brother named', 'Arjun'], [['user', 'brother', 'Arjun']]],
     [['user', "brother's workplace", 'Infosys'], [['Arjun', 'works at', 'Infosys']]],
     [['user', 'brother', 'Arjun works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
+    [['sister Meera', 'lives in', 'Pune'], [['user', 'sister', 'Meera'], ['Meera', 'lives in', 'Pune']]],
     [["user's boss", 'is named', 'Priya'], [['user', 'boss', 'Priya']]],
     [['Arjun', 'is brother of user', 'works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
     [['Arjun', 'is', "user's brother"], [['user', 'brother', 'Arjun']]],
@@ -32,6 +33,17 @@ describe('a fact stands with the person it is about, however the model writes it
     [['user', 'saving for', 'a trip to Japan'], [['user', 'saving for', 'a trip to Japan']]],
     [['Meera', 'likes', 'cats (the calm ones)'], [['Meera', 'likes', 'cats (the calm ones)']]]
   ])('%j', (from, to) => expect(cleanFact(fresh(), ...from)).toEqual(to));
+
+  it('puts facts of an older version right once, and loses none', () => {
+    const m = new MemoryGraph(new DatabaseSync(':memory:'));
+    m.remember('sister Meera', 'lives in', 'Pune', 'core');
+    m.remember('user', 'brother', 'Arjun works at Infosys', 'core');
+    m.remember('user', 'likes', 'tea', 'core', true);
+    m.remember('Goa', 'is', 'a good place in winter');
+    expect(tidyFacts(m)).toBe(2);
+    expect(m.list().map((f) => `${f.subject}|${f.predicate}|${f.object}`).sort()).toEqual(['Arjun|works at|Infosys', 'Goa|is|a good place in winter', 'Meera|lives in|Pune', 'user|brother|Arjun', 'user|likes|tea', 'user|sister|Meera']);
+    expect(tidyFacts(m)).toBe(0);
+  });
 
   it('saves no second copy of what was already understood', async () => {
     const m = fresh();
