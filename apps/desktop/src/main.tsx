@@ -21,7 +21,10 @@ function Layers({ children }: { children: ReactNode }) {
 
 /** The same app is loaded twice: as the main window, and as the small bar over other windows. */
 const isBar = window.location.hash === "#live";
-if (isBar) document.documentElement.classList.add("is-live");
+if (isBar) {
+  document.documentElement.classList.add("is-live");
+  document.documentElement.style.background = "transparent";
+}
 
 function Bar() {
   useCoreLink();

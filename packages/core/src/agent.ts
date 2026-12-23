@@ -178,8 +178,11 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     }
   };
   let messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
-  const all = input.registry.toAiTools(input.ctx, hooks);
-  const tools = input.allowTools ? Object.fromEntries(Object.entries(all).filter(([n]) => input.allowTools!(n))) : all;
+  const offered = () => Object.fromEntries(Object.entries(input.registry.toAiTools(input.ctx, hooks)).filter(([n]) => !input.allowTools || input.allowTools(n)));
+  let tools = offered();
+  let seen = input.registry.version;
+  /** A service was connected in this turn, and it brought tools that were not there at its start. */
+  const grew = () => input.registry.version !== seen && input.registry.names().some((n) => !tools[n] && (!input.allowTools || input.allowTools(n)));
   const abortSignal = AbortSignal.any([input.ctx.signal, stall.signal]);
   const prepareStep = ({ messages: now }: { messages: ModelMessage[] }) => {
     const less = shortenOld(now, input.roomForTurn ?? 24000);
@@ -191,7 +194,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   let used = 0;
   const pass = async (): Promise<{ text: string; hitStepLimit: boolean; answer: ModelMessage[] }> => {
     const left = maxSteps - used;
-    const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: isStepCount(left), prepareStep, abortSignal, maxRetries: 0 };
+    const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: [isStepCount(left), grew], prepareStep, abortSignal, maxRetries: 0 };
     let steps: { text: string; toolCalls: unknown[] }[];
     let answer: ModelMessage[];
     if (input.onDelta) {
@@ -218,6 +221,14 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   alive();
   try {
     let r = await pass();
+    // The model library fixes the tools for a run, so a new run takes over with the new ones.
+    while (grew() && used < maxSteps && !input.ctx.signal.aborted) {
+      messages = [...messages, ...r.answer];
+      tools = offered();
+      seen = input.registry.version;
+      if (!outcomes.length || r.text && !r.answer.some((m) => m.role === 'tool')) break;
+      r = await pass();
+    }
     // Some models go silent after a tool did not work. They get one more turn to try another way or to say so.
     if (!r.text && !r.hitStepLimit && outcomes.length && used < maxSteps) {
       messages = [...messages, ...r.answer, { role: 'user', content: NUDGE }];
@@ -255,6 +266,9 @@ const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]
 const ASKS = /\?\s*$|^\s*(what|which|when|where|who|why|how|did|have|has|was|were|remind me (what|which|when|where|who))\b/i;
 const WANTS = /^\s*(please|can|could|would|will|open|play|send|save|do)\b/i;
 const BACK = /\b(did|have|has|was|were|earlier|before|yesterday|ago|already|previous(ly)?|last (time|week|night|month|chat|thing)|other chat)\b/i;
+/** "Can you use Edge without an extension?" asks what Jini can do. What it says it did before is then not a claim about now. */
+const ASKS_ABLE = /^\s*(can|could|are|do) you\b[^?]*\?\s*$/i;
+const SAYS_ABLE = /^\W*(yes|yep|yeah|sure|i can|no\b|absolutely|of course)/i;
 const looksBack = (asked: string) => ASKS.test(asked) && BACK.test(asked) && !WANTS.test(asked);
 
 /**
@@ -266,7 +280,7 @@ export function guardClaims(said: string, outcomes: ToolOutcome[], asked = ''): 
   if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
-  if (!outcomes.length && looksBack(asked)) return reply;
+  if (!outcomes.length && (looksBack(asked) || (ASKS_ABLE.test(asked) && SAYS_ABLE.test(reply) && !/\b(just|now)\b[^.]{0,40}\b(opened|sent|played|saved|created|deleted|installed)\b/i.test(reply)))) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;
   return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }

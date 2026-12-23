@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import type { McpManager } from '../mcp.js';
 import { ok, type ToolDef } from './types.js';
 
-function slug(s: string): string {
+export function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 

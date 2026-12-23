@@ -532,4 +532,5 @@ html.is-live, .is-live body { background: transparent; }
 .live-no { background: #ffffff14; color: inherit; }
 .live-yes { background: var(--flame); color: #06140a; }
 .side-live { margin-top: 2px; }
-.side-live kbd { margin-left: auto; color: var(--quiet); font-size: 11px; }
+.side-live > span { flex: 1 0 auto; }
+.side-live kbd { overflow: hidden; margin-left: auto; white-space: nowrap; text-overflow: ellipsis; color: var(--quiet); font-size: 11px; }

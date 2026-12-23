@@ -66,10 +66,14 @@ export class ToolRegistry {
     private readonly outputs?: ToolOutputStore
   ) {}
 
+  /** Goes up with every new tool. */
+  version = 0;
+
   register(def: ToolDef): void {
     if (!NAME_RE.test(def.name)) throw new Error(`invalid tool name "${def.name}"`);
     if (this.tools.has(def.name)) throw new Error(`duplicate tool "${def.name}"`);
     this.tools.set(def.name, def);
+    this.version++;
   }
 
   registerAll(defs: ToolDef[]): void {

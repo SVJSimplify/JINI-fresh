@@ -26,7 +26,7 @@ import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } f
 import { contextSizes, languageModelFor, listModels } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
 import { builtinTools, guardedFetch } from './tools/builtin.js';
-import { mcpToolDefs } from './tools/mcp-tools.js';
+import { mcpToolDefs, slug } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
 import { MemoryGraph, memoryTools } from './memory.js';
@@ -424,7 +424,8 @@ export class Jini extends EventEmitter {
         return 'app' in hit ? hit.app.name : undefined;
       },
       plugin: (name) => this.setup.addPlugin(name),
-      ready: () => this.refreshMcpTools()
+      ready: () => this.refreshMcpTools(),
+      toolsOf: (id) => this.mcpToolsOf(id)
     });
     this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
@@ -1065,6 +1066,11 @@ export class Jini extends EventEmitter {
 
   /** Re-read tools from connected MCP servers so the model can call them. */
   private mcpFailedAt = new Map<string, number>();
+
+  private mcpToolsOf(id: string): string[] {
+    const name = this.mcp.list().find((m) => m.id === id)?.name || id;
+    return this.tools.names().filter((n) => n.startsWith(`mcp_${slug(name)}_`));
+  }
 
   async refreshMcpTools(): Promise<void> {
     // Connect servers that Jini may use but that are not connected yet (plugins, user-added).

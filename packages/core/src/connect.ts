@@ -29,7 +29,6 @@ export const KNOWN: Service[] = [
   { id: 'github', name: 'GitHub', about: 'Repositories, issues and pull requests', url: 'https://api.githubcopilot.com/mcp/', key: { where: 'https://github.com/settings/personal-access-tokens', header: bearer } },
   { id: 'gitlab', name: 'GitLab', about: 'Projects, issues and merge requests', url: 'https://gitlab.com/api/v4/mcp' },
   { id: 'atlassian', name: 'Jira and Confluence', about: 'Issues and pages', url: 'https://mcp.atlassian.com/v1/mcp', also: /^(jira|confluence|atlassian)$/ },
-  { id: 'asana', name: 'Asana', about: 'Tasks and projects', url: 'https://mcp.asana.com/v2/mcp' },
   { id: 'sentry', name: 'Sentry', about: 'Errors in your apps', url: 'https://mcp.sentry.dev/mcp' },
   { id: 'canva', name: 'Canva', about: 'Designs', url: 'https://mcp.canva.com/mcp' },
   { id: 'stripe', name: 'Stripe', about: 'Payments and customers', url: 'https://mcp.stripe.com' },
@@ -96,6 +95,8 @@ export interface ConnectDeps {
   plugin(name: string): Promise<string>;
   /** The tools of a new connection have to reach the model at once. */
   ready(): Promise<unknown>;
+  /** Names of the tools a connected service brought. */
+  toolsOf(id: string): string[];
 }
 
 export interface Connected {
@@ -210,7 +211,8 @@ export class Connector {
       run: async ({ what }, ctx) => {
         try {
           const r = await this.connect(what, ctx.actor, ctx.signal);
-          return ok(r.say);
+          const mine = r.state === 'ready' && r.id ? this.d.toolsOf(r.id) : [];
+          return ok(`${r.say}${mine.length ? ` You can use them from the next step on: ${mine.slice(0, 40).join(', ')}.` : ''}`);
         } catch (e) {
           const m = `${(e as Error).message.replace(/\.$/, '')}.`;
           return (e as { denied?: boolean }).denied ? deniedBy(m) : notPossible(m);

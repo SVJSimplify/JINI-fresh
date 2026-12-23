@@ -297,11 +297,11 @@ export class Fabric {
       const b = this.named(f.object);
       // A person is worth a place of their own. What they are to somebody stands under the name.
       if (b && b.kind !== 'topic' && b.id !== a) {
-        if (b.kind === 'person') sub.set(b.id, isYou(f.subject) ? `your ${f.predicate}`.replace(/^your (is |has )/, '') : `${f.predicate} of ${f.subject}`);
+        if (b.kind === 'person') sub.set(b.id, isYou(f.subject) ? `your ${f.predicate}`.replace(/^your (is |has )/, '') : `${f.predicate}, ${f.subject}`);
         said.push({ a, rel: f.predicate, b: b.id, weight: 2 });
         continue;
       }
-      extra.push({ id: `fact:${f.id}`, kind: 'fact', name: f.object, sub: f.predicate, uses: f.hits, ties: 1 });
+      extra.push({ id: `fact:${f.id}`, kind: 'fact', name: f.object, sub: isYou(f.subject) || this.named(f.subject) ? f.predicate : `${f.subject}: ${f.predicate}`, uses: f.hits, ties: 1 });
       said.push({ a, rel: f.predicate, b: `fact:${f.id}`, weight: 2 });
       if (b) inFact.add(b.id);
     }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod/v4';
+import { cleanFact } from './learn.js';
 import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
 /**
@@ -373,8 +374,12 @@ export function memoryTools(mem: MemoryGraph): ToolDef[] {
       risk: 'automatic',
       async run(a) {
         if (isSecret(`${a.subject} ${a.predicate} ${a.object} ${a.words}`)) return notPossible('Passwords, PINs and card numbers are never saved. Use a password manager for those.');
-        const f = mem.remember(a.subject, a.predicate, a.object, a.layer, a.additive || severalOf(a.predicate), a.words);
-        return ok(`Remembered: ${f.subject} ${f.predicate} ${f.object} (${f.layer}).`, { id: f.id });
+        const made = cleanFact(mem, a.subject, a.predicate, a.object).map(([s, p, o]) => {
+          // Said at once and saved by the model a moment later, it is still one fact.
+          const had = mem.about(s).find((f) => f.subject.toLowerCase() === s.toLowerCase() && f.object.toLowerCase() === o.toLowerCase());
+          return mem.remember(s, had?.predicate ?? p, o, a.layer, a.additive || severalOf(p), a.words);
+        });
+        return ok(`Remembered: ${made.map((f) => `${f.subject} ${f.predicate} ${f.object}`).join('; ')} (${a.layer}).`, { id: made[0]!.id });
       }
     }),
     defineTool({
