@@ -100,9 +100,12 @@ function withoutQuietRedirects(command: string, shell: Shell): string {
   return command.replace(new RegExp(`"[^"]*"|'[^']*'|(\\s)(?:2>&1|2>\\s?${nowhere})(?=\\s|$|[|;)])`, 'gi'), (all, gap?: string) => (gap === undefined ? all : gap));
 }
 
+/** Names of ordinary places. Anything else in the environment could be a secret. */
+const PLACES = /\$env:(userprofile|homepath|temp|tmp|public|onedrive|appdata|localappdata|programfiles|systemroot|windir|username|computername)\b|%(userprofile|homepath|temp|tmp|public|onedrive|appdata|localappdata|programfiles|systemroot|windir|username|computername)%/gi;
+
 /** Does the whole command only look? When in doubt, no. */
 export function onlyShows(said: string, shell: Shell = 'powershell'): boolean {
-  const command = withoutQuietRedirects(said, shell);
+  const command = withoutQuietRedirects(said, shell).replace(PLACES, 'place');
   if (command.length > 600 || NOT_PLAIN.test(command)) return false;
   const all = pieces(command, shell);
   if (!all?.length) return false;
@@ -208,6 +211,10 @@ export function chained(command: string): string {
   parts.push(now.trim());
   return parts.length < 2 ? command : parts.reduceRight((rest, p) => (rest ? `${p}; if ($?) { ${rest} }` : p), '');
 }
+
+/** Models often write Linux commands out of habit. In PowerShell these only fail, so nobody should be asked about them. */
+export const linuxHabit = (command: string): boolean =>
+  /\/dev\/null|\|\||\|\s*(head|tail|wc|grep|xargs|awk|sed)\b|(^|[|;&]\s*)ls\s+-(?=[a-z1]{2})[latrhs1]+(\s|$)/i.test(command.replace(/"[^"]*"|'[^']*'/g, '""'));
 
 const GIT_BASH = ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe', join(homedir(), 'AppData', 'Local', 'Programs', 'Git', 'bin', 'bash.exe')];
 
@@ -360,6 +367,7 @@ export class Terminal {
             if (!isDir(folder)) return notPossible(`There is no folder ${folder}.`);
           }
           if (refused(command)) return notPossible('That command would destroy the disk, Windows or everything the user has. I never run it. If the user really wants this, they have to do it themselves.');
+          if (shell === 'powershell' && linuxHabit(command)) return notPossible('That is written for Linux, and it does not work in Windows PowerShell 5. Nothing was run. Write it as PowerShell, for example: Get-ChildItem x -ErrorAction SilentlyContinue | Select-Object -First 50. For Jini\'s own files read_file is easier.');
           if (!onlyShows(command, shell)) {
             const care = carefulWhy(command);
             const risk: RiskLevel = care ? 'critical' : 'controlled';

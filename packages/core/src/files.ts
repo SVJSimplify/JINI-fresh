@@ -55,7 +55,9 @@ export class Files {
     // A link inside a folder could point anywhere, so the real place counts.
     const real = realOf(path);
     if (NEVER.test(relative(this.home, real)) || NEVER.test(real.slice(this.home.length)) || (!real.startsWith(this.home + sep) && NEVER.test(real))) return { problem: 'That place holds settings, keys or programs, so I leave it alone.' };
-    return { path, own: real.startsWith(realOf(own) + sep) };
+    // Windows does not tell capital letters apart. The folder itself is Jini's own too.
+    const same = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    return { path, own: same(real + sep).startsWith(same(realOf(own) + sep)) };
   }
 
   write(path: string, text: string): FileNews {
