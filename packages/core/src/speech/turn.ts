@@ -48,6 +48,8 @@ export function tidy(text: string): string {
     .replace(/\b(?:[Gg]in+[iy]e?|[Jj]in+[iy]e?|[Jj]ean+ie)(?=[A-Z][a-z])/g, 'Jini ')
     .replace(/\b(?:ginn?[iy]e?|jinn?[iy]e?|jean+ie|j\.? ?n\.? ?i\b\.?|j-n-i)(?![\w])/gi, 'Jini')
     .replace(/\bgenie(?!\s+(?:in|out)\b|s\b|\w)/gi, (g, at: number, all: string) => (/\b(?:a|the|magic)\s+$/i.test(all.slice(0, at)) ? g : 'Jini'))
+    // Said to Jini, a name that sounds like it is Jini.
+    .replace(/^((?:hey|hi|hello|ok|okay|thanks|thank you)[, ]+)(?:jimmy|jimi|jenny|gemini|gina|johnny|journey|jiminy|jini)\b/i, '$1Jini')
     .replace(/\s+/g, ' ')
     .trim();
 }

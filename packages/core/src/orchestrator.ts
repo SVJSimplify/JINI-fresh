@@ -390,6 +390,7 @@ export class Jini extends EventEmitter {
         return this.handle(text, { sessionId });
       },
       cancel: (id) => void this.cancelTurn(id),
+      busy: (on) => this.setTalking(on),
       answer: (text) => this.broker.answerInWords(text),
       emit: (e) => this.voiceOut?.emit(e),
       play: (id, pcm, rate) => this.voiceOut?.play(id, pcm, rate),
@@ -1548,13 +1549,15 @@ export class Jini extends EventEmitter {
         this.lastTalk = Date.now();
       };
       try {
-        if (this.bg && session && !fromAutomation && !expanded.command) {
+        // Live control happens right in front of the person, so it is neither planned in the background nor sent there.
+        const here = !!session && this.checks.has(session.id);
+        if (this.bg && session && !here && !fromAutomation && !expanded.command) {
           const taken = await this.takeOn(text, session, model, goal, signal);
           if (taken) return taken;
         }
         const late: { job?: ReturnType<Jobs['adopt']> } = {};
         const body = this.runTurnBody({ text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation, late });
-        if (!this.bg || !session || fromAutomation) return await body;
+        if (!this.bg || !session || fromAutomation || here) return await body;
         // Work that takes long goes on by itself, and the chat is free again.
         const t = { timer: undefined as NodeJS.Timeout | undefined };
         let since = Date.now();

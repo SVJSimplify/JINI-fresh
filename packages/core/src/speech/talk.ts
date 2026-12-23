@@ -11,6 +11,8 @@ export interface TalkDeps {
   speech: Pick<Speech, 'wake' | 'post' | 'use'>;
   handle(text: string, sessionId: string, note: string): Promise<{ reply: string }>;
   cancel(sessionId: string): void;
+  /** The person has begun or ended speaking. News from the background waits for a pause. */
+  busy?(on: boolean): void;
   /** A yes or no to an open question. Undefined when there is none. */
   answer(text: string): 'yes' | 'no' | 'on screen' | 'which' | undefined;
   emit(e: { type: 'voice.state'; state: TalkState; mode?: Mode } | { type: 'voice.heard'; text: string; final: boolean } | { type: 'voice.level'; v: number } | { type: 'voice.hush' } | { type: 'voice.duck'; on: boolean } | { type: 'voice.error'; message: string } | { type: 'voice.saying'; id: number; text: string }): void;
@@ -319,6 +321,7 @@ export class Talk {
 
   private set(state: TalkState): void {
     if (state === this.state) return;
+    if (state === 'hearing' || this.state === 'hearing') this.d.busy?.(state === 'hearing');
     this.state = state;
     this.d.emit({ type: 'voice.state', state, mode: this.mode });
   }

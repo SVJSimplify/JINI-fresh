@@ -275,10 +275,13 @@ const openLink = (href: string): void | false => {
   return false;
 };
 
+/** "96. That's twelve times eight" is an answer, not point 96 of a list. */
+const plainStart = (t: string) => t.replace(/^(\d+)\.(?= )/, (m, n: string) => (n !== "1" && !/^\d+\. /m.test(t.slice(m.length)) ? `${n}\\.` : m));
+
 function Words({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
     <Markdown className="md" isStreaming={streaming} contentWidth="100%" headingLevelStart={3} autolink="gfm" onLinkClick={openLink}>
-      {text}
+      {plainStart(text)}
     </Markdown>
   );
 }
