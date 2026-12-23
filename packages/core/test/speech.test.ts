@@ -22,6 +22,8 @@ describe('when someone has finished speaking', () => {
     expect(isNod('Yeah, but open the other one')).toBe(false);
     expect(tidy('Genie, open Notepad')).toBe('Jini, open Notepad');
     expect(tidy('Hey Ginny, open GinniFresh')).toBe('Hey Jini, open Jini Fresh');
+    expect(tidy('Hey Jimmy, what is 12 times 8?')).toBe('Hey Jini, what is 12 times 8?');
+    expect(tidy('Call Jimmy')).toBe('Call Jimmy');
     expect(tidy('a genie in a bottle')).toBe('a genie in a bottle');
     expect(tidy('the original engine')).toBe('the original engine');
   });

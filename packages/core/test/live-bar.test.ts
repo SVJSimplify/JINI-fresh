@@ -131,3 +131,11 @@ it('has a chat of its own and does not get in its own way', async () => {
   expect(JSON.stringify(j.sessions.messages(j.liveChat()))).not.toContain('while they use their PC');
   expect(await j.liveDo('stop')).toMatchObject({ say: 'Stopped' });
 }, 20000);
+
+it('works right there, and is not turned into a job for later', async () => {
+  const j = new Jini({ dbPath: ':memory:', env: {}, background: true, model: new MockLanguageModelV4({ doGenerate: async () => ({ content: [{ type: 'text', text: 'Which repo do you mean?' }], finishReason: { unified: 'stop', raw: 'stop' }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [] }) as never }) });
+  open.push(j);
+  const r = await j.liveDo('Search for a repo on GitHub, compare the three best ones and open the winner in my browser');
+  expect(r).toMatchObject({ say: 'Which repo do you mean?' });
+  expect(j.jobs.list()).toEqual([]);
+}, 20000);
