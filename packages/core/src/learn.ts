@@ -108,7 +108,7 @@ const SAYS: [RegExp, (m: RegExpMatchArray) => [string, string, string][]][] = [
   [new RegExp(`\\bI(?: really| also)? (love|like|enjoy|hate|dislike) ((?!it\\b|this|that|to\\b|how|when|what|your|you\\b|the way|them|him|her\\b)[^.,;!?\\n]{2,40}?)${END}`, 'giu'), (m) => [['user', /hate|dislike/i.test(m[1]!) ? 'dislikes' : 'likes', m[2]!]]]
 ];
 const VERB = 'lives in|works at|works for|works as|studies|studies at|likes|loves|is from|is allergic to';
-const HAS_VERB = new RegExp(`^(${NAME}) (?:who )?(${VERB}) (.+)$`, 'u');
+const HAS_VERB = new RegExp(`^(${NAME})(?:,? \\(?(?:(?:my|your|the user'?s|user'?s|their|the) )?(?:${REL})\\)?,?)?,? (?:who )?(${VERB}) (.+)$`, 'u');
 const PLACE: Record<string, string> = { workplace: 'works at', employer: 'works at', company: 'works at', home: 'lives in', city: 'lives in', location: 'lives in', job: 'works as', birthday: 'birthday' };
 const REL_ONLY = new RegExp(`^(?:has (?:an? )?)?(${REL})(?:'s name| is| named| is named| called| name)*$`, 'i');
 
