@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Aside } from './contracts.js';
 import type { MessagePart } from './sessions.js';
-import { onlyShows } from './terminal.js';
+import { onlyShows, pieces, safe, type Shell } from './terminal.js';
 import { ready, skipBlocked, type Draft, type Step } from './plan.js';
 
 /**
@@ -68,7 +68,12 @@ const KEEP = 200;
 
 /** Doing these a second time changes nothing: a page opened in the background, a file read or written once more, a fact saved. */
 const AGAIN = new Set(['web_open', 'read_file', 'save_file', 'open_search', 'remember', 'note_app', 'command_output']);
-const again = (t: Step['tools'][number]) => AGAIN.has(t.tool) || (t.tool === 'run_command' && onlyShows(String((t.args as { command?: string } | undefined)?.command ?? '')));
+/** Only looks, or makes a folder: a folder that is already there stays as it is. */
+const harmless = (a: { command?: string; shell?: Shell } = {}): boolean => {
+  const parts = pieces(String(a.command ?? ''), a.shell);
+  return !!parts?.length && parts.every((p) => onlyShows(p, a.shell) || /^(mkdir|md)\s[^$`(){}<>]*$/i.test(p));
+};
+const again = (t: Step['tools'][number]) => AGAIN.has(t.tool) || (t.tool === 'run_command' && harmless(t.args as { command?: string; shell?: Shell } | undefined));
 
 export class Jobs {
   private readonly live = new Map<string, { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string }>();
@@ -389,7 +394,9 @@ export class Jobs {
         this.finish(j, 'stopped', `I was closed in the middle of this: ${j.goal}. Ask me again if you still need it.`);
         continue;
       }
-      if (risky) this.pause(j, `I was closed in the middle of "${risky.text}", so part of it may already have happened. Should I do that step again, skip it, or stop?`, true);
+      const last = risky?.tools.filter((t) => !this.looksOnly(t.tool) && !again(t)).at(-1);
+      const command = last?.tool === 'run_command' ? (last.args as { command?: string } | undefined)?.command : undefined;
+      if (risky) this.pause(j, `I was closed in the middle of "${risky.text}", so part of it may already have happened${command ? ` (I was running “${safe(command.slice(0, 120))}”)` : ''}. Should I do that step again, skip it, or stop?`, true);
       else {
         j.waits = undefined;
         j.state = 'working';

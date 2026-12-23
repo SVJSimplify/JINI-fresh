@@ -93,8 +93,16 @@ const RUNS_MORE = /\$\(|@\(|>|`|\$\{|::/;
 /** `{ $_.Length -gt 1MB }` compares. Anything that calls something does not pass. */
 const plainBlock = (b: string) => /^\{\s*\$_[\w\s$.:'"*%/+,-]*\}$/.test(b) && !/[a-z]{2,}-[a-z]{3,}/i.test(b);
 
+/** `2>&1` and `2>$null` write no file, they only say where error messages go. Quoted text is left as it is. */
+function withoutQuietRedirects(command: string, shell: Shell): string {
+  if (command.includes('`') || command.includes('\\"')) return command;
+  const nowhere = shell === 'powershell' ? '\\$null' : shell === 'cmd' ? 'nul' : '/dev/null';
+  return command.replace(new RegExp(`"[^"]*"|'[^']*'|(\\s)(?:2>&1|2>\\s?${nowhere})(?=\\s|$|[|;)])`, 'gi'), (all, gap?: string) => (gap === undefined ? all : gap));
+}
+
 /** Does the whole command only look? When in doubt, no. */
-export function onlyShows(command: string, shell: Shell = 'powershell'): boolean {
+export function onlyShows(said: string, shell: Shell = 'powershell'): boolean {
+  const command = withoutQuietRedirects(said, shell);
   if (command.length > 600 || NOT_PLAIN.test(command)) return false;
   const all = pieces(command, shell);
   if (!all?.length) return false;
@@ -140,7 +148,8 @@ const TWO_WORDS = /^(git|npm|pnpm|yarn|bun|npx|pip3?|uv|winget|choco|scoop|docke
 const EXACT = /^(python3?|py|node|ruby|perl|php|java|cmd|powershell|pwsh|bash|sh|wsl|start|start-process|saps|invoke-\w+|&|\.|remove-item|ri|rm|del|erase|rd|rmdir|move-item|mv|move|mi|ren|rename-item|copy-item|cp|copy|xcopy|robocopy|set-content|add-content|out-file|clear-content|stop-process|kill|spps|taskkill|stop-computer|restart-computer|shutdown|stop-service|restart-service|npx|curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|get-content|gc|cat|type)$/;
 
 /** What "Always allow" would cover: one entry for each part of the command that does more than look. */
-export function commandScopes(command: string, shell: Shell = 'powershell'): Scope[] {
+export function commandScopes(said: string, shell: Shell = 'powershell'): Scope[] {
+  const command = withoutQuietRedirects(said, shell);
   const all = pieces(command, shell);
   const whole = [{ key: `= ${command.trim()}`, label: `exactly “${command.trim().slice(0, 80)}”` }];
   // With hidden parts, only the very same command counts as the same.
@@ -420,7 +429,7 @@ const isDir = (p: string) => {
 };
 
 // The approval window cuts braces out of descriptions, so a command must not contain real ones there.
-const safe = (s: string) => s.replace(/\{/g, '｛').replace(/\}/g, '｝');
+export const safe = (s: string) => s.replace(/\{/g, '｛').replace(/\}/g, '｝');
 
 /** The start and the end of long output. What went wrong is mostly at the end. */
 export function forModel(c: Pick<Command, 'out'>): string {
