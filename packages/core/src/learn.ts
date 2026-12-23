@@ -120,7 +120,13 @@ export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: strin
   const bare = (x: string) => x.replace(new RegExp(`\\s*\\((?:the |my |user'?s? |your )*(?:${REL})\\)$`, 'i'), '').trim();
   const you = (x: string) => /^(the )?(user|me|i|myself)$/i.test(x.trim());
   const who = (rel: string) => memory.list().find((f) => you(f.subject) && f.predicate.toLowerCase() === rel.toLowerCase())?.object;
-  let [s, p, o] = [bare(s0), p0.trim(), bare(o0)];
+  let [s, p, o] = [bare(s0), p0.replace(/_+/g, ' ').trim(), bare(o0)];
+  // "Arjun is brother of user: works at Infosys" says two things.
+  const kin = new RegExp(`^(?:is )?(?:the )?(?:user'?s (${REL})|(${REL}) of (?:the )?user)$`, 'i').exec(p) ?? (/^is$/i.test(p) ? new RegExp(`^(?:the )?(?:user'?s (${REL})|(${REL}) of (?:the )?user)$`, 'i').exec(o) : null);
+  if (kin && !you(s)) {
+    const said = new RegExp(`^(${VERB}) (.+)$`, 'u').exec(o);
+    return [['user', (kin[1] ?? kin[2])!.toLowerCase(), s], ...(said ? [[s, said[1]!, said[2]!] as [string, string, string]] : [])];
+  }
   const mine = new RegExp(`^(?:(?:the )?user'?s?|my|your)? ?(${REL})$`, 'i').exec(s);
   if (mine) {
     const known = who(mine[1]!);

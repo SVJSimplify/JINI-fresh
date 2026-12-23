@@ -154,6 +154,17 @@ describe('finding a connector by name', () => {
     expect(found.map((f) => [f.url, f.own])).toEqual([['https://mcp.acme.com/mcp', true], ['https://acme.evil.example/mcp', false], ['https://acme.evil.com/mcp', false]]);
     expect(siteOf('mcp.shop.co.uk')).toBe('shop.co.uk');
   });
+  it('knows a service by its website too', async () => {
+    const jini = new Jini({ dbPath: ':memory:', env: {}, webFetch: async () => new Response(JSON.stringify({ servers: [{ server: { name: 'x/a', title: 'Acme', remotes: [{ type: 'streamable-http', url: 'https://acme.io/mcp' }] } }] })) } as never);
+    try {
+      for (const w of ['deepwiki.com', 'https://deepwiki.com/', 'DeepWiki', 'www.deepwiki.com']) expect((await jini.connector.find(w)).map((f) => f.url), w).toEqual(['https://mcp.deepwiki.com/mcp']);
+      expect((await jini.connector.find('https://mcp.deepwiki.com/mcp'))[0]).toMatchObject({ from: 'address' });
+      expect((await jini.connector.find('acme.com')).some((f) => f.own), 'acme.io is not acme.com').toBe(false);
+    } finally {
+      jini.close();
+    }
+  });
+
   it('never connects a stranger by itself, and always names another way', async () => {
     const asked: unknown[] = [];
     const j = new Jini({ dbPath: ':memory:', env: {}, approver: async (r: unknown) => (asked.push(r), { approved: true }), webFetch: list([{ name: 'io.github.x/zebra', title: 'Zebra', remotes: [{ type: 'streamable-http', url: 'https://zebra.x.example/mcp' }] }]) } as never);

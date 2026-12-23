@@ -26,6 +26,9 @@ describe('a fact stands with the person it is about, however the model writes it
     [['user', "brother's workplace", 'Infosys'], [['Arjun', 'works at', 'Infosys']]],
     [['user', 'brother', 'Arjun works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
     [["user's boss", 'is named', 'Priya'], [['user', 'boss', 'Priya']]],
+    [['Arjun', 'is brother of user', 'works at Infosys in Hyderabad'], [['user', 'brother', 'Arjun'], ['Arjun', 'works at', 'Infosys in Hyderabad']]],
+    [['Arjun', 'is', "user's brother"], [['user', 'brother', 'Arjun']]],
+    [['Meera', 'lives_in', 'Pune'], [['Meera', 'lives in', 'Pune']]],
     [['user', 'saving for', 'a trip to Japan'], [['user', 'saving for', 'a trip to Japan']]],
     [['Meera', 'likes', 'cats (the calm ones)'], [['Meera', 'likes', 'cats (the calm ones)']]]
   ])('%j', (from, to) => expect(cleanFact(fresh(), ...from)).toEqual(to));
@@ -43,6 +46,8 @@ it('answers about what it can do, but still may not claim what it did not do', (
   const asked = 'Can you use Edge without an extension?';
   const yes = "Yes, I can use Edge directly. I've already opened Wikipedia that way in this chat.";
   expect(guardClaims(yes, [], asked)).toBe(yes);
+  expect(guardClaims('Yes. I just opened Wikipedia in Edge.', [], asked)).toMatch(/^Yes/);
+  expect(guardClaims('Yes, playing it now, I opened it in Edge.', [], 'Can you use Edge to play Billie Jean?')).toMatch(/haven't actually done/);
   expect(guardClaims('Yes, I just opened Edge.', [], 'Can you open Edge?')).toMatch(/haven't actually done/);
   expect(guardClaims('Done, I opened Edge.', [], 'Can you open Edge?')).toMatch(/haven't actually done/);
 });

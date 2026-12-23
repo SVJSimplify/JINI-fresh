@@ -115,7 +115,17 @@ export class Connector {
 
   async find(what: string, signal?: AbortSignal): Promise<Found[]> {
     const t = what.trim();
-    if (/^https?:\/\//i.test(t)) {
+    const full = /^https?:\/\//i.test(t);
+    // "deepwiki.com" or a link to its front page means the service, not the address of a connector.
+    const web = full ? new URL(t) : /^(?:[\w-]+\.)+[a-z]{2,}\/?$/i.test(t) ? new URL(`https://${t}`) : undefined;
+    if (web && web.pathname === '/' && !/^(mcp|api)\./i.test(web.hostname)) {
+      const site = siteOf(web.hostname);
+      const mine = KNOWN.find((s) => siteOf(new URL(s.url).hostname) === site || s.id === site.split('.')[0]);
+      if (mine) return this.find(mine.name, signal);
+      const listed = full && !/^www\./i.test(web.hostname) ? [] : (await fromList(site.split('.')[0]!, this.d.fetch, signal).catch(() => [])).map((f) => ({ ...f, own: f.own && siteOf(new URL(f.url).hostname) === site }));
+      if (listed.length || !full) return listed;
+    }
+    if (full) {
       const u = new URL(t);
       if (u.protocol !== 'https:' && !isPrivateUrl(t)) throw new Error('only addresses that start with https can be connected');
       return [{ id: idOf(siteOf(u.hostname).split('.')[0]!), name: siteOf(u.hostname), about: 'The address you gave', url: t, own: true, from: 'address' }];

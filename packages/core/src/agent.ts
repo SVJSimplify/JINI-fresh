@@ -267,7 +267,7 @@ const ASKS = /\?\s*$|^\s*(what|which|when|where|who|why|how|did|have|has|was|wer
 const WANTS = /^\s*(please|can|could|would|will|open|play|send|save|do)\b/i;
 const BACK = /\b(did|have|has|was|were|earlier|before|yesterday|ago|already|previous(ly)?|last (time|week|night|month|chat|thing)|other chat)\b/i;
 /** "Can you use Edge without an extension?" asks what Jini can do. What it says it did before is then not a claim about now. */
-const ASKS_ABLE = /^\s*(can|could|are|do) you\b[^?]*\?\s*$/i;
+const ASKS_ABLE = /^\s*(can|could|are|do) you (really |also |still |actually )?(use|work|access|support|handle|do|have|able)\b(?![^?]*\b(to|and|for me|now|please)\b)[^?]*\?\s*$/i;
 const SAYS_ABLE = /^\W*(yes|yep|yeah|sure|i can|no\b|absolutely|of course)/i;
 const looksBack = (asked: string) => ASKS.test(asked) && BACK.test(asked) && !WANTS.test(asked);
 
@@ -280,7 +280,7 @@ export function guardClaims(said: string, outcomes: ToolOutcome[], asked = ''): 
   if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
-  if (!outcomes.length && (looksBack(asked) || (ASKS_ABLE.test(asked) && SAYS_ABLE.test(reply) && !/\b(just|now)\b[^.]{0,40}\b(opened|sent|played|saved|created|deleted|installed)\b/i.test(reply)))) return reply;
+  if (!outcomes.length && (looksBack(asked) || (ASKS_ABLE.test(asked) && SAYS_ABLE.test(reply)))) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;
   return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }

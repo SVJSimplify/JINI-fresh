@@ -11,6 +11,10 @@ New versions are fetched quietly. Restart to update appears in the menu once one
 
 Everyday screens are Chat, Agents, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
 
+## Live control
+
+`Ctrl Alt J` opens a small bar over your other windows. Say what to do in the app underneath: "scroll down", "click Save", "open Spotify", or anything longer. Plain commands happen at once, without a language model. The rest goes to the model together with the text of the app in front, never a picture. Escape stops, Escape twice closes. It asks before sending, paying or deleting, like everywhere else.
+
 ## Layout
 
 | Path | Role |
