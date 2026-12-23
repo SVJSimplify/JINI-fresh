@@ -190,7 +190,7 @@ const stepText = (s: Run["steps"][number]) => {
 
 function Coding() {
   const act = useAct();
-  const r = useRpc(() => client.call<Coder[]>("coders.list"), [], ["world.changed"]);
+  const r = useRpc(() => client.call<Coder[]>("coders.list"), [], ["world.changed", "changed:settings", "changed:agents"]);
   const [open, setOpen] = useState("");
   useCoreEvent((e) => {
     if (e.type === "run.updated" && String((e.run as Run).who).startsWith("code:")) r.reload();

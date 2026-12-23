@@ -148,7 +148,7 @@ describe('plugins in the wild', () => {
     await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
     const mcp = new McpManager();
     mcp.add({ id: 'x', transport: 'http', url: `http://127.0.0.1:${(s.address() as { port: number }).port}/mcp`, authorized: ['jini'] });
-    expect(await mcp.health('x')).toMatchObject({ connected: false, needsSignIn: true, error: 'needs sign-in, not supported yet' });
+    expect(await mcp.health('x')).toMatchObject({ connected: false, needsSignIn: true, error: 'needs you to sign in' });
     expect(mcp.list()[0]!.connected).toBe(false);
     s.close();
   });

@@ -2,7 +2,7 @@ import { z } from 'zod/v4';
 import type { McpManager } from '../mcp.js';
 import { ok, type ToolDef } from './types.js';
 
-function slug(s: string): string {
+export function slug(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 
@@ -28,7 +28,8 @@ export async function mcpToolDefs(mcp: Pick<McpManager, 'list' | 'listTools' | '
         args: z.record(z.string(), z.unknown()),
         jsonSchema: schema,
         examples: [],
-        risk: 'controlled',
+        // Reading in a service the user signed in to goes ahead, like reading anywhere else. Everything else asks.
+        risk: server.own && t.readOnly ? 'automatic' : 'controlled',
         async run(args, ctx) {
           const r = await mcp.callTool(server.id, t.name, args as Record<string, unknown>, undefined, ctx.signal);
           const isError = typeof r === 'object' && r !== null && (r as { isError?: boolean }).isError === true;

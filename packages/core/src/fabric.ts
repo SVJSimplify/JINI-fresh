@@ -11,7 +11,7 @@ import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
  *
  * It lives in the same SQLite file as the rest and needs no model or network to be searched.
  */
-export type Kind = 'you' | 'person' | 'topic' | 'app' | 'profile' | 'chat' | 'reminder' | 'agent' | 'skill' | 'plugin' | 'routine' | 'job' | 'howto' | 'file';
+export type Kind = 'you' | 'fact' | 'person' | 'topic' | 'app' | 'profile' | 'chat' | 'reminder' | 'agent' | 'skill' | 'plugin' | 'routine' | 'job' | 'howto' | 'file';
 
 export interface Thing {
   id: string;
@@ -25,6 +25,16 @@ export interface Thing {
   created: number;
   usedAt: number;
   uses: number;
+}
+
+/** One place on the map. `sub` is the small line with it: what a fact says, when a reminder goes off, who somebody is. */
+export interface MapThing {
+  id: string;
+  kind: Kind;
+  name: string;
+  sub?: string;
+  uses: number;
+  ties: number;
 }
 
 export interface Tie {
@@ -232,6 +242,8 @@ export class Fabric {
     const near = new Map<string, Fact>(facts.map((f) => [f.id, f]));
     for (const t of seeds) if (t.kind !== 'chat') for (const f of this.facts.about(t.name).slice(0, 6)) near.set(f.id, f);
     const out = [...near.values()].filter((f) => !opts.skipFacts?.has(f.id)).slice(0, limit + 6).map((f) => `${f.subject} ${f.predicate} ${f.object}`);
+    // What an earlier chat was about, in the note written when it went quiet.
+    for (const t of seeds) if (t.kind === 'chat' && t.note && t.id !== `chat:${opts.notChat}`) out.push(`Earlier chat "${t.name}"${typeof t.data.at === 'number' ? ` (${day(t.data.at, this.now())})` : ''}. ${t.note.replace(/\n/g, ' ')}`);
     // Chats come from their own words below. People and topics are in the facts.
     for (const t of seeds) if (!['chat', 'topic', 'person', ...(opts.skipKinds ?? [])].includes(t.kind)) out.push(this.line(t));
     const strict = this.chats.search(query, 3, opts.notChat);
@@ -248,7 +260,7 @@ export class Fabric {
   }
 
   private line(t: Thing): string {
-    const what = { app: 'app on this PC', profile: 'browser profile', reminder: 'reminder or automation', agent: 'agent', skill: 'skill', plugin: 'plugin', routine: 'routine', job: 'job done in the background', howto: 'way of doing it that worked', file: 'file Jini made', chat: 'chat', you: '', person: 'person', topic: '' }[t.kind];
+    const what = { app: 'app on this PC', profile: 'browser profile', reminder: 'reminder or automation', agent: 'agent', skill: 'skill', plugin: 'plugin', routine: 'routine', job: 'job done in the background', howto: 'way of doing it that worked', file: 'file Jini made', chat: 'chat', you: '', fact: '', person: 'person', topic: '' }[t.kind];
     return `${t.name} (${what}${typeof t.data.when === 'string' ? `, ${t.data.when}` : ''})${typeof t.data.last === 'string' && t.data.last ? `. Last work: ${t.data.last}` : ''}${t.note ? `. Tips: ${t.note.split('\n').slice(-3).join(' | ')}` : ''}`;
   }
 
@@ -267,20 +279,53 @@ export class Fabric {
 
   // ----------------------------------------------------------- for people
 
-  /** The map shown in the app: you in the middle, and what is in use rather than every installed app. */
-  map(limit = 110): { things: (Pick<Thing, 'id' | 'kind' | 'name' | 'uses'> & { ties: number })[]; ties: Tie[] } {
-    const rows = this.db
-      .prepare(
-        `SELECT t.id, t.kind, t.name, t.uses, t.created, (SELECT count(*) FROM ties WHERE a = t.id OR b = t.id) AS ties FROM things t
-         WHERE t.kind = 'you' OR t.kind IN ('person', 'topic', 'reminder', 'agent', 'routine') OR (t.kind IN ('app', 'chat', 'job', 'howto', 'file', 'skill', 'plugin', 'profile') AND EXISTS (SELECT 1 FROM ties WHERE a = t.id OR b = t.id))
-         ORDER BY (t.kind = 'you') DESC, (t.kind = 'chat'), ties DESC, t.created DESC LIMIT ?`
-      )
-      .all(limit) as unknown as { id: string; kind: Kind; name: string; uses: number; ties: number }[];
-    const ids = new Set(rows.map((r) => r.id));
-    const ties = (this.db.prepare('SELECT a, rel, b, weight FROM ties').all() as unknown as Tie[]).filter((t) => ids.has(t.a) && ids.has(t.b));
+  /**
+   * The map shown in the app: you in the middle, then what is known. Facts are things to look at, with their
+   * words on them, and so are reminders with their time. Chats, jobs and apps come after, only the latest.
+   */
+  map(limit = 130): { things: MapThing[]; ties: Tie[] } {
+    type R = { id: string; kind: Kind; name: string; uses: number; ties: number; created: number; used_at: number; data: string; note: string };
+    const all = this.db.prepare("SELECT t.id, t.kind, t.name, t.uses, t.created, t.used_at, t.data, t.note, (SELECT count(*) FROM ties WHERE a = t.id OR b = t.id) AS ties FROM things t WHERE t.kind NOT IN ('skill', 'plugin', 'profile') OR EXISTS (SELECT 1 FROM ties WHERE a = t.id OR b = t.id)").all() as unknown as R[];
+    const byId = new Map(all.map((r) => [r.id, r]));
+    const facts = this.facts.list().slice(0, 90);
+    const said: Tie[] = [];
+    const extra: MapThing[] = [];
+    const inFact = new Set<string>();
+    const sub = new Map<string, string>();
+    for (const f of facts) {
+      const a = this.named(f.subject)?.id ?? YOU;
+      const b = this.named(f.object);
+      // A person is worth a place of their own. What they are to somebody stands under the name.
+      if (b && b.kind !== 'topic' && b.id !== a) {
+        if (b.kind === 'person') sub.set(b.id, isYou(f.subject) ? `your ${f.predicate}`.replace(/^your (is |has )/, '') : `${f.predicate}, ${f.subject}`);
+        said.push({ a, rel: f.predicate, b: b.id, weight: 2 });
+        continue;
+      }
+      extra.push({ id: `fact:${f.id}`, kind: 'fact', name: f.object, sub: isYou(f.subject) || this.named(f.subject) ? f.predicate : `${f.subject}: ${f.predicate}`, uses: f.hits, ties: 1 });
+      said.push({ a, rel: f.predicate, b: `fact:${f.id}`, weight: 2 });
+      if (b) inFact.add(b.id);
+    }
+    const ties = (this.db.prepare('SELECT a, rel, b, weight FROM ties').all() as unknown as Tie[]).filter((t) => byId.has(t.a) && byId.has(t.b));
+    const known = new Set(facts.map((f) => f.predicate));
+    // A topic that only a fact speaks of is that fact. It stays when chats or other things lead to it too.
+    const factOf = new Map([...inFact].map((id) => [id, said.find((t) => t.b.startsWith('fact:') && extra.find((e) => e.id === t.b)?.name.toLowerCase() === byId.get(id)?.name.toLowerCase())?.b]));
+    const at = (id: string) => factOf.get(id) ?? id;
+    const latest = (k: Kind, n: number) => all.filter((r) => r.kind === k && (k === 'reminder' || k === 'agent' || k === 'routine' || k === 'person' || r.ties > 0 || (k === 'chat' && r.note) || k === 'job')).sort((x, y) => Math.max(y.used_at, y.created) - Math.max(x.used_at, x.created)).slice(0, n);
+    const keep = new Map<string, MapThing>([[YOU, { id: YOU, kind: 'you', name: 'You', uses: 0, ties: 0 }]]);
+    for (const e of extra) keep.set(e.id, e);
+    for (const [k, n] of [['person', 40], ['reminder', 30], ['routine', 12], ['agent', 16], ['topic', 20], ['file', 10], ['howto', 6], ['app', 10], ['profile', 6], ['plugin', 10], ['skill', 6], ['job', 8], ['chat', 12]] as [Kind, number][])
+      for (const r of latest(k, n)) {
+        if (keep.size >= limit || factOf.get(r.id)) continue;
+        const d = JSON.parse(r.data) as Record<string, unknown>;
+        keep.set(r.id, { id: r.id, kind: r.kind, name: r.name, uses: r.uses, ties: r.ties, sub: sub.get(r.id) ?? (typeof d.when === 'string' ? `${d.when}${d.on === false ? ', paused' : ''}` : r.kind === 'chat' ? r.note.split('\n')[0]?.replace(/^About: /, '') || undefined : undefined) });
+      }
+    const rows = [...keep.values()];
+    const lines = new Map<string, Tie>();
+    for (const t of [...said, ...ties.filter((t) => !known.has(t.rel)).map((t) => ({ ...t, a: at(t.a), b: at(t.b) }))]) if (t.a !== t.b && keep.has(t.a) && keep.has(t.b)) lines.set(`${t.a}|${t.rel}|${t.b}`, t);
+    const drawn = [...lines.values()];
     // Everything belongs to you in the end: a group that nothing links to you hangs on by its best connected part.
     const next = new Map<string, string[]>(rows.map((r) => [r.id, []]));
-    for (const t of ties) (next.get(t.a)!.push(t.b), next.get(t.b)!.push(t.a));
+    for (const t of drawn) (next.get(t.a)!.push(t.b), next.get(t.b)!.push(t.a));
     const seen = new Set<string>();
     const reach = (from: string) => {
       for (const todo = [from]; todo.length; ) {
@@ -295,10 +340,23 @@ export class Fabric {
       loose.push({ a: YOU, rel: 'has', b: r.id, weight: 1 });
       reach(r.id);
     }
-    return { things: rows.map(({ id, kind, name, uses, ties: n }) => ({ id, kind, name, uses, ties: n })), ties: [...ties, ...loose] };
+    return { things: rows, ties: [...drawn, ...loose] };
   }
 
   about(id: string): { thing: Thing; facts: Fact[]; ties: { rel: string; out: boolean; id: string; kind: Kind; name: string }[] } | null {
+    if (id.startsWith('fact:')) {
+      const f = this.facts.list().find((x) => x.id === id.slice(5));
+      if (!f) return null;
+      const who = this.named(f.subject) ?? this.get(YOU)!;
+      const what = this.named(f.object);
+      const from = f.chat ? this.get(`chat:${f.chat}`) : undefined;
+      const more = (what ? this.tiesOf(what.id) : []).filter((t) => t.rel !== f.predicate).flatMap((t) => this.get(t.a === what!.id ? t.b : t.a) ?? []);
+      return {
+        thing: { id, kind: 'fact', name: f.object, words: f.words, note: '', data: {}, created: f.createdAt, usedAt: 0, uses: f.hits },
+        facts: [f],
+        ties: [{ rel: f.predicate, o: who }, ...(from ? [{ rel: 'about', o: from }] : []), ...more.map((o) => ({ rel: 'about', o }))].filter((x, i, a) => a.findIndex((y) => y.o.id === x.o.id) === i).map(({ rel, o }) => ({ rel, out: false, id: o.id, kind: o.kind, name: o.name }))
+      };
+    }
     const thing = this.get(id);
     if (!thing) return null;
     const facts = id === YOU ? this.facts.list().filter((f) => isYou(f.subject)) : this.facts.about(thing.name);

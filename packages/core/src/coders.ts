@@ -31,6 +31,8 @@ interface Known {
   site: string;
   /** The agent's own question "am I signed in?". Only its yes or no is looked at. */
   signedInArgs?: string[];
+  /** Where it keeps its sign-in. Only when the file changed is looked at, never what is in it. */
+  signInFile(home: string, env: NodeJS.ProcessEnv): string;
   /** What it may do without a question, in words for the approval. Checked against each agent's own documentation. */
   may: string;
   /** It asks because of `env` above, also when it names no modes. */
@@ -49,6 +51,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['default'],
     signIn: 'Open a terminal, run "claude" and sign in once.',
     signedInArgs: ['auth', 'status'],
+    signInFile: (h, e) => join(e.CLAUDE_CONFIG_DIR || join(h, '.claude'), '.credentials.json'),
     may: 'It may read files there. It asks before it changes files or runs commands.',
     site: 'https://claude.com/product/claude-code'
   },
@@ -62,6 +65,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['workspace-write', 'read-only'],
     signIn: 'Open a terminal, run "codex login" and sign in once.',
     signedInArgs: ['login', 'status'],
+    signInFile: (h, e) => join(e.CODEX_HOME || join(h, '.codex'), 'auth.json'),
     may: 'It may change files and run commands inside that folder, closed off from the rest of the PC. It asks before it goes online or leaves the folder.',
     site: 'https://developers.openai.com/codex'
   },
@@ -76,6 +80,7 @@ export const CODERS: Record<CoderId, Known> = {
     asksAnyway: true,
     may: 'It may change files there. It asks before it runs commands or leaves the folder.',
     signIn: 'Open a terminal, run "opencode auth login" and pick a provider.',
+    signInFile: (h, e) => join(e.XDG_DATA_HOME || join(h, '.local', 'share'), 'opencode', 'auth.json'),
     site: 'https://opencode.ai'
   },
   hermes: {
@@ -88,6 +93,7 @@ export const CODERS: Record<CoderId, Known> = {
     asksSetting: { args: ['config', 'get', 'approvals.mode'], ok: /^['"]?manual['"]?$/i, fix: 'Run "hermes config set approvals.mode manual" first.' },
     may: 'It may run harmless commands there. It asks before it changes files and before commands it finds dangerous.',
     signIn: 'Open a terminal, run "hermes setup" and follow it.',
+    signInFile: (h, e) => join(e.HERMES_HOME || join(h, '.hermes'), 'auth.json'),
     site: 'https://hermes-agent.nousresearch.com'
   }
 };
@@ -355,8 +361,32 @@ export class Coders {
     for (const id of Object.keys(CODERS) as CoderId[]) {
       const args = CODERS[id].signedInArgs;
       const path = args && this.path(id);
-      if (path) this.signed(id, await saysYes(path, args, this.env));
+      const v = path ? await this.asked(id, path, args) : undefined;
+      if (v !== undefined) this.signed(id, v);
     }
+    this.lookedAt = Date.now();
+  }
+  private lookedAt = 0;
+
+  /** Its own yes or no. When it cannot say, a sign-in file is as good as a yes, and nothing at all changes nothing. */
+  private async asked(id: CoderId, path: string, args: string[]): Promise<boolean | undefined> {
+    return (await saysYes(path, args, this.env)) ?? (stamp(this.signInFile(id)) ? true : undefined);
+  }
+
+  private signInFile(id: CoderId): string {
+    return CODERS[id].signInFile(this.env.USERPROFILE ?? this.env.HOME ?? homedir(), this.env);
+  }
+
+  /** Changes when an agent is installed or removed, or its sign-in is written or taken away. Cheap enough for every few seconds. */
+  trace(): string {
+    return (Object.keys(CODERS) as CoderId[]).map((id) => `${this.path(id) ?? ''}|${stamp(this.signInFile(id))}`).join('\n');
+  }
+
+  /** Somebody is looking at the list: make sure it is true, without keeping them waiting. */
+  freshen(): void {
+    if (Date.now() - this.lookedAt < 8000) return;
+    this.lookedAt = Date.now();
+    void this.refreshSignIns().catch(() => undefined);
   }
 
   stop(runId: string, _why?: string): boolean {
@@ -388,7 +418,7 @@ export class Coders {
       init = await client.initialize();
       await client.newSession(this.deps.dataDir);
       // Some start a session without an account and only fail at the first task.
-      if (!fake && k.signedInArgs && !(await saysYes(path, k.signedInArgs, this.env))) throw new AcpError('not signed in', -32000);
+      if (!fake && k.signedInArgs && (await this.asked(id, path, k.signedInArgs)) === false) throw new AcpError('not signed in', -32000);
       this.signed(id, true);
       return { ok: true, say: `${k.name} is ready.`, init };
     } catch (e) {
@@ -427,14 +457,35 @@ function isDir(p: string): boolean {
 }
 
 /** Runs the agent's own status command. What it prints is thrown away; only its yes or no counts. */
-function saysYes(path: string, args: string[], env: NodeJS.ProcessEnv): Promise<boolean> {
+/** Its answer, or undefined when it did not give one: too slow, too old to know the question, or not able to start. */
+export function readsAsYes(out: string, code: number | null): boolean | undefined {
+  const said = /"logged_?in"\s*:\s*(true|false)/i.exec(out);
+  if (said) return said[1]!.toLowerCase() === 'true';
+  if (/\bnot (logged|signed) in\b|\blogged out\b|\bno credentials\b/i.test(out)) return false;
+  if (code === 0) return true;
+  return /unknown (command|option|argument)|unrecognized|usage:|is not recognized/i.test(out) || code === null ? undefined : out.trim() ? undefined : false;
+}
+
+function saysYes(path: string, args: string[], env: NodeJS.ProcessEnv): Promise<boolean | undefined> {
   return new Promise((done) => {
+    let out = '';
     const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(path);
-    const c = spawn(shell ? `"${path}"` : path, args, { env, shell, windowsHide: true, stdio: 'ignore' });
-    const t = setTimeout(() => (endTree(c), done(false)), 20000);
-    c.once('error', () => (clearTimeout(t), done(false)));
-    c.once('close', (code) => (clearTimeout(t), done(code === 0)));
+    const c = spawn(shell ? `"${path}"` : path, args, { env, shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const t = setTimeout(() => (endTree(c), done(undefined)), 30000);
+    for (const s of [c.stdout!, c.stderr!]) s.on('data', (d: Buffer) => (out = (out + d.toString()).slice(-4000)));
+    c.once('error', () => (clearTimeout(t), done(undefined)));
+    c.once('close', (code) => (clearTimeout(t), done(readsAsYes(out, code))));
   });
+}
+
+/** When a file was last written and how big it is. Empty when there is none. */
+function stamp(p: string): string {
+  try {
+    const s = statSync(p);
+    return s.isFile() && s.size > 2 ? `${Math.round(s.mtimeMs)}:${s.size}` : '';
+  } catch {
+    return '';
+  }
 }
 
 /** The last line an agent's settings command prints, or undefined when it could not be asked. */

@@ -3,6 +3,7 @@ import { generateText, type LanguageModel } from 'ai';
 import { z } from 'zod/v4';
 import type { CoderId, Coders } from './coders.js';
 import { languageModelFor, listModels, type ProviderConfig, type ProviderKind } from './llm.js';
+import { KNOWN } from './connect.js';
 import type { McpManager } from './mcp.js';
 import type { OwnBrowser } from './own-browser.js';
 import type { PermissionBroker } from './permissions.js';
@@ -112,7 +113,9 @@ export interface Reach {
   /** Where to get it, when Jini cannot. */
   link?: string;
   /** What the button does. */
-  can?: 'choose' | 'sign-in' | 'check' | 'get' | 'turn-on' | 'turn-off' | 'pair' | 'keys';
+  /** The connection a sign-in is for. */
+  server?: string;
+  can?: 'key' | 'choose' | 'sign-in' | 'check' | 'get' | 'turn-on' | 'turn-off' | 'pair' | 'keys';
 }
 
 export interface SetupDeps {
@@ -208,12 +211,14 @@ export class Setup {
       const h = p.mcp.map((m) => health.get(m.id)).filter(Boolean);
       const wants = h.some((x) => x!.needsSignIn);
       const broken = h.find((x) => !x!.connected && !x!.needsSignIn);
-      out.push({ id: `plugin:${p.name}`, kind: 'plugin', name: p.name.replace(/[-_]/g, ' ').replace(/^./, (x) => x.toUpperCase()), about: p.description ?? 'Plugin', state: !p.enabled ? 'off' : needs ? 'key' : wants ? 'problem' : broken ? 'problem' : 'ready', detail: !p.enabled ? undefined : needs ? 'Needs a key from you' : wants ? 'This service wants a sign-in that Jini cannot do yet' : broken?.error, can: !p.enabled ? 'turn-on' : needs ? 'keys' : 'turn-off' });
+      out.push({ id: `plugin:${p.name}`, kind: 'plugin', name: p.name.replace(/[-_]/g, ' ').replace(/^./, (x) => x.toUpperCase()), about: p.description ?? 'Plugin', state: !p.enabled ? 'off' : needs ? 'key' : wants ? 'sign-in' : broken ? 'problem' : 'ready', detail: !p.enabled ? undefined : needs ? 'Needs a key from you' : wants ? undefined : broken?.error, can: !p.enabled ? 'turn-on' : needs ? 'keys' : wants ? 'sign-in' : 'turn-off', ...(wants ? { server: p.mcp.find((m) => health.get(m.id)?.needsSignIn)!.id } : {}) });
     }
     for (const m of this.d.mcp.list()) {
       if (m.id.startsWith('plugin_')) continue;
       const h = health.get(m.id);
-      out.push({ id: `server:${m.id}`, kind: 'server', name: m.name, about: 'Added by you', state: h?.connected ? 'ready' : 'problem', detail: h?.connected ? undefined : (h?.error ?? 'It does not answer') });
+const key = KNOWN.find((k) => k.id === m.id)?.key;
+      const wants = !h?.connected && !!h?.needsSignIn;
+      out.push({ id: `server:${m.id}`, kind: 'server', name: m.name, about: KNOWN.find((k) => k.id === m.id)?.about ?? 'Added by you', state: h?.connected ? 'ready' : wants ? (key ? 'key' : 'sign-in') : 'problem', detail: h?.connected ? ('tools' in h ? `${h.tools ?? 0} tools` : undefined) : wants ? undefined : (h?.error ?? 'It does not answer'), server: m.id, link: wants ? key?.where : undefined, can: wants ? (key ? 'key' : 'sign-in') : undefined });
     }
     const n = this.d.phones();
     out.push({ id: 'phone', kind: 'phone', name: 'Your phone', about: 'Talk to Jini from the Android app', state: n ? 'ready' : 'missing', detail: n ? `${n} linked` : 'No phone linked yet', can: 'pair' });

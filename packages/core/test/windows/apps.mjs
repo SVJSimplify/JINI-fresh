@@ -115,6 +115,44 @@ if (process.env.JINI_NET) {
   ck('and shows no window for it', (await jini.page.windows()).length === wins, await jini.page.windows());
 }
 
+// The user's own Edge, with no extension: read it, change tabs, click and type.
+const rows = Array.from({ length: 120 }, (_, i) => `<p>Line ${i + 1}</p>`).join('');
+writeFileSync(join(home, 'work.html'), `<title>Jini Work Page</title><h1 id=h>Not saved</h1><button onclick="h.textContent='Saved draft '+n.value">Save draft</button><label>Note <input id=n></label>${rows}`);
+spawn(edgeExe, [pathToFileURL(join(home, 'work.html')).href], { detached: true, stdio: 'ignore' }).unref();
+ck('the work page comes up', await until(async () => (await jini.page.windows()).some((w) => /Jini Work Page/.test(w.title)), 20000), await jini.page.windows());
+o = await call('use_browser', { do: 'read' });
+ck('reads the page and the tabs in Edge itself', o.status === 'ok' && /Not saved/.test(o.message) && /Jini Test Song/.test(o.message), o);
+o = await call('use_browser', { do: 'switch_tab', tab: 'test song' });
+ck('switches the tab', o.status === 'ok' && !!(await until(async () => (await jini.page.windows()).some((w) => /^Jini Test Song/.test(w.title)), 5000)), o);
+o = await call('use_browser', { do: 'switch_tab', tab: 'work page' });
+o = await call('use_browser', { do: 'act', steps: [{ do: 'type', on: 'Note', text: 'tea' }, { do: 'click', on: 'Save draft' }] });
+ck('types and clicks on the page', o.status === 'ok' && /Saved draft tea/.test(o.message), o);
+
+// The live bar: plain commands in the app in front, with no language model.
+const live = async (text) => {
+  const r = await jini.liveDo(text);
+  console.log(`--- live "${text}" ${r.ms} ms by ${r.by}: ${r.say}`);
+  return r;
+};
+const page = async () => (await call('use_browser', { do: 'read' })).message;
+let l = await live('scroll down');
+ck('live: scrolls', l.by === 'jini' && l.ok, l);
+l = await live('go to the top');
+ck('live: goes to the top', l.by === 'jini' && l.ok, l);
+l = await live('click the Note field');
+l = await live('press ctrl a');
+l = await live('type live words');
+ck('live: types where the cursor is', l.by === 'jini' && l.ok, l);
+l = await live('click Save draft');
+ck('live: clicks by name', l.by === 'jini' && l.ok && /Saved draft live words/.test(await page()), l);
+l = await live('new tab');
+ck('live: opens a tab', l.ok && !!(await until(async () => (await jini.page.windows()).some((w) => /^New tab/i.test(w.title)), 5000)), await jini.page.windows());
+l = await live('close this tab');
+ck('live: closes it again', l.ok && !!(await until(async () => (await jini.page.windows()).some((w) => /^Jini Work Page/.test(w.title)), 5000)), await jini.page.windows());
+l = await live('open notepad, then type hello from the live bar');
+ck('live: two things in a row', l.by === 'jini' && l.ok && /hello from the live bar/.test((await call('look_at_app', { app: 'notepad' })).message), l);
+execFileSync('taskkill', ['/f', '/im', 'notepad.exe'], { stdio: 'ignore' });
+
 // Files land in Documents, and what was there before can be put back.
 o = await call('save_file', { name: 'Jini check.txt', text: 'one' });
 const saved = /([A-Z]:\\[^\n"]*Jini check[^\n"]*?\.txt)/.exec(o.message)?.[1];

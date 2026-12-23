@@ -32,8 +32,8 @@ export function Settings() {
 }
 
 function Thinks() {
-  const services = useRpc(() => client.call<Service[]>("setup.services"), [], ["world.changed"]);
-  const kinds = useRpc(() => client.providerKinds(), [], ["world.changed"]);
+  const services = useRpc(() => client.call<Service[]>("setup.services"));
+  const kinds = useRpc(() => client.providerKinds());
   const [open, setOpen] = useState(false);
   if (!kinds.data) return null;
   const model = kinds.data.active && kinds.data.kinds[kinds.data.active].model;
@@ -59,7 +59,7 @@ function Thinks() {
 
 function Asking() {
   const act = useAct();
-  const r = useRpc(() => client.call<{ more: boolean }>("approvals.style"), [], ["approvals.style"]);
+  const r = useRpc(() => client.call<{ more: boolean }>("approvals.style"), [], ["approvals.style", "changed:settings"]);
   if (!r.data) return null;
   return (
     <Section title="Asking first" about="Jini does everyday things by itself. It always asks before it sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
@@ -71,7 +71,7 @@ function Asking() {
 function You() {
   const online = useOnline();
   const act = useAct();
-  const r = useRpc(() => client.call<{ callMe: string }>("profile.get"), [], ["world.changed", "undo.changed"]);
+  const r = useRpc(() => client.call<{ callMe: string }>("profile.get"));
   const [name, setName] = useState("");
   useEffect(() => {
     if (r.data) setName(r.data.callMe);
@@ -100,7 +100,7 @@ const FF: Record<string, ["live" | "warn" | "off" | "bad", string]> = { ready: [
 function ScreenControl() {
   const online = useOnline();
   const act = useAct();
-  const r = useRpc(() => client.call<Freefall>("freefall.status"), [], ["freefall.status"]);
+  const r = useRpc(() => client.call<Freefall>("freefall.status"), [], ["freefall.status", "changed:settings"]);
   if (!online || !r.data) return null;
   const f = r.data;
   const [tone, word] = FF[f.state] ?? ["off", f.state];

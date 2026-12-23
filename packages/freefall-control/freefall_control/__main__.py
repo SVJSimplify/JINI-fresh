@@ -67,6 +67,12 @@ def main() -> None:
                 from .camera import photo
 
                 r = photo(**p)
+            elif op == "dictate":
+                # Voice typing that comes with Windows. It writes into whatever has the cursor.
+                from . import inputs
+
+                inputs.press(["win", "h"])
+                r = dict(ok=True)
             elif op == "media":
                 from .media import playing
 

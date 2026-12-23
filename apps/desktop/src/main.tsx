@@ -8,7 +8,8 @@ import "@astryxdesign/core/reset.css";
 import "@astryxdesign/core/astryx.css";
 import "@xyflow/react/dist/style.css";
 import "./app.css";
-import { App } from "./App";
+import { App, useCoreLink } from "./App";
+import { LiveBar } from "./components/LiveBar";
 import { usePlace } from "./nav";
 import { jiniTheme } from "./theme";
 
@@ -18,11 +19,23 @@ function Layers({ children }: { children: ReactNode }) {
   return <LayerProvider toast={{ position: chat ? "topEnd" : "bottomEnd", maxVisible: 3 }}>{children}</LayerProvider>;
 }
 
+/** The same app is loaded twice: as the main window, and as the small bar over other windows. */
+const isBar = window.location.hash === "#live";
+if (isBar) {
+  document.documentElement.classList.add("is-live");
+  document.documentElement.style.background = "transparent";
+}
+
+function Bar() {
+  useCoreLink();
+  return <LiveBar />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Theme theme={jiniTheme} mode="dark">
       <Layers>
-        <App />
+        {isBar ? <Bar /> : <App />}
       </Layers>
     </Theme>
   </StrictMode>

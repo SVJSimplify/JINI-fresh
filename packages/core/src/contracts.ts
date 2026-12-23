@@ -137,6 +137,8 @@ export type JiniEvent =
   | { type: 'memory.changed' }
   | { type: 'run.updated'; run: Run }
   | { type: 'apps.changed'; added: number }
+  /** Which chat the live bar is working in. */
+  | { type: 'live.started'; sessionId: string }
   | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
   | { type: 'plugins.changed' }
   | { type: 'reminder'; id: string; text: string }
@@ -152,6 +154,8 @@ export type JiniEvent =
   | { type: 'approvals.style'; more: boolean }
   /** A coding agent, a sign-in or a browser profile came, changed or went. */
   | { type: 'world.changed' }
+  /** Something that is kept has changed. `topics` says what, so only the screens that show it look again. */
+  | { type: 'changed'; topics: string[] }
   /** Jini opens one of its own screens for the user. */
   | { type: 'ui.go'; place: string }
   | { type: 'undo.changed' }

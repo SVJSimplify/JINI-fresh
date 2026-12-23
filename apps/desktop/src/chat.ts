@@ -122,8 +122,15 @@ async function settle(id: string) {
 
 export const hasModel = () => state.hasModel;
 
+let listSoon = 0;
 client.onEvent((e) => {
-  if (e.type === "world.changed") void checkModel();
+  const topics = e.type === "changed" ? ((e.topics as string[] | undefined) ?? []) : [];
+  if (e.type === "world.changed" || topics.includes("settings")) void checkModel();
+  // Renamed, deleted or started somewhere else, for example on the phone.
+  if (topics.includes("chats")) {
+    window.clearTimeout(listSoon);
+    listSoon = window.setTimeout(() => void refresh().catch(() => undefined), 600);
+  }
 });
 
 export async function checkModel() {

@@ -26,7 +26,7 @@ interface Undoable {
 
 const ALLOWED: Record<Act["allowed"], string> = { everyday: "Everyday", you: "You said yes", rule: "Allowed by your rule", refused: "You said no, so it was not done", unanswered: "Nobody answered, so it was not done" };
 const tone = (a: Act): Tone => (a.allowed === "refused" || a.allowed === "unanswered" ? "warn" : a.ok ? "ok" : "bad");
-const NEWS = ["message", "turn.finished", "permission.decided", "job.updated", "undo.changed", "automation.fired", "world.changed"];
+const NEWS = ["changed:activity", "message", "turn.finished", "permission.decided", "job.updated", "undo.changed", "automation.fired", "world.changed"];
 
 function dayOf(ts: number): string {
   const diff = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);

@@ -6,11 +6,12 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { Ellipsis, OctagonX, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Ellipsis, OctagonX, Pencil, Plus, Search, Trash2, Zap } from "lucide-react";
 import lampUrl from "../assets/brand/jini-mark-dark.svg";
 import { client, statusLabel, type SessionInfo } from "../api";
 import * as chats from "../chat";
-import { useAct, useStatus } from "../hooks";
+import { isTauri, useAct, useStatus } from "../hooks";
+import { LIVE_KEYS, shell } from "../shell";
 import { useRemoteExtensions } from "../ext";
 import { isOpen, useJobs } from "../jobs";
 import { above, EVERYDAY, go, SETTINGS, usePlace, type Place } from "../nav";
@@ -122,6 +123,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       />
       <div className="side-scroll">
         <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id || above(at)?.id === p.id} />)}</div>
+        {isTauri() && (
+          <button className="nav side-live" onClick={() => void act(() => shell("live_show"))} title="A small bar over your other windows. Say what to do in the app underneath">
+            <Zap size={17} strokeWidth={1.8} aria-hidden />
+            <span>Live control</span>
+            <kbd>{LIVE_KEYS}</kbd>
+          </button>
+        )}
         {tabs.length > 0 && <h2>My tabs</h2>}
         <div className="side-group">
           {tabs.map((t) => (

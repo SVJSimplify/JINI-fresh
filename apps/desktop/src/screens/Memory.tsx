@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -10,14 +10,16 @@ import { AlarmClock, AppWindow, Bot, FileText, Hash, Lightbulb, ListChecks, Mess
 import { client } from "../api";
 import * as chats from "../chat";
 import { Blank, count, ease, Offline, Page, Rows, RowText, Sure, Waiting, when } from "../components/Page";
-import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
+import { useAct, useOnline, useRpc } from "../hooks";
 import { go } from "../nav";
 
-type Kind = "you" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job" | "howto" | "file";
+type Kind = "you" | "fact" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job" | "howto" | "file";
 interface Thing {
   id: string;
   kind: Kind;
   name: string;
+  /** What a fact says, when a reminder goes off, who somebody is. */
+  sub?: string;
   uses: number;
   ties: number;
 }
@@ -70,6 +72,7 @@ interface Hits {
 
 const KIND: Record<Kind, [LucideIcon, string]> = {
   you: [User, "You"],
+  fact: [Sparkles, "Fact"],
   person: [UserRound, "Person"],
   topic: [Hash, "Topic"],
   app: [AppWindow, "App"],
@@ -84,12 +87,21 @@ const KIND: Record<Kind, [LucideIcon, string]> = {
   howto: [Lightbulb, "How it did something"],
   file: [FileText, "File"]
 };
-const ORDER: Kind[] = ["person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "howto", "file", "job", "chat"];
+/** What the buttons above the map show and hide. */
+const GROUPS: [string, Kind[]][] = [
+  ["Facts", ["fact", "topic"]],
+  ["People", ["person"]],
+  ["Scheduled", ["reminder", "routine"]],
+  ["Chats", ["chat"]],
+  ["Work", ["job", "howto", "file"]],
+  ["Agents and apps", ["agent", "app", "profile", "skill", "plugin"]]
+];
+const ORDER: Kind[] = ["fact", "person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "howto", "file", "job", "chat"];
 const KEEP: Record<Fact["layer"], string> = { core: "Kept for good", episodic: "Fades if it never comes up", working: "Only for today" };
 
 const FROM: Record<NonNullable<Fact["via"]>, string> = { told: "You told Jini,", chat: "Picked up from a chat,", correction: "From how you corrected Jini," };
 
-type Dotted = Node<{ kind: Kind; name: string; state: "" | "on" | "near" | "far" }, "thing">;
+type Dotted = Node<{ kind: Kind; name: string; sub?: string; state: "" | "on" | "near" | "far" }, "thing">;
 
 function ThingNode({ data }: NodeProps<Dotted>) {
   const Icon = KIND[data.kind][0];
@@ -97,7 +109,10 @@ function ThingNode({ data }: NodeProps<Dotted>) {
     <div className={`thing thing-${data.kind}${data.state ? ` is-${data.state}` : ""}`}>
       <Handle type="target" position={Position.Top} />
       <Icon size={13} strokeWidth={1.8} aria-hidden />
-      <span>{data.name}</span>
+      <span>
+        {data.sub && <small>{data.sub}</small>}
+        {data.name}
+      </span>
       <Handle type="source" position={Position.Top} />
     </div>
   );
@@ -152,12 +167,12 @@ function place(m: MapData): Map<string, { x: number; y: number }> {
   return out;
 }
 
-const wide = (name: string) => Math.min(190, 46 + name.length * 7) + 16;
-const HIGH = 42;
+const wide = (t: Thing) => Math.min(210, 46 + Math.max(t.name.length * 7, (t.sub?.length ?? 0) * 6)) + 16;
+const HIGH = 54;
 
 /** Pulls everything as close to what it belongs to as names allow without covering each other. */
 function settle(at: Map<string, { x: number; y: number }>, m: MapData, kids: Map<string, string[]>) {
-  const n = m.things.filter((t) => at.has(t.id)).map((t) => ({ p: at.get(t.id)!, w: wide(t.name), you: t.id === "you" }));
+  const n = m.things.filter((t) => at.has(t.id)).map((t) => ({ p: at.get(t.id)!, w: wide(t), you: t.id === "you" }));
   const ropes = [...kids].flatMap(([a, all]) => all.map((b) => [at.get(a)!, at.get(b)!] as const));
   for (let round = 0; round < 290; round++) {
     // The last rounds only make room.
@@ -196,9 +211,9 @@ function settle(at: Map<string, { x: number; y: number }>, m: MapData, kids: Map
 
 export function Memory() {
   const online = useOnline();
-  const r = useRpc(() => client.call<MapData>("fabric.map"));
-  const facts = useRpc(() => client.call<Fact[]>("memory.list"));
-  const learned = useRpc(() => client.call<Learned[]>("memory.learned"));
+  const r = useRpc(() => client.call<MapData>("fabric.map"), [], ["changed:memory", "changed:schedule", "changed:agents", "changed:jobs", "changed:chats"]);
+  const facts = useRpc(() => client.call<Fact[]>("memory.list"), [], ["changed:memory"]);
+  const learned = useRpc(() => client.call<Learned[]>("memory.learned"), [], ["changed:memory"]);
   const [view, setView] = useState("map");
   const [pick, setPick] = useState("");
   const [find, setFind] = useState("");
@@ -208,14 +223,28 @@ export function Memory() {
     facts.reload();
     learned.reload();
   };
-  useCoreEvent((e) => {
-    if (e.type === "memory.changed" || e.type === "world.changed" || (e.type === "job.updated" && !["working", "waiting"].includes((e.job as { state: string }).state))) reload();
-  });
-  const m = r.data;
-  const spots = useMemo(() => (m ? place(m) : null), [m]);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const all = r.data;
+  // Hiding a kind also takes the lines to it away. What only hung on it moves next to you.
+  const m = useMemo<MapData | null>(() => {
+    if (!all) return null;
+    const off = new Set(GROUPS.filter(([g]) => hidden.includes(g)).flatMap(([, k]) => k));
+    if (!off.size) return all;
+    const things = all.things.filter((t) => !off.has(t.kind));
+    const ids = new Set(things.map((t) => t.id));
+    return { ...all, things, ties: all.ties.filter((t) => ids.has(t.a) && ids.has(t.b)) };
+  }, [all, hidden]);
   const close = useMemo(() => new Set((m?.ties ?? []).flatMap((t) => (t.a === pick ? [t.b] : t.b === pick ? [t.a] : []))), [m, pick]);
+  const [flow, setFlow] = useState<ReactFlowInstance<Dotted> | null>(null);
+  // The card takes room from the map, so what was picked is brought back into view.
+  useEffect(() => {
+    const t = window.setTimeout(() => void flow?.fitView(pick ? { nodes: [{ id: pick }, ...[...close].map((id) => ({ id }))], maxZoom: 1.1, padding: 0.25, duration: 320 } : { maxZoom: 1.1, padding: 0.08, duration: 320 }), 380);
+    return () => window.clearTimeout(t);
+  }, [pick, flow]);
+  const have = GROUPS.map(([g, kinds]) => [g, (all?.things ?? []).filter((t) => kinds.includes(t.kind)).length] as const).filter(([, n]) => n > 0);
+  const spots = useMemo(() => (m ? place(m) : null), [m]);
   const nodes = useMemo<Dotted[]>(
-    () => (m && spots ? m.things.flatMap((t) => (spots.has(t.id) ? [{ id: t.id, type: "thing" as const, position: spots.get(t.id)!, data: { kind: t.kind, name: t.name, state: !pick ? "" : t.id === pick ? "on" : close.has(t.id) ? "near" : "far" } } as Dotted] : [])) : []),
+    () => (m && spots ? m.things.flatMap((t) => (spots.has(t.id) ? [{ id: t.id, type: "thing" as const, position: spots.get(t.id)!, data: { kind: t.kind, name: t.name, sub: t.sub, state: !pick ? "" : t.id === pick ? "on" : close.has(t.id) ? "near" : "far" } } as Dotted] : [])) : []),
     [m, spots, pick, close]
   );
   const edges = useMemo<Edge[]>(
@@ -277,11 +306,18 @@ export function Memory() {
               <Found query={find.trim()} onPick={setPick} />
             ) : view === "list" ? (
               <FactList facts={facts.data ?? []} learned={learned.data ?? []} onPick={(name) => setPick(m.things.find((t) => t.name.toLowerCase() === name.toLowerCase())?.id ?? "you")} onGone={reload} />
-            ) : m.things.length < 2 ? (
-              <Blank title="Nothing here yet" hint="Tell Jini about yourself, your people and your plans, and they show up here" action={<Button label="Go to chat" size="sm" onClick={() => go("home")} />} />
+            ) : (all?.things.length ?? 0) < 2 ? (
+              <Blank title="Nothing here yet" hint="Try telling Jini: my sister Meera lives in Pune. It shows up here a moment later" action={<Button label="Go to chat" size="sm" onClick={() => go("home")} />} />
             ) : (
               <div className="flow memory-map">
-                <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
+                <div className="memory-kinds" role="group" aria-label="Show on the map">
+                  {have.map(([g, n]) => (
+                    <button key={g} aria-pressed={!hidden.includes(g)} onClick={() => setHidden((h) => (h.includes(g) ? h.filter((x) => x !== g) : [...h, g]))}>
+                      {g} <small>{n}</small>
+                    </button>
+                  ))}
+                </div>
+                <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
                   <Background color="#262b29" gap={24} size={1} />
                   <Controls showInteractive={false} />
                 </ReactFlow>
@@ -304,9 +340,6 @@ export function Memory() {
 function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void; onGone: () => void }) {
   const act = useAct();
   const r = useRpc(() => client.call<About | null>("fabric.about", { id }).then((about) => ({ id, about })), [id]);
-  useCoreEvent((e) => {
-    if (e.type === "memory.changed") r.reload();
-  });
   useEffect(() => {
     // Forgotten somewhere else while it was open.
     if (r.data?.id === id && !r.data.about) onPick("");
@@ -324,7 +357,7 @@ function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void
             <Icon size={16} strokeWidth={1.8} aria-hidden />
             {a.thing.name}
           </h2>
-          <p>{[a.thing.kind === "you" ? "" : what, a.thing.data.when ?? "", a.thing.usedAt ? `last used ${when(a.thing.usedAt)}` : ""].filter(Boolean).join(", ")}</p>
+          <p>{[a.thing.kind === "you" ? "" : a.thing.kind === "fact" ? "" : what, a.thing.data.when ?? "", a.thing.usedAt ? `last used ${when(a.thing.usedAt)}` : ""].filter(Boolean).join(", ")}</p>
         </div>
         <IconButton label="Close" icon={<X size={16} />} size="sm" variant="ghost" onClick={() => onPick("")} />
       </header>
@@ -336,13 +369,13 @@ function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void
         )}
         {a.thing.note && (
           <div className="tips">
-            <Sparkles size={14} aria-hidden />
+            {a.thing.kind === "chat" ? <MessageSquare size={14} aria-hidden /> : <Sparkles size={14} aria-hidden />}
             <ul>
               {a.thing.note.split("\n").map((t) => (
                 <li key={t}>{t}</li>
               ))}
             </ul>
-            <Button label="Forget these tips" size="sm" variant="ghost" onClick={() => void act(() => client.call("fabric.setNote", { id, note: "" }), "Tips forgotten").then(r.reload)}>
+            <Button label={a.thing.kind === "chat" ? "Forget this note" : "Forget these tips"} size="sm" variant="ghost" onClick={() => void act(() => client.call("fabric.setNote", { id, note: "" }), a.thing.kind === "chat" ? "Note forgotten" : "Tips forgotten").then(r.reload)}>
               Forget
             </Button>
           </div>

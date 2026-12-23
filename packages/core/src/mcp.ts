@@ -1,15 +1,19 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
+import { doorway, PassProvider, type PassStore } from './mcp-auth.js';
 
 export type McpServerConfig =
   | { id: string; name?: string; transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string; authorized?: string[] }
-  | { id: string; name?: string; transport: 'http'; url: string; headers?: Record<string, string>; authorized?: string[] };
+  | { id: string; name?: string; transport: 'http'; url: string; headers?: Record<string, string>; authorized?: string[]; /** The address belongs to the service itself, so its word on which tools only read is taken. */ own?: boolean };
 
 export interface McpToolInfo {
   name: string;
   description?: string;
   inputSchema: unknown;
+  /** The service says it changes nothing. */
+  readOnly?: boolean;
 }
 
 export interface McpHealth {
@@ -35,6 +39,8 @@ export class McpManager {
   private configs = new Map<string, McpServerConfig>();
   private clients = new Map<string, Client>();
   private connecting = new Map<string, Promise<void>>();
+  /** Kept passes for services the user signed in to. */
+  passes?: PassStore;
 
   add(config: McpServerConfig): void {
     if (this.configs.has(config.id)) throw new Error(`MCP server "${config.id}" already exists`);
@@ -47,8 +53,8 @@ export class McpManager {
     return had;
   }
 
-  list(): { id: string; name: string; transport: string; connected: boolean; authorized: string[] }[] {
-    return [...this.configs.values()].map((c) => ({ id: c.id, name: c.name ?? c.id, transport: c.transport, connected: this.clients.has(c.id), authorized: c.authorized ?? [] }));
+  list(): { id: string; name: string; transport: string; connected: boolean; authorized: string[]; own?: boolean }[] {
+    return [...this.configs.values()].map((c) => ({ id: c.id, name: c.name ?? c.id, transport: c.transport, connected: this.clients.has(c.id), authorized: c.authorized ?? [], ...(c.transport === 'http' && c.own ? { own: true } : {}) }));
   }
 
   grant(serverId: string, employeeId: string): void {
@@ -93,7 +99,7 @@ export class McpManager {
     const transport =
       c.transport === 'stdio'
         ? new StdioClientTransport({ command: c.command, args: c.args ?? [], env: { ...getDefaultEnv(), ...(c.env ?? {}) }, cwd: c.cwd, stderr: 'ignore' })
-        : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} } });
+        : new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} }, ...this.pass(id) });
     try {
       await client.connect(transport);
     } catch (e) {
@@ -112,6 +118,43 @@ export class McpManager {
     this.clients.set(id, client);
   }
 
+  /** A pass is used, and renewed when it runs out. Without one nothing is asked of the service beyond the call itself. */
+  private pass(id: string): { authProvider?: PassProvider } {
+    const p = this.passes?.get(id);
+    return p?.tokens && p.port ? { authProvider: new PassProvider(id, this.passes!, p.port) } : {};
+  }
+
+  /** The user signs in on the service's own page, in their own browser. */
+  async signIn(id: string, open: (url: string) => Promise<void> | void, signal?: AbortSignal): Promise<void> {
+    const c = this.must(id);
+    if (c.transport !== 'http') throw new Error('this one has no sign-in page');
+    if (!this.passes) throw new Error('there is nowhere to keep the sign-in');
+    await this.disconnect(id);
+    const door = await doorway(this.passes.get(id)?.port).catch(() => doorway());
+    const client = new Client({ name: 'jini', version: '0.1.0' });
+    try {
+      const auth = new PassProvider(id, this.passes, door.port, open);
+      this.passes.set(id, { ...this.passes.get(id), tokens: undefined });
+      const answer = door.code(auth.given, signal);
+      answer.catch(() => undefined);
+      const transport = new StreamableHTTPClientTransport(new URL(c.url), { requestInit: { headers: c.headers ?? {} }, authProvider: auth });
+      try {
+        await client.connect(transport);
+        return; // It needs no sign-in after all.
+      } catch (e) {
+        if (!(e instanceof UnauthorizedError)) throw e;
+      }
+      await transport.finishAuth(await answer);
+      await this.connect(id);
+    } catch (e) {
+      const m = (e as Error).message;
+      throw new Error(/dynamic client registration|registration/i.test(m) ? 'it only lets apps in that it has approved by hand, and Jini is not one of them yet' : m);
+    } finally {
+      door.close();
+      await client.close().catch(() => undefined);
+    }
+  }
+
   async disconnect(id: string): Promise<void> {
     const cl = this.clients.get(id);
     this.clients.delete(id);
@@ -126,7 +169,7 @@ export class McpManager {
     this.authorize(serverId, employeeId);
     await this.connect(serverId);
     const r = await this.clients.get(serverId)!.listTools();
-    return r.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+    return r.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, readOnly: t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true }));
   }
 
   async callTool(serverId: string, tool: string, args: Record<string, unknown> = {}, employeeId: string = SYSTEM_ACTOR, signal?: AbortSignal): Promise<unknown> {
@@ -153,7 +196,7 @@ export class McpManager {
     } catch (e) {
       await this.disconnect(id);
       const m = (e as Error).message;
-      if (wantsSignIn(e)) return { id, connected: false, needsSignIn: true, error: 'needs sign-in, not supported yet' };
+      if (wantsSignIn(e)) return { id, connected: false, needsSignIn: true, error: 'needs you to sign in' };
       return { id, connected: false, error: m };
     }
   }

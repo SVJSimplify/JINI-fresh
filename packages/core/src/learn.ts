@@ -15,7 +15,7 @@ const NOT_LATIN = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
 
 const PROMPT = `You keep the long-term memory of a personal assistant. You get what the user wrote, and facts that need search words.
 
-PART 1. List lasting facts the user states about themselves, their people, work, places, plans or tastes. Skip requests, questions, guesses, one-time things and anything about the assistant. Never write passwords, PINs, codes or card numbers. Most chats hold nothing: then list nothing.
+PART 1. List lasting facts the user states about themselves, their people, work, studies, projects, goals, routines, places, things they own, plans, dates that matter, or tastes. Skip requests, questions, guesses, one-time things and anything about the assistant. Never write passwords, PINs, codes or card numbers. Most chats hold nothing: then list nothing.
 One JSON object per line: {"s":"user or a name","p":"short relation","o":"value in the user's own words","words":"4 to 8 other words people use for this"}
 Example: the user wrote "gotta pick up Asha, my sister, she just moved to Pune" gives
 {"s":"user","p":"sister","o":"Asha","words":"sibling, family, relative, gift"}
@@ -63,7 +63,7 @@ export async function learn(memory: MemoryGraph, said: string[], model: Language
     if (!wasSaid(o, heard) || !(isUser(s) || wasSaid(s, heard))) continue;
     const subject = isUser(s) ? 'user' : s;
     if (memory.about(o).concat(memory.about(subject)).some((f) => same(f.subject, subject) && same(f.object, o))) continue;
-    out.facts.push(memory.remember(subject, p, o, 'episodic', severalOf(p), words));
+    for (const [a, b, c] of cleanFact(memory, subject, p, o)) out.facts.push(memory.remember(a, b, c, 'episodic', severalOf(b), words));
   }
   return out;
 }
@@ -88,4 +88,102 @@ function* jsonLines(text: string): Generator<Record<string, unknown>> {
       // A half-written line is skipped.
     }
   }
+}
+
+// ---------------------------------------------------------------- at once
+
+const REL = 'sister|brother|mother|mom|mum|father|dad|wife|husband|partner|girlfriend|boyfriend|son|daughter|best friend|friend|boss|manager|colleague|cousin|uncle|aunt|grandmother|grandfather|roommate|flatmate|landlord|doctor|dentist|teacher|dog|cat';
+const NAME = "\\p{Lu}[\\p{L}'-]+(?: \\p{Lu}[\\p{L}'-]+){0,2}";
+const END = '(?=\\s*(?:[.,;:!\\n]|$|\\band\\b|\\bbut\\b|\\bso\\b|\\bbecause\\b|\\bwho\\b|\\bwhich\\b|\\bthese days\\b|\\bnow\\b))';
+const SAYS: [RegExp, (m: RegExpMatchArray) => [string, string, string][]][] = [
+  [new RegExp(`\\b[Mm]y (${REL})(?:'s name)?(?: is| is called| is named|,)? (${NAME})(?: (lives in|works at|works for|studies|likes|loves) ([^.,;!?\\n]{2,50}?)${END})?`, 'gu'), (m) => [['user', m[1]!.toLowerCase(), m[2]!], ...(m[3] ? [[m[2]!, m[3], m[4]!] as [string, string, string]] : [])]],
+  [new RegExp(`\\bI(?: now)? (?:live in|moved to|(?:'m|am) living in) (${NAME})`, 'gu'), (m) => [['user', 'lives in', m[1]!]]],
+  [new RegExp(`\\bI(?:'m| am) from (${NAME})`, 'gu'), (m) => [['user', 'comes from', m[1]!]]],
+  [new RegExp(`\\bI work (at|for) (${NAME})`, 'gu'), (m) => [['user', 'works at', m[2]!]]],
+  [new RegExp(`\\bI work as (?:an? )?([^.,;!?\\n]{3,40}?)${END}`, 'giu'), (m) => [['user', 'works as', m[1]!]]],
+  [new RegExp(`\\bI(?:'m| am)? (?:study|studying) ([^.,;!?\\n]{3,40}?)${END}`, 'giu'), (m) => [['user', 'studies', m[1]!]]],
+  [new RegExp(`\\bI(?:'m| am) allergic to ([^.,;!?\\n]{2,40}?)${END}`, 'giu'), (m) => [['user', 'is allergic to', m[1]!]]],
+  [new RegExp(`\\bmy birthday is (?:on )?(?:the )?([^.,;!?\\n]{3,25}?)${END}`, 'giu'), (m) => [['user', 'birthday', m[1]!]]],
+  [new RegExp(`\\bmy favou?rite ([\\p{L} ]{3,20}?) is ([^.,;!?\\n]{2,40}?)${END}`, 'giu'), (m) => [['user', `favourite ${m[1]!.toLowerCase()}`, m[2]!]]],
+  [new RegExp(`\\bI(?: really| also)? (love|like|enjoy|hate|dislike) ((?!it\\b|this|that|to\\b|how|when|what|your|you\\b|the way|them|him|her\\b)[^.,;!?\\n]{2,40}?)${END}`, 'giu'), (m) => [['user', /hate|dislike/i.test(m[1]!) ? 'dislikes' : 'likes', m[2]!]]]
+];
+const VERB = 'lives in|works at|works for|works as|studies|studies at|likes|loves|is from|is allergic to';
+const HAS_VERB = new RegExp(`^(${NAME}) (?:who )?(${VERB}) (.+)$`, 'u');
+const PLACE: Record<string, string> = { workplace: 'works at', employer: 'works at', company: 'works at', home: 'lives in', city: 'lives in', location: 'lives in', job: 'works as', birthday: 'birthday' };
+const REL_ONLY = new RegExp(`^(?:has (?:an? )?)?(${REL})(?:'s name| is| named| is named| called| name)*$`, 'i');
+
+/**
+ * Models write the same fact in many ways: "user's sister" lives in Pune, brother = "Arjun works at Infosys",
+ * "has brother named". Here they become what they mean, so each fact stands with the person it is about.
+ */
+export function cleanFact(memory: MemoryGraph, s0: string, p0: string, o0: string): [string, string, string][] {
+  const bare = (x: string) => x.replace(new RegExp(`\\s*\\((?:the |my |user'?s? |your )*(?:${REL})\\)$`, 'i'), '').trim();
+  const you = (x: string) => /^(the )?(user|me|i|myself)$/i.test(x.trim());
+  const who = (rel: string) => memory.list().find((f) => you(f.subject) && f.predicate.toLowerCase() === rel.toLowerCase())?.object;
+  let [s, p, o] = [bare(s0), p0.replace(/_+/g, ' ').trim(), bare(o0)];
+  // "Arjun is brother of user: works at Infosys" says two things.
+  const kin = new RegExp(`^(?:is )?(?:the )?(?:user'?s (${REL})|(${REL}) of (?:the )?user)$`, 'i').exec(p) ?? (/^is$/i.test(p) ? new RegExp(`^(?:the )?(?:user'?s (${REL})|(${REL}) of (?:the )?user)$`, 'i').exec(o) : null);
+  if (kin && !you(s)) {
+    const said = new RegExp(`^(${VERB}) (.+)$`, 'u').exec(o);
+    return [['user', (kin[1] ?? kin[2])!.toLowerCase(), s], ...(said ? [[s, said[1]!, said[2]!] as [string, string, string]] : [])];
+  }
+  const mine = new RegExp(`^(?:(?:the )?user'?s?|my|your)? ?(${REL})$`, 'i').exec(s);
+  if (mine) {
+    const known = who(mine[1]!);
+    if (known) s = known;
+    // "user's sister" is called Meera: that says who the sister is.
+    else if (/^(is|name|is named|named|is called|called)$/i.test(p)) [s, p] = ['user', mine[1]!.toLowerCase()];
+  }
+  if (you(s)) {
+    const of = new RegExp(`^(${REL})(?:'s)? (.+)$`, 'i').exec(p);
+    const rel = REL_ONLY.exec(p);
+    const known = of && who(of[1]!);
+    if (rel) p = rel[1]!.toLowerCase();
+    else if (of && known) [s, p] = [known, PLACE[of[2]!.toLowerCase()] ?? of[2]!];
+  }
+  const two = you(s) && new RegExp(`^(${REL})$`, 'i').test(p) ? HAS_VERB.exec(o) : null;
+  return two ? [[s, p, two[1]!], [two[1]!, two[2]!, two[3]!]] : [[s, p, o]];
+}
+
+/** Not about real life, or not a statement. */
+const NOT_SO = /\?\s*$|^\s*(if|what if|suppose|imagine|pretend|let'?s say|write|draft|translate|say|reply|act as|rewrite)\b|["“”]/i;
+
+/** Plain statements need no model: "my sister Meera lives in Pune" is on the map a moment after it was said. */
+export function plainFacts(said: string): [string, string, string][] {
+  if (said.length > 600) return [];
+  const out: [string, string, string][] = [];
+  for (const part of said.split(/(?<=[.!?\n])\s+/)) {
+    if (NOT_SO.test(part)) continue;
+    for (const [re, get] of SAYS) for (const m of part.matchAll(re)) for (const f of get(m)) if (!isSecret(f.join(' ')) && f[2].trim().split(/\s+/).length <= 6) out.push([f[0], f[1], f[2].trim()]);
+  }
+  return out;
+}
+
+export function learnAtOnce(memory: MemoryGraph, said: string): Fact[] {
+  return plainFacts(said).flatMap(([s, p, o]) => {
+    if (memory.about(o).concat(memory.about(s)).some((f) => same(f.subject, s) && same(f.object, o))) return [];
+    return [memory.remember(s, p, o, 'episodic', severalOf(p) || p === 'likes' || p === 'dislikes' || p === 'is allergic to')];
+  });
+}
+
+// ------------------------------------------------------- what a chat was about
+
+const RECAP = `You write one short note about a finished chat between a user and their assistant Jini, so Jini remembers it later. Use only what is in the chat.
+Answer with these lines and nothing else. Leave a line out when there is nothing to say:
+About: what the user wanted, in one sentence
+Done: what was really done or found, with names, numbers and places
+Decided: what the user decided or prefers
+Open: what is still to do or was left open
+Never write passwords, PINs, codes or card numbers.`;
+
+/** A few lines that say what a chat was about. Undefined when the model gave nothing usable. */
+export async function recap(lines: { role: string; text: string }[], model: LanguageModel, signal?: AbortSignal): Promise<string | undefined> {
+  const text = lines.map((l) => `${l.role === 'user' ? 'User' : 'Jini'}: ${l.text.replace(/\s+/g, ' ').slice(0, 700)}`).join('\n').slice(-9000);
+  const r = await generateText({ model, system: RECAP, prompt: `The chat:\n${text}`, abortSignal: signal, maxRetries: 1 });
+  const out = r.text.split('\n').flatMap((l) => {
+    const m = /^\W*(About|Done|Decided|Open)\W*:\W*(.+)$/i.exec(l.trim());
+    const v = m?.[2]?.replace(/\*+/g, '').trim();
+    return m && v && !/^(none|nothing|n\/?a|-)\.?$/i.test(v) && !isSecret(v) ? [`${m[1]![0]!.toUpperCase()}${m[1]!.slice(1).toLowerCase()}: ${v.slice(0, 260)}`] : [];
+  });
+  return out.some((l) => l.startsWith('About')) ? out.join('\n') : undefined;
 }

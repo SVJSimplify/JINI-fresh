@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AppWindow, Bot, Brain as BrainIcon, Globe, Plug, Server, Smartphone, type LucideIcon } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { Switch } from "@astryxdesign/core/Switch";
+import { useToast } from "@astryxdesign/core/Toast";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { client } from "../api";
 import { Blank, Dot, Offline, Page, Rows, RowText, Section, Waiting, type Tone } from "../components/Page";
@@ -17,6 +18,8 @@ export interface Item {
   state: "ready" | "sign-in" | "key" | "off" | "missing" | "problem";
   detail?: string;
   link?: string;
+  /** The connection a sign-in is for. */
+  server?: string;
   can?: string;
 }
 
@@ -28,7 +31,7 @@ const GROUPS: [string, string, Item["kind"][]][] = [
   ["Services and plugins", "Extra things Jini can do or look into", ["plugin", "server"]]
 ];
 /** Anything that can change what is on this list. */
-const NEWS = ["world.changed", "plugins.changed", "freefall.status", "capability.installed", "device.paired", "device.revoked", "undo.changed"];
+const NEWS = ["changed:settings", "world.changed", "plugins.changed", "freefall.status", "capability.installed", "device.paired", "device.revoked", "undo.changed"];
 
 export function Reach() {
   const online = useOnline();
@@ -48,7 +51,7 @@ export function Reach() {
           return (
             <Section key={title} title={title} about={about || undefined}>
               {services && <Add onDone={r.reload} />}
-              {items.length > 0 ? <Rows items={items} id={(x) => x.id}>{(x) => <Line x={x} reload={r.reload} />}</Rows> : services && <p className="hush">None yet. Say "add the Linear plugin" in the chat, or type a name above</p>}
+              {items.length > 0 ? <Rows items={items} id={(x) => x.id}>{(x) => <Line x={x} reload={r.reload} />}</Rows> : services && <p className="hush">None yet. Say "connect my Notion" in the chat, or type a name above</p>}
             </Section>
           );
         })
@@ -59,6 +62,8 @@ export function Reach() {
 
 function Add({ onDone }: { onDone: () => void }) {
   const act = useAct();
+  const toast = useToast();
+  const known = useRpc(() => client.call<{ id: string; name: string; about: string; there: boolean }[]>("connect.known"), [], ["changed:settings"]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   return (
@@ -68,15 +73,16 @@ function Add({ onDone }: { onDone: () => void }) {
         e.preventDefault();
         if (!name.trim() || busy) return;
         setBusy(true);
-        void act(() => client.call("reach.addPlugin", { name: name.trim() }, 600000), `${name.trim()} is added`).then((ok) => {
+        void act(() => client.call<{ say: string }>("connect.run", { what: name.trim() }, 600000).then((x) => void toast({ body: x.say, isAutoHide: true, autoHideDuration: 9000, uniqueID: x.say }))).then((ok) => {
           setBusy(false);
           if (ok) setName("");
           onDone();
         });
       }}
     >
-      <TextInput label="Add a service by name" value={name} onChange={setName} placeholder="Linear, GitHub, Notion" width="100%" containerClassName="grow" autoComplete="off" />
-      <Button label="Add" type="submit" isLoading={busy} isDisabled={!name.trim()} />
+      <datalist id="known-services">{(known.data ?? []).filter((k) => !k.there).map((k) => <option key={k.id} value={k.name}>{k.about}</option>)}</datalist>
+      <TextInput label="Connect a service by name or address" value={name} onChange={setName} placeholder="Notion, Linear, Jira, GitHub, or an address" width="100%" containerClassName="grow" autoComplete="off" />
+      <Button label="Connect" type="submit" isLoading={busy} isDisabled={!name.trim()} />
       <Button label="Other ways" variant="ghost" onClick={() => go("integrations")} />
     </form>
   );
@@ -97,8 +103,30 @@ function Line({ x, reload }: { x: Item; reload: () => void }) {
       <span className="row-act">
         <Do x={x} reload={reload} />
       </span>
+      {x.can === "key" && x.server && <OneKey x={x} onDone={reload} />}
       {x.can === "keys" && <NeedKeys plugin={x.id.slice(7)} onDone={reload} />}
     </>
+  );
+}
+
+/** A service that takes a key made on its site. */
+function OneKey({ x, onDone }: { x: Item; onDone: () => void }) {
+  const act = useAct();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="inline-form row-extra"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setBusy(true);
+        void act(() => client.call("connect.key", { id: x.server, key }, 90000), `${x.name} is ready`).then((ok) => (setBusy(false), ok && setKey(""), onDone()));
+      }}
+    >
+      <TextInput label={`Key for ${x.name}`} isLabelHidden type="password" value={key} onChange={setKey} placeholder="Paste the key here" width="100%" containerClassName="grow" autoComplete="off" />
+      <Button label="Save" type="submit" isLoading={busy} isDisabled={!key.trim()} />
+      {x.link && <Button label="Make a key" variant="ghost" onClick={() => void act(() => client.call("link.open", { url: x.link }))} />}
+    </form>
   );
 }
 
@@ -146,6 +174,7 @@ export function Do({ x, reload }: { x: Item; reload: () => void }) {
     if (x.can === "sign-in") return button("Sign in", () => void run(() => client.call("reach.signIn", { coder: id }, 60000), () => setOpened(true)));
     if (x.state === "missing" && x.link) return button("Its website", () => void act(() => client.call("link.open", { url: x.link })));
   }
+  if ((x.kind === "server" || x.kind === "plugin") && x.can === "sign-in" && x.server) return button("Sign in", () => void run(() => client.call("connect.signIn", { id: x.server }, 330000), `${x.name} is ready`), true);
   if (x.kind === "server" && x.state === "problem") return button("Try again", () => void run(() => client.call("mcp.reconnect", { id }, 90000)));
   return null;
 }

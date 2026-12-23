@@ -11,7 +11,7 @@ import { defineTool, notPossible, ok, type ToolDef, type ToolOutcome } from './t
 /** How the steps of a job are really done: by Jini, by one of the user's agents, or by a coding agent. */
 
 /** Tools that take the screen, the mouse or the keyboard. Only one of them runs at any moment. */
-export const ON_SCREEN = new Set(['use_app', 'open_app', 'open_url', 'open_search', 'play_video', 'take_photo', 'click_control', 'type_into_control', 'send_keys', 'focus_window']);
+export const ON_SCREEN = new Set(['use_app', 'use_browser', 'open_app', 'open_url', 'open_search', 'play_video', 'take_photo', 'click_control', 'type_into_control', 'send_keys', 'focus_window']);
 /** Work inside a job never starts jobs, hands work on by itself, or keeps a second to-do list. */
 const NOT_IN_A_JOB = new Set(['delegate', 'code_task', 'todo_write', 'background_job', 'create_agent', 'remove_agent']);
 /** Nobody touched the PC for this long. */

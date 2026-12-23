@@ -14,7 +14,9 @@ export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the
 - The "Current state" section below is live. Trust it over anything said earlier in the conversation.
 - You can see the whole conversation so far. Use it: refer back to what the user said and what you did earlier.
 - When the user tells you a lasting fact or preference (their name, likes, people, plans), save it with remember. What you know about them is listed below. Use recall for more: earlier chats, people, apps and reminders.
-- The "What you can do" section below lists every tool you have right now. When asked what you can do, answer from it.
+- The "What you can do" section below is true right now. When asked what you can do, answer from it in plain words, without tool names. Never say you cannot do something that is on it: try it, and say what happened.
+- If something needs a service or tool you do not have yet, offer to connect it, and use connect when the user agrees.
+- The user's browser is open to you without any extension: use_browser reads and uses the page in front of them.
 - If you need information you do not have, ask one short question.`;
 
 export interface AgentInput {
@@ -34,6 +36,8 @@ export interface AgentInput {
   allowTools?: (name: string) => boolean;
   /** Tokens one turn may take before old tool results are shortened. */
   roomForTurn?: number;
+  /** Looks at a finished reply. What it returns is told to the model, which then gets one more turn. */
+  secondLook?: (text: string, outcomes: ToolOutcome[]) => string | undefined;
   retry?: RetryPolicy;
   stallMs?: number;
 }
@@ -54,7 +58,7 @@ const STALL_WITH_BACKUP_MS = 45000;
 /** Looking again is right once something has been done in between. */
 const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
 /** Pressing Next or scrolling down several times is normal. */
-const PATIENT = new Map([['use_app', 8]]);
+const PATIENT = new Map([['use_app', 8], ['use_browser', 8]]);
 
 /** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
 export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
@@ -174,8 +178,11 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     }
   };
   let messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
-  const all = input.registry.toAiTools(input.ctx, hooks);
-  const tools = input.allowTools ? Object.fromEntries(Object.entries(all).filter(([n]) => input.allowTools!(n))) : all;
+  const offered = () => Object.fromEntries(Object.entries(input.registry.toAiTools(input.ctx, hooks)).filter(([n]) => !input.allowTools || input.allowTools(n)));
+  let tools = offered();
+  let seen = input.registry.version;
+  /** A service was connected in this turn, and it brought tools that were not there at its start. */
+  const grew = () => input.registry.version !== seen && input.registry.names().some((n) => !tools[n] && (!input.allowTools || input.allowTools(n)));
   const abortSignal = AbortSignal.any([input.ctx.signal, stall.signal]);
   const prepareStep = ({ messages: now }: { messages: ModelMessage[] }) => {
     const less = shortenOld(now, input.roomForTurn ?? 24000);
@@ -187,7 +194,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   let used = 0;
   const pass = async (): Promise<{ text: string; hitStepLimit: boolean; answer: ModelMessage[] }> => {
     const left = maxSteps - used;
-    const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: isStepCount(left), prepareStep, abortSignal, maxRetries: 0 };
+    const common = { model, system: cached(input.system ?? AGENT_SYSTEM, model), messages, tools, stopWhen: [isStepCount(left), grew], prepareStep, abortSignal, maxRetries: 0 };
     let steps: { text: string; toolCalls: unknown[] }[];
     let answer: ModelMessage[];
     if (input.onDelta) {
@@ -214,10 +221,25 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
   alive();
   try {
     let r = await pass();
+    // The model library fixes the tools for a run, so a new run takes over with the new ones.
+    while (grew() && used < maxSteps && !input.ctx.signal.aborted) {
+      messages = [...messages, ...r.answer];
+      tools = offered();
+      seen = input.registry.version;
+      if (!outcomes.length || r.text && !r.answer.some((m) => m.role === 'tool')) break;
+      r = await pass();
+    }
     // Some models go silent after a tool did not work. They get one more turn to try another way or to say so.
     if (!r.text && !r.hitStepLimit && outcomes.length && used < maxSteps) {
       messages = [...messages, ...r.answer, { role: 'user', content: NUDGE }];
       r = await pass();
+    }
+    const more = r.text && !r.hitStepLimit && used < maxSteps ? input.secondLook?.(r.text, outcomes) : undefined;
+    if (more) {
+      const before = r;
+      messages = [...messages, ...r.answer, { role: 'user', content: more }];
+      r = await pass();
+      if (!r.text) r = { ...before, hitStepLimit: r.hitStepLimit };
     }
     return { text: r.text, outcomes, steps: used, hitStepLimit: r.hitStepLimit };
   } catch (e) {
@@ -244,6 +266,9 @@ const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]
 const ASKS = /\?\s*$|^\s*(what|which|when|where|who|why|how|did|have|has|was|were|remind me (what|which|when|where|who))\b/i;
 const WANTS = /^\s*(please|can|could|would|will|open|play|send|save|do)\b/i;
 const BACK = /\b(did|have|has|was|were|earlier|before|yesterday|ago|already|previous(ly)?|last (time|week|night|month|chat|thing)|other chat)\b/i;
+/** "Can you use Edge without an extension?" asks what Jini can do. What it says it did before is then not a claim about now. */
+const ASKS_ABLE = /^\s*(can|could|are|do) you (really |also |still |actually )?(use|work|access|support|handle|do|have|able)\b(?![^?]*\b(to|and|for me|now|please)\b)[^?]*\?\s*$/i;
+const SAYS_ABLE = /^\W*(yes|yep|yeah|sure|i can|no\b|absolutely|of course)/i;
 const looksBack = (asked: string) => ASKS.test(asked) && BACK.test(asked) && !WANTS.test(asked);
 
 /**
@@ -255,7 +280,7 @@ export function guardClaims(said: string, outcomes: ToolOutcome[], asked = ''): 
   if (!reply && said.trim()) return outcomes.length ? fallbackReply(outcomes, false) : "I haven't actually done anything yet: no action ran. Tell me if you want me to try.";
   if (outcomes.some((o) => o.status === 'ok')) return reply;
   if (!CLAIM.test(reply)) return reply;
-  if (!outcomes.length && looksBack(asked)) return reply;
+  if (!outcomes.length && (looksBack(asked) || (ASKS_ABLE.test(asked) && SAYS_ABLE.test(reply)))) return reply;
   if (!outcomes.length) return `I haven't actually done anything yet: no action ran. ${reply.includes('?') ? reply : 'Tell me if you want me to try.'}`;
   return `That didn't happen: ${fallbackReply(outcomes, false)}`;
 }
@@ -270,6 +295,7 @@ const TRIED: Record<string, string> = {
   play_video: 'play that',
   look_at_app: 'look at the app',
   use_app: 'use the app',
+  use_browser: 'use your browser',
   take_photo: 'take a photo',
   schedule_task: 'set the reminder',
   delegate: 'get that done by a helper',

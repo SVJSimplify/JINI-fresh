@@ -19,6 +19,7 @@ const DOING: Record<string, [now: string, done: string, base: string]> = {
   list_windows: ["Looking at your windows", "Looked at your windows", "look at your windows"],
   look_at_app: ["Looking at", "Looked at", "look at"],
   use_app: ["Working in", "Worked in", "work in"],
+  use_browser: ["Working in your browser", "Worked in your browser", "work in your browser"],
   schedule_task: ["Scheduling", "Scheduled", "schedule"],
   remember: ["Making a note", "Made a note", "make a note"],
   recall: ["Checking what I know about", "Checked what I know about", "check what I know about"],

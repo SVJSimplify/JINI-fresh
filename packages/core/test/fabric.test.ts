@@ -4,6 +4,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { Fabric } from '../src/fabric.js';
 import { learn, personal } from '../src/learn.js';
 import { isSecret, MemoryGraph } from '../src/memory.js';
+import { plainFacts } from '../src/learn.js';
 import { Jini } from '../src/orchestrator.js';
 import { SessionStore } from '../src/sessions.js';
 import { Store } from '../src/store.js';
@@ -214,5 +215,49 @@ describe('memory in a conversation', () => {
     const m = (provider: string) => new MockLanguageModelV4({ provider });
     expect(cached('x', m('anthropic.messages'))).toMatchObject({ role: 'system', providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } } });
     expect(cached('x', m('jini.chat'))).toBe('x');
+  });
+});
+
+describe('the map shows what is known', () => {
+  it('puts facts in words, people by who they are and reminders with their time', () => {
+    const { fabric, facts } = world();
+    facts.remember('user', 'sister', 'Meera');
+    facts.remember('Meera', 'lives in', 'Pune');
+    facts.remember('user', 'is saving for', 'a long trip through Japan and Korea with two friends next spring');
+    fabric.sync('reminder', [{ id: 'r1', name: 'Take vitamins', data: { when: 'every day at 09:00', on: true } }]);
+    const { things, ties } = fabric.map();
+    const by = (n: string) => things.find((t) => t.name === n)!;
+    expect(by('Meera')).toMatchObject({ kind: 'person', sub: 'your sister' });
+    expect(by('Pune')).toMatchObject({ kind: 'fact', sub: 'lives in' });
+    expect(things.filter((t) => t.name === 'Pune')).toHaveLength(1);
+    expect(things.find((t) => t.name.startsWith('a long trip'))).toMatchObject({ kind: 'fact', sub: 'is saving for' });
+    expect(by('Take vitamins')).toMatchObject({ kind: 'reminder', sub: 'every day at 09:00' });
+    expect(ties).toContainEqual(expect.objectContaining({ a: by('Meera').id, rel: 'lives in', b: by('Pune').id }));
+    const card = fabric.about(by('Pune').id)!;
+    expect(card.facts[0]).toMatchObject({ subject: 'Meera', object: 'Pune' });
+    expect(card.ties.map((t) => t.name)).toContain('Meera');
+  });
+
+  it('learns plain statements at once, and nothing from questions, drafts or secrets', () => {
+    const f = (s: string) => plainFacts(s).map((x) => x.join(' '));
+    expect(f('My sister Meera lives in Pune and I am allergic to peanuts.')).toEqual(['user sister Meera', 'Meera lives in Pune', 'user is allergic to peanuts']);
+    expect(f("I'm studying pharmacology. My favourite food is biryani, and I love old Hindi songs")).toEqual(['user studies pharmacology', 'user favourite food biryani', 'user likes old Hindi songs']);
+    expect(f('My boss is Ravi and I live in New Delhi now')).toEqual(['user boss Ravi', 'user lives in New Delhi']);
+    for (const no of ['Is my sister Meera in Pune?', 'Write a poem: I love rainy days', 'I like it', 'I love that song', 'my password is Hunter22', 'Imagine I live in Paris', 'play Billie Jean']) expect(f(no)).toEqual([]);
+  });
+
+  it('keeps what a chat was about and finds the chat by it', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: async () => ({ content: [{ type: 'text', text: '**About:** Planning a trip to Goa\nDone: Found the night train for 1,840 rupees\nDecided: none\nOpen: Book the hotel\nPS: bye' }], finishReason: { unified: 'stop' }, usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }, warnings: [] }) as never });
+    const j = new Jini({ dbPath: ':memory:', env: {} } as never);
+    const s = j.newSession();
+    j.sessions.append(s.id, 'user', [{ type: 'text', text: 'Help me plan a weekend by the sea, not too expensive please' }]);
+    j.sessions.append(s.id, 'assistant', [{ type: 'text', text: 'Sure.' }]);
+    expect(await j.recapChat(s.id, model)).toBe(true);
+    expect(await j.recapChat(s.id, model)).toBe(false);
+    expect(j.fabric.get(`chat:${s.id}`)?.note).toBe('About: Planning a trip to Goa\nDone: Found the night train for 1,840 rupees\nOpen: Book the hotel');
+    expect(j.fabric.recall('Goa train').join('\n')).toContain('night train for 1,840 rupees');
+    j.syncFabric();
+    expect(j.fabric.get(`chat:${s.id}`)?.note).toContain('Goa');
+    j.close();
   });
 });

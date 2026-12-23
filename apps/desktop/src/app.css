@@ -257,9 +257,18 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 .memory-name svg { flex: none; color: var(--flame); }
 .memory-count { flex: none; display: grid; justify-items: end; gap: 2px; font-variant-numeric: tabular-nums; }
 .memory .react-flow__node { cursor: pointer; }
-.thing { display: inline-flex; align-items: center; gap: 7px; max-width: 190px; height: 28px; padding: 0 10px; border: 1px solid var(--color-border-emphasized); border-radius: 8px; background: #1a1d1c; color: var(--color-text-secondary); font: 400 12.5px/1 var(--font-family-body); transition: opacity 240ms var(--ease), border-color 240ms var(--ease), color 240ms var(--ease); }
+.thing { display: inline-flex; align-items: center; gap: 7px; max-width: 210px; min-height: 28px; padding: 4px 10px; border: 1px solid var(--color-border-emphasized); border-radius: 8px; background: #1a1d1c; color: var(--color-text-secondary); font: 400 12.5px/1 var(--font-family-body); transition: opacity 240ms var(--ease), border-color 240ms var(--ease), color 240ms var(--ease); }
 .thing svg { flex: none; color: var(--color-text-disabled); }
 .thing span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.thing small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; color: var(--color-text-disabled); }
+.thing-fact { color: var(--color-text-primary); background: #171d19; border-color: #31443a; }
+.thing-reminder, .thing-routine { color: var(--color-text-primary); }
+.memory-map .react-flow { margin-top: 50px; height: calc(100% - 50px) !important; }
+.memory-kinds { position: absolute; z-index: 5; top: 12px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 24px); }
+.memory-kinds button { padding: 5px 10px; border: 1px solid var(--color-border-emphasized); border-radius: 999px; background: #1a1d1c; color: var(--color-text-primary); font: 500 12px/1.3 var(--font-family-body); cursor: pointer; }
+.memory-kinds button small { color: var(--color-text-disabled); }
+.memory-kinds button[aria-pressed="false"] { opacity: 0.45; }
+.memory-kinds button:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; }
 .thing:hover { color: var(--color-text-primary); border-color: #5d6660; }
 .thing-person { color: var(--color-text-primary); }
 .thing-you { height: 40px; padding: 0 18px; border-radius: 12px; border-color: #ecefec; background: #ecefec; color: #0c0d0d; font-size: 14px; font-weight: 600; }
@@ -496,3 +505,32 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* ---------- the bar over other windows ---------- */
+html.is-live, .is-live body { background: transparent; }
+.live { box-sizing: border-box; height: auto !important; padding: 8px; color: var(--color-text-primary); font: 400 14px/1.45 var(--font-family-body); }
+.live-row, .live-say, .live-ask { background: #121414; border: 1px solid #2b302d; }
+.live-row { display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 8px 0 14px; border-radius: 26px; transition: border-color var(--quick) var(--ease); }
+.live-row:focus-within { border-color: #4a534d; }
+.live-row.busy { border-color: var(--flame); }
+.live-row input { flex: 1; min-width: 0; height: 100%; margin: 0 6px 0 8px; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 15px; }
+.live-row input::placeholder { color: var(--quiet); }
+.live-row button { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--color-text-secondary); cursor: pointer; transition: background-color var(--quick) var(--ease), color var(--quick) var(--ease); }
+.live-row button:hover { background: #ffffff14; color: var(--color-text-primary); }
+.live-row button:focus-visible, .live-ask button:focus-visible { outline: 2px solid var(--flame); outline-offset: 1px; }
+.live-row button.on { color: var(--flame); }
+.live-row .live-go:not(:disabled) { background: var(--flame); color: #06140a; }
+.live-row .live-go:disabled { opacity: 0.35; cursor: default; }
+.live-row .live-stop { background: #f0705a26; color: #ff9a86; }
+.live-say { margin-bottom: 8px; padding: 10px 16px; border-radius: 18px; max-height: 190px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-say.now { color: var(--color-text-secondary); }
+.live-say.bad { color: #ff9a86; }
+.live-ask { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding: 10px 10px 10px 16px; border-radius: 18px; }
+.live-ask.crit { border-color: #f0705a; }
+.live-ask p { flex: 1; min-width: 0; max-height: 170px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-ask button { flex: none; height: 34px; padding: 0 14px; border: 0; border-radius: 17px; font: inherit; font-weight: 500; cursor: pointer; }
+.live-no { background: #ffffff14; color: inherit; }
+.live-yes { background: var(--flame); color: #06140a; }
+.side-live { margin-top: 2px; }
+.side-live > span { flex: 1 0 auto; }
+.side-live kbd { overflow: hidden; margin-left: auto; white-space: nowrap; text-overflow: ellipsis; color: var(--quiet); font-size: 11px; }

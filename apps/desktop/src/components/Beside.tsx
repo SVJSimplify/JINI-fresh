@@ -13,7 +13,7 @@ const DAY = 86400000;
 /** What is going on next to the talk: running work, what comes up, and what got done, with the proof. */
 export function useBeside() {
   const jobs = useJobs() ?? [];
-  const autos = useRpc(() => client.automations(), [], ["automation.created", "automation.fired", "world.changed", "undo.changed"]);
+  const autos = useRpc(() => client.automations(), [], ["automation.fired", "changed:schedule"]);
   const running = jobs.filter(isOpen);
   const done = jobs.filter((j) => !isOpen(j) && Date.now() - j.updatedAt < 2 * DAY).slice(0, 4);
   const next = (autos.data ?? [])
