@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { digest, tokens } from './compact.js';
 import { searchTerms, searchWords } from './memory.js';
+import type { Aside } from './contracts.js';
 import type { ToolStatus } from './tools/types.js';
 
 // Session -> message -> parts layout follows the design used by sst/opencode (MIT).
 
 export type MessagePart =
   | { type: 'text'; text: string }
-  | { type: 'tool'; callId: string; tool: string; args: unknown; status: 'running' | ToolStatus; message?: string };
+  | { type: 'tool'; callId: string; tool: string; args: unknown; status: 'running' | ToolStatus; message?: string; startedAt?: number; ms?: number }
+  | Aside;
 
 export interface ChatMessage {
   id: string;
@@ -168,7 +170,9 @@ export class SessionStore {
       const text = m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
       const log = m.parts.flatMap((p) => (p.type === 'tool' ? [toolLine(p)] : []));
       if (log.length) {
-        const note = `(Log of what was done for this request, for your information:\n${log.join('\n')})`;
+        // Of long work the start and the end are enough.
+        const short = log.length > 26 ? [...log.slice(0, 8), `- ... ${log.length - 24} more steps ...`, ...log.slice(-16)] : log;
+        const note = `(Log of what was done for this request, for your information:\n${short.join('\n')})`;
         const last = out.at(-1);
         if (last?.role === 'user') last.content += `\n\n${note}`;
         else out.push({ id: m.id, role: 'user', content: note });
@@ -199,7 +203,7 @@ export class SessionStore {
 }
 
 /** What a message is found by: its words, and one line for each thing that was done. */
-const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
+const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.type === 'tool' && p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
 
 function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
   const args = JSON.stringify(p.args ?? {});

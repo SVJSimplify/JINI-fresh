@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { client, type ChatMessage, type SessionInfo, type StepEvent } from "./api";
+import { client, type Aside, type ChatMessage, type MessagePart, type SessionInfo, type StepEvent } from "./api";
 import { plain } from "./hooks";
 
 export interface ToolRun {
@@ -8,19 +8,31 @@ export interface ToolRun {
   status: string;
   message?: string;
   target?: string;
+  args?: unknown;
+  /** Said by the worker itself, such as a coding agent. */
+  title?: string;
+  startedAt?: number;
+  ms?: number;
 }
+
+/** One line in the list of what Jini did: a step, a thought, or something it said on the way. */
+export type Item = ({ kind: "tool" } & ToolRun) | { kind: "think" | "say"; id: string; text: string; ms?: number; startedAt?: number };
+
+/** What running commands have printed so far, by the id of their step. */
+const printed = new Map<string, string>();
+export const outputOf = (id: string) => printed.get(id) ?? "";
 
 export interface Line {
   id: string;
   role: "you" | "jini" | "note";
   text: string;
-  tools: ToolRun[];
+  items: Item[];
 }
 
 /** A reply being written. It belongs to one chat, wherever the person has gone since. */
 export interface Live {
   text: string;
-  tools: ToolRun[];
+  items: Item[];
   startedAt: number;
 }
 
@@ -85,16 +97,25 @@ function toLines(msgs: ChatMessage[]): Line[] {
     id: m.id,
     role: m.role === "user" ? "you" : "jini",
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n"),
-    tools: m.parts.flatMap((p) => (p.type === "tool" ? [{ id: p.callId, tool: p.tool, status: p.status, message: p.message, target: targetOf(p.args) }] : []))
+    items: toItems(m.parts)
   }));
 }
 
-const run = (s: StepEvent): ToolRun => ({
-  id: s.id,
+const toItems = (parts: MessagePart[]): Item[] =>
+  parts.flatMap((p): Item[] =>
+    p.type === "tool" ? [{ kind: "tool", id: p.callId, tool: p.tool, status: p.status, message: p.message, target: targetOf(p.args), args: p.args, startedAt: p.startedAt, ms: p.ms }] : p.type === "aside" ? [{ kind: p.kind, id: p.id, text: p.text, ms: p.ms, startedAt: p.at }] : []
+  );
+
+const run = (s: StepEvent): Item => ({
+  kind: "tool",
+  id: s.callId ?? s.id,
   tool: s.title,
   status: s.status === "running" ? "running" : (s.outcome ?? (s.status === "done" ? "ok" : s.status)),
-  message: s.error ?? s.result,
-  target: targetOf(s.action?.params)
+  message: s.result ?? s.error,
+  target: targetOf(s.action?.params),
+  args: s.action?.params,
+  startedAt: s.startedAt,
+  ms: s.ms
 });
 
 async function refresh() {
@@ -148,7 +169,7 @@ async function boot() {
   await reload(id, { live: undefined });
   for (const t of await client.activeTurns()) {
     if (t.sessionId !== id) await reload(t.sessionId).catch(() => undefined);
-    patch(t.sessionId, { live: { text: t.reply, tools: t.steps.map(run), startedAt: t.startedAt } });
+    patch(t.sessionId, { live: { text: t.reply, items: t.parts ? toItems(t.parts) : t.steps.map(run), startedAt: t.startedAt } });
   }
 }
 
@@ -163,7 +184,7 @@ client.onEvent((e) => {
   if (e.type === "turn.started" && id && state.chats[id]) {
     // The chat takes its name from the first message.
     void refresh().catch(() => undefined);
-    if (!chat(id).live) void reload(id, { live: { text: "", tools: [], startedAt: Date.now() } });
+    if (!chat(id).live) void reload(id, { live: { text: "", items: [], startedAt: Date.now() } });
   } else if (e.type === "message.delta" && chat(id).live) {
     patch(id, (c) => ({ live: { ...c.live!, text: c.live!.text + String(e.text ?? "") } }));
   } else if ((e.type === "step.started" || e.type === "step.finished") && e.step) {
@@ -171,10 +192,16 @@ client.onEvent((e) => {
     // Without a model the core works by rules and names no chat; that work is always the open one.
     const to = id || (state.hasModel === false ? state.current : "");
     if (!chat(to).live) return;
-    patch(to, (c) => {
-      const tools = c.live!.tools;
-      return { live: { ...c.live!, tools: tools.some((x) => x.id === s.id) ? tools.map((x) => (x.id === s.id ? { ...x, ...s } : x)) : [...tools, s] } };
-    });
+    patch(to, (c) => ({ live: { ...c.live!, items: upsert(c.live!.items, s) } }));
+  } else if (e.type === "aside" && chat(id).live) {
+    const a = e.aside as Aside;
+    // What it said before a step moves from the answer to the list of steps.
+    patch(id, (c) => ({ live: { ...c.live!, ...(a.kind === "say" ? { text: "" } : {}), items: upsert(c.live!.items, { kind: a.kind, id: a.id, text: a.text, ms: a.ms, startedAt: a.at }) } }));
+  } else if (e.type === "step.output") {
+    const at = String(e.callId);
+    printed.set(at, (outputOf(at) + String(e.text ?? "")).slice(-20000));
+    if (printed.size > 60) printed.delete(printed.keys().next().value!);
+    set({});
   } else if (e.type === "turn.finished" && id) void settle(id);
   else if (e.type === "session.updated" && id && state.chats[id] && !chat(id).live) void reload(id).catch(() => undefined);
   else if (e.type === "todos.updated" && state.chats[id]) patch(id, { todos: e.todos as Todo[] });
@@ -194,12 +221,12 @@ export async function send(text: string, id = state.current) {
     patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
     return;
   }
-  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, tools: [] }], live: { text: "", tools: [], startedAt: Date.now() } }));
+  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, items: [] }], live: { text: "", items: [], startedAt: Date.now() } }));
   try {
     await client.handle(q, id);
     await settle(id);
   } catch (e) {
-    patch(id, (c) => ({ live: undefined, lines: [...c.lines, { id: `local${nid++}`, role: "note", text: plain(e), tools: [] }] }));
+    patch(id, (c) => ({ live: undefined, lines: [...c.lines, { id: `local${nid++}`, role: "note", text: plain(e), items: [] }] }));
   }
 }
 
@@ -281,6 +308,8 @@ export async function setMode(mode: Mode) {
     throw e;
   });
 }
+
+const upsert = (items: Item[], s: Item): Item[] => (items.some((x) => x.id === s.id) ? items.map((x) => (x.id === s.id ? ({ ...x, ...s } as Item) : x)) : [...items, s]);
 
 const subscribe = (f: () => void) => {
   subs.add(f);

@@ -151,7 +151,38 @@ l = await live('close this tab');
 ck('live: closes it again', l.ok && !!(await until(async () => (await jini.page.windows()).some((w) => /^Jini Work Page/.test(w.title)), 5000)), await jini.page.windows());
 l = await live('open notepad, then type hello from the live bar');
 ck('live: two things in a row', l.by === 'jini' && l.ok && /hello from the live bar/.test((await call('look_at_app', { app: 'notepad' })).message), l);
+o = await call('open_app', { app: 'Notepad' });
+ck('an open app comes up instead of a second one', o.status === 'ok' && /already open/.test(o.message) && (await jini.page.all()).filter((w) => w.exe === 'notepad').length === 1, o);
+const front = async () => (await jini.page.all()).find((w) => w.front)?.exe;
+l = await live('switch to Edge');
+ck('live: switches to another app', l.by === 'jini' && l.ok && (await front()) === 'msedge', [l, await front()]);
+l = await live('switch back');
+ck('live: and back', l.by === 'jini' && l.ok && (await front()) === 'notepad', [l, await front()]);
+l = await live('put Edge and Notepad side by side');
+ck('live: side by side', l.by === 'jini' && l.ok, l);
+l = await live('minimize Notepad');
+ck('live: minimizes', l.by === 'jini' && l.ok && (await jini.page.all()).some((w) => w.exe === 'notepad' && w.minimized), await jini.page.all());
 execFileSync('taskkill', ['/f', '/im', 'notepad.exe'], { stdio: 'ignore' });
+
+// The terminal. What it refuses is checked in terminal.test.ts, where nothing can run.
+o = await call('run_command', { command: 'Get-ChildItem C:\\Windows | Select-Object -First 3 Name', why: 'Look' });
+ck('terminal: lists a folder', o.status === 'ok' && /Name/.test(o.message), o);
+writeFileSync(join(home, 'näme ✓.txt'), 'x');
+o = await call('run_command', { command: 'dir', folder: home });
+ck('terminal: keeps to the folder and reads any letters', o.status === 'ok' && /näme ✓\.txt/.test(o.message), o);
+o = await call('run_command', { command: "New-Item -ItemType Directory made | Out-Null && Set-Content made\\a.txt 'tea' && Get-Content made\\a.txt" });
+ck('terminal: does several things in a row', o.status === 'ok' && /tea/.test(o.message) && existsSync(join(home, 'made', 'a.txt')), o);
+o = await call('run_command', { command: 'cmd /c exit 3' });
+ck('terminal: tells the code of a failure', o.status === 'not_possible' && /code 3/.test(o.message), o);
+o = await call('run_command', { command: 'Get-Item C:\\nope-nope' });
+ck('terminal: a failed PowerShell command is a failure', o.status === 'not_possible' && /nope-nope/.test(o.message), o);
+o = await call('run_command', { command: 'ver & echo %OS%', shell: 'cmd' });
+ck('terminal: the old command prompt works too', o.status === 'ok' && /Windows_NT/.test(o.message), o);
+o = await call('run_command', { command: 'ping -n 60 127.0.0.1', background: true });
+const id = /as (c\d+)/.exec(o.message)?.[1];
+ck('terminal: runs in the background', !!id && jini.terminal.running().length === 1, o);
+o = await call('command_output', { id, stop: true });
+ck('terminal: and stops', o.status === 'ok' && (await until(() => !/ping/i.test(execFileSync('tasklist', ['/fi', 'imagename eq ping.exe']).toString()), 5000)), o);
 
 // Files land in Documents, and what was there before can be put back.
 o = await call('save_file', { name: 'Jini check.txt', text: 'one' });

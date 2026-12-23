@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { Scope } from './contracts.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import type { PermissionBroker } from './permissions.js';
@@ -30,6 +31,9 @@ export interface FilesDeps {
   asked?(actor: string): string | undefined;
   onWrite(n: FileNews, sessionId?: string, actor?: string): void;
 }
+
+/** "Always allow" for a file counts for the folder it is in. */
+const folderScope = (what: string, path: string): Scope => ({ key: dirname(path).toLowerCase(), label: `${what} in ${dirname(path)}` });
 
 export class Files {
   readonly home: string;
@@ -90,7 +94,7 @@ export class Files {
           if (!at.own && asked && !NAMES_A_PLACE.test(asked)) at = { path: join(this.documents(), basename(at.path)), own: true };
           const there = existsSync(at.path);
           if (!at.own) {
-            const d = await this.deps.broker.request({ type: there ? 'file.replace' : 'file.save', description: `${there ? 'Replace' : 'Save'} ${at.path}\n${text.length} characters, starting with: ${text.replace(/\s+/g, ' ').slice(0, 160)}`, params: { path: at.path } }, ctx.actor, 'controlled', basename(at.path));
+            const d = await this.deps.broker.request({ type: there ? 'file.replace' : 'file.save', description: `${there ? 'Replace' : 'Save'} ${at.path}\n${text.length} characters, starting with: ${text.replace(/\s+/g, ' ').slice(0, 160)}`, params: { path: at.path }, scopes: [folderScope('Saving files', at.path)] }, ctx.actor, 'controlled', basename(at.path));
             if (!d.approved) return deniedBy(`The file was not saved: ${d.reason}`);
           }
           const news = this.write(at.path, text);
@@ -114,7 +118,7 @@ export class Files {
           if ('problem' in at) return notPossible(at.problem);
           if (!existsSync(at.path)) return notPossible(`There is no ${at.path}.`);
           if (!at.own) {
-            const d = await this.deps.broker.request({ type: 'file.read', description: `Read ${at.path}\nWhat is in it goes to the language model you use.`, params: { path: at.path } }, ctx.actor, 'controlled', basename(at.path));
+            const d = await this.deps.broker.request({ type: 'file.read', description: `Read ${at.path}\nWhat is in it goes to the language model you use.`, params: { path: at.path }, scopes: [folderScope('Reading files', at.path)] }, ctx.actor, 'controlled', basename(at.path));
             if (!d.approved) return deniedBy(`It was not read: ${d.reason}`);
           }
           const st = statSync(at.path);

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, Mic, Square, Volume2, VolumeX, X } from "lucide-react";
 import mark from "../assets/brand/jini-mark-dark.svg";
-import { client } from "../api";
+import { client, type StepEvent } from "../api";
+import { targetOf } from "../chat";
 import { plain, useCoreEvent, useOnline, usePermissionQueue } from "../hooks";
 import { shell } from "../shell";
-import { sentence, stepName } from "../words";
+import { sentence } from "../words";
+import { stepLine } from "./Steps";
 import { ease } from "./Page";
 
 /** After this pause, what was spoken is taken as finished. */
@@ -20,6 +22,12 @@ const remembered = (k: string) => {
   } catch {
     return false;
   }
+};
+
+/** What it is doing, in one line. */
+const lineOf = (tool: string, args: unknown): string => {
+  const l = stepLine({ id: "", tool, status: "running", args, target: targetOf(args) });
+  return `${l.name}${l.what ? `${l.code ? ": " : " "}${l.what}` : ""}`.slice(0, 160);
 };
 
 /** The small bar over every other window. What is said here happens in the app underneath it. */
@@ -45,9 +53,10 @@ export function LiveBar() {
   useCoreEvent((e) => {
     if (e.type === "live.started") chat.current = String(e.sessionId);
     if (e.type === "step.started" && e.sessionId === chat.current && e.step) {
-      const s = e.step as { tool: string; target?: string };
-      setStep(stepName(s.tool, "running", s.target));
+      const s = e.step as StepEvent;
+      setStep(lineOf(s.title, s.action?.params));
     }
+    if (e.type === "live.step") setStep(lineOf(String(e.tool), e.args));
   });
 
   const listen = useCallback(async () => {
@@ -158,10 +167,10 @@ export function LiveBar() {
       escaped.current = Date.now();
     }
   };
-  const answer = (approved: boolean) => {
+  const answer = (approved: boolean, always = false) => {
     if (!ask) return;
     void client
-      .permissionRespond({ requestId: ask.id, approved, always: false })
+      .permissionRespond({ requestId: ask.id, approved, always })
       .then(() => drop(ask.id))
       .catch((e: unknown) => setSay({ text: plain(e), ok: false }));
   };
@@ -174,7 +183,8 @@ export function LiveBar() {
           <motion.div key={ask.id} className={`live-ask${ask.risk === "critical" ? " crit" : ""}`} role="alertdialog" aria-label="Jini needs your OK" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
             <p>{sentence(ask.action.description).slice(0, 700)}</p>
             <button className="live-no" onClick={() => answer(false)}>No</button>
-            <button className="live-yes" onClick={() => answer(true)}>Yes, do it</button>
+            {ask.canRemember !== false && ask.risk !== "critical" && <button className="live-no" title={`Covers ${ask.remember ?? "this"}`} onClick={() => answer(true, true)}>Always</button>}
+            <button className="live-yes" onClick={() => answer(true)}>Allow</button>
           </motion.div>
         ) : (
           line && (

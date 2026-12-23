@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { Aside } from './contracts.js';
+import type { MessagePart } from './sessions.js';
 import { ready, skipBlocked, type Draft, type Step } from './plan.js';
 
 /**
@@ -154,7 +156,7 @@ export class Jobs {
   }
 
   /** Work that was started in the conversation and turned out to take long. Whoever started it reports back. */
-  adopt(goal: string, sessionId: string | undefined, ac: AbortController, tools: Step['tools']): { id: string; no: number; tool(t: Step['tools'][number]): void; end(state: 'done' | 'failed' | 'stopped', answer: string): void } {
+  adopt(goal: string, sessionId: string | undefined, ac: AbortController, tools: Step['tools']): { id: string; no: number; tool(t: Step['tools'][number]): void; aside(a: Aside): void; end(state: 'done' | 'failed' | 'stopped', answer: string): void } {
     const job = this.make({ goal, request: goal, sessionId, steps: [{ id: 's1', text: goal, who: 'Jini', needs: [], state: 'doing', tools: [...tools] }] });
     job.loose = true;
     this.live.set(job.id, { job, ac });
@@ -166,6 +168,7 @@ export class Jobs {
         note(job.steps[0]!, t);
         this.write(job);
       },
+      aside: (a) => this.aside(job.id, 's1', a),
       end: (state, answer) => {
         if (!this.live.delete(job.id)) return;
         Object.assign(job.steps[0]!, { state: state === 'done' ? 'done' : state === 'failed' ? 'failed' : 'skipped', result: answer });
@@ -307,6 +310,14 @@ export class Jobs {
     this.write(l.job);
   }
 
+  aside(id: string, stepId: string, a: Aside): void {
+    const l = this.live.get(id);
+    const s = l?.job.steps.find((x) => x.id === stepId);
+    if (!l || !s) return;
+    s.asides = [...(s.asides ?? []).filter((x) => x.id !== a.id), a].slice(-40);
+    this.write(l.job);
+  }
+
   /** The user said something about a job: a change, or the answer it was waiting for. */
   change(id: string, said: string): Job | undefined {
     const l = this.live.get(id);
@@ -442,8 +453,8 @@ export class Jobs {
 function note(s: Step, t: Step['tools'][number]): void {
   const list = s.tools;
   const at = t.key ? list.findIndex((x) => x.key === t.key) : -1;
-  if (at >= 0) list[at] = { ...list[at], ...t };
-  else list.push(t);
+  if (at >= 0) list[at] = { ...list[at], ...t, ms: t.status !== 'running' && list[at]!.startedAt ? Date.now() - list[at]!.startedAt! : list[at]!.ms };
+  else list.push({ startedAt: Date.now(), ...t });
   if (list.length > 60) list.splice(0, list.length - 60);
 }
 
@@ -460,4 +471,17 @@ export function describeJobs(jobs: Job[], now = Date.now()): string {
       return `${head}${steps}${j.answer ? `\n   Result: ${j.answer.replace(/\s+/g, ' ').slice(0, 500)}` : ''}`;
     })
     .join('\n');
+}
+
+/** The steps of a job as they are kept with a message, so the chat can show what was done for the answer. */
+export function partsOf(j: Job): MessagePart[] {
+  return j.steps.flatMap((s): MessagePart[] => {
+    if (!s.tools.length && !s.asides?.length) return [];
+    const done = [
+      ...s.tools.map((t, i): [number, MessagePart] => [t.startedAt ?? j.createdAt + i, { type: 'tool', callId: t.key ?? `${j.id}-${s.id}-${i}`, tool: t.tool, args: t.args, status: t.status === 'running' ? 'failed' : (t.status as 'ok'), message: t.out ?? t.note, startedAt: t.startedAt, ms: t.ms }]),
+      ...(s.asides ?? []).map((a): [number, MessagePart] => [a.at, a])
+    ].sort((a, b) => a[0] - b[0]);
+    const head: MessagePart[] = j.steps.length > 1 ? [{ type: 'aside', id: `${j.id}-${s.id}`, kind: 'say', text: s.text, at: done[0]![0] }] : [];
+    return [...head, ...done.map(([, p]) => p)];
+  });
 }

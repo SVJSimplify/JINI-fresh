@@ -11,7 +11,7 @@ import { defineTool, notPossible, ok, type ToolDef, type ToolOutcome } from './t
 /** How the steps of a job are really done: by Jini, by one of the user's agents, or by a coding agent. */
 
 /** Tools that take the screen, the mouse or the keyboard. Only one of them runs at any moment. */
-export const ON_SCREEN = new Set(['use_app', 'use_browser', 'open_app', 'open_url', 'open_search', 'play_video', 'take_photo', 'click_control', 'type_into_control', 'send_keys', 'focus_window']);
+export const ON_SCREEN = new Set(['use_app', 'use_browser', 'open_app', 'open_url', 'open_search', 'play_video', 'take_photo', 'click_control', 'type_into_control', 'send_keys', 'focus_window', 'switch_app']);
 /** Work inside a job never starts jobs, hands work on by itself, or keeps a second to-do list. */
 const NOT_IN_A_JOB = new Set(['delegate', 'code_task', 'todo_write', 'background_job', 'create_agent', 'remove_agent']);
 /** Nobody touched the PC for this long. */
@@ -196,6 +196,7 @@ export class Worksite implements JobWork {
         maxSteps: o.maxSteps,
         roomForTurn: await this.host.roomForTurn(model),
         allowTools: o.allow,
+        onAside: (a) => jobs.aside(job.id, step.id, { ...a, text: a.text.slice(0, 3000) }),
         ctx: { signal: o.signal, actor: `job:${job.no}`, origin: 'user', sessionId: job.sessionId },
         // The gate already waits for a busy service. What is left are dropped connections.
         retry: { attempts: 4, baseMs: 2000, maxMs: 20000 },
@@ -214,7 +215,7 @@ export class Worksite implements JobWork {
             if (ON_SCREEN.has(r.tool)) this.ownInput = Date.now();
             held.get(r.tool)?.();
             held.delete(r.tool);
-            jobs.tool(job.id, step.id, { key: id ?? open.at(-1), tool: r.tool, status: r.status, note: r.message.split('\n')[0]!.slice(0, 300) });
+            jobs.tool(job.id, step.id, { key: id ?? open.at(-1), tool: r.tool, status: r.status, note: r.message.split('\n')[0]!.slice(0, 300), out: r.message.slice(0, 3000) });
             plug.onFinish?.(r, id);
           }
         }

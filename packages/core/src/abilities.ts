@@ -24,6 +24,7 @@ export const ABILITIES: Ability[] = [
   { id: 'play', say: 'Play songs and videos', tools: ['play_video'], how: 'play_video', when: /\b(play|song|music|video|listen)\b/i },
   { id: 'photo', say: 'Take a photo with the camera', tools: ['take_photo'], how: 'take_photo', when: /\b(photo|picture|selfie|camera|webcam)\b/i },
   { id: 'files', say: 'Write, read and change files', tools: ['save_file', 'read_file'], how: 'save_file or read_file', when: /\b(file|document|save|write (it )?down|folder|pdf|notes?)\b/i },
+  { id: 'terminal', say: 'Run commands in the terminal of this PC', tools: ['run_command'], how: 'run_command', when: /\b(terminal|command|cmd|powershell|bash|shell|script|run (the|a|this|my)|npm|pip|git|python|node|disk space|ip address|process(es)?)\b/i },
   { id: 'remind', say: 'Set reminders and do things on a schedule', tools: ['schedule_task'], how: 'schedule_task', when: /\b(remind|reminder|every (day|morning|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|hour)|schedule|alarm|tomorrow at|later today)\b/i },
   { id: 'memory', say: 'Remember facts, people and earlier chats', tools: ['remember', 'recall'], how: 'recall, or remember to save', when: /\b(remember|memory|forget|earlier|last time|yesterday|other chat|do you know (my|who|what)|about me)\b/i },
   { id: 'code', say: 'Give coding work to Claude Code, Codex, OpenCode or Hermes on this PC', tools: ['code_task'], how: 'code_task', when: /\b(claude code|codex|open ?code|hermes|code|program|repo|bug|website for|build me)\b/i },

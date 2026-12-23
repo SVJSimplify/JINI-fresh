@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Action, PermissionRequest, RiskLevel } from './contracts.js';
+import type { Action, PermissionRequest, RiskLevel, Scope } from './contracts.js';
 import type { Store } from './store.js';
 
 export type Approver = (req: PermissionRequest) => Promise<boolean | { approved: boolean; reason?: string; always?: boolean }>;
@@ -15,6 +15,10 @@ export interface PermissionRule {
   tool: string;
   match?: string;
   effect: 'allow' | 'ask' | 'deny';
+  /** Only this part of it, from an "always allow" on a question. */
+  scope?: string;
+  /** What the rule covers, in words. */
+  label?: string;
 }
 
 export function wildcard(pattern: string, value: string): boolean {
@@ -25,18 +29,30 @@ export function wildcard(pattern: string, value: string): boolean {
 export function ruleFor(rules: PermissionRule[], tool: string, params: unknown): PermissionRule | undefined {
   const args = JSON.stringify(params ?? {});
   let hit: PermissionRule | undefined;
-  for (const r of rules) if (wildcard(r.tool, tool) && (!r.match || wildcard(r.match, args))) hit = r;
+  for (const r of rules) if (!r.scope && wildcard(r.tool, tool) && (!r.match || wildcard(r.match, args))) hit = r;
   return hit;
 }
 
 /**
- * Actions that bring new code onto the machine, steps in an app that may not be undone, and the camera.
- * Each one is a separate decision, so a standing "always allow" is never kept or honoured for them.
+ * Actions that bring new code onto the machine or let a new device in. Each one is a separate decision,
+ * so a standing "always allow" is never kept or honoured for them.
  */
-export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start', 'app.careful', 'camera.photo', 'coder.start', 'coder.permission']);
+export const NEVER_REMEMBER = new Set(['plugin.install', 'capability.install', 'install_capability', 'mcp.install', 'pairing.start']);
+
+/** Serious things. A rule made for exactly this one counts, a general rule such as "allow everything" does not. */
+const EXACT_ONLY = new Set(['app.careful', 'camera.photo', 'coder.start', 'coder.permission']);
+
+/** Is every part of this action covered by a standing yes the user gave for it? */
+export function covered(rules: PermissionRule[], type: string, scopes: Scope[]): boolean {
+  const mine = rules.filter((r) => r.effect === 'allow' && r.tool === type && r.scope);
+  return scopes.length > 0 && scopes.every((s) => mine.some((r) => r.scope === s.key));
+}
 
 /** Sending, paying, deleting and the like, in a tool somebody else wrote. The name is all there is to go by. */
 const LASTING = /(^|[_ .-])(send|post|publish|share|upload|invite|reply|forward|pay|buy|purchase|order|checkout|transfer|refund|delete|remove|erase|drop|purge|destroy|trash|revoke|install|uninstall|deploy|merge|grant|cancel|book)([_ .-]|$)/i;
+/** Spending money is asked about every time, in every tool. */
+const SPENDS = /(^|[_ .-])(pay|payment|buy|purchase|order|checkout|transfer|donate|subscribe|book)([_ .-]|$)/i;
+export const spends = (type: string): boolean => /^mcp_/.test(type) && SPENDS.test(type.replace(/([a-z])([A-Z])/g, '$1_$2')) && !/(^|_)(get|list|find|search|read|fetch)_/i.test(type.replace(/([a-z])([A-Z])/g, '$1_$2'));
 /** Jini's own ways to delete something. */
 const DELETES = /(^|[._])(remove|delete|forget|uninstall)([._]|$)/i;
 export const lasting = (type: string): boolean => DELETES.test(type) || (/^mcp_/.test(type) && LASTING.test(type.replace(/([a-z])([A-Z])/g, '$1_$2')));
@@ -48,9 +64,10 @@ export function wordsMayAnswer(req: PermissionRequest): boolean {
   return req.risk !== 'critical' && !SCREEN_ONLY_TYPES.test(req.action.type) && !SCREEN_ONLY.test(req.action.description);
 }
 
+const ALWAYS = /^(yes,? )?(always( allow)?( (it|this|that))?|allow (it |this |that )?always)[\s.!]*$/i;
 const YES = /^(yes|yeah|yep|yup|sure|ok|okay|allow( it)?|approve|go ahead|do it|haan)([\s,.!]+(please|do it|go ahead|jini|genie))*[\s.!]*$/i;
 const NO = /^(no|nope|nah|don'?t( do it)?|do not|stop|deny|refuse|cancel|nahi)([\s,.!]+(please|thanks|don'?t|stop|jini|genie))*[\s.!]*$/i;
-export const yesOrNo = (text: string): boolean | undefined => (YES.test(text.trim()) ? true : NO.test(text.trim()) ? false : undefined);
+export const yesOrNo = (text: string): boolean | undefined => (YES.test(text.trim()) || ALWAYS.test(text.trim()) ? true : NO.test(text.trim()) ? false : undefined);
 
 export interface Decision {
   approved: boolean;
@@ -103,7 +120,7 @@ export class PermissionBroker {
   private approver?: Approver;
   /** What the user asked for that led to this, for the log. */
   whyFor?: (actor: string) => string | undefined;
-  private readonly open = new Map<string, { req: PermissionRequest; answer: (r: { approved: boolean; reason?: string }) => void }>();
+  private readonly open = new Map<string, { req: PermissionRequest; answer: (r: { approved: boolean; reason?: string; always?: boolean }) => void }>();
   onEvent?: (e: { type: 'permission.requested'; request: PermissionRequest } | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }) => void;
 
   constructor(
@@ -137,7 +154,7 @@ export class PermissionBroker {
     if (this.open.size > 1) return 'which';
     const one = [...this.open.values()][0]!;
     if (said && !wordsMayAnswer(one.req)) return 'on screen';
-    one.answer({ approved: said, reason: said ? 'approved by the user in words' : 'denied by the user in words' });
+    one.answer({ approved: said, always: ALWAYS.test(text.trim()), reason: said ? 'approved by the user in words' : 'denied by the user in words' });
     return said ? 'yes' : 'no';
   }
 
@@ -151,8 +168,8 @@ export class PermissionBroker {
   }
 
   addRule(r: Omit<PermissionRule, 'id'> & { id?: string }): PermissionRule {
-    const rule: PermissionRule = { id: r.id ?? randomUUID(), tool: r.tool, match: r.match || undefined, effect: r.effect };
-    const list = this.rules().filter((x) => x.id !== rule.id && !(x.tool === rule.tool && x.match === rule.match));
+    const rule: PermissionRule = { id: r.id ?? randomUUID(), tool: r.tool, match: r.match || undefined, effect: r.effect, ...(r.scope ? { scope: r.scope } : {}), ...(r.label ? { label: r.label } : {}) };
+    const list = this.rules().filter((x) => x.id !== rule.id && !(x.tool === rule.tool && x.match === rule.match && x.scope === rule.scope));
     list.push(rule);
     this.store.setSetting('permissions.rules', list);
     return rule;
@@ -175,15 +192,20 @@ export class PermissionBroker {
    */
   async request(action: Action, actor = 'jini', declared?: RiskLevel, scan?: string): Promise<Decision> {
     const risk = declared ? withFloor(action, declared, scan) : this.classify(action);
-    const once = risk === 'critical' || NEVER_REMEMBER.has(action.type) || lasting(action.type);
-    const req: PermissionRequest = { id: randomUUID(), action, risk, actor, canRemember: !once };
-    const rule = ruleFor(this.rules(), action.type, action.params);
+    const once = risk === 'critical' || NEVER_REMEMBER.has(action.type) || action.scopes === false || spends(action.type);
+    const scopes = action.scopes || [];
+    const words = scopes.map((s) => s.label).join(', and ') || action.label || action.type.replace(/^mcp_/, '').replace(/[._]/g, ' ');
+    const req: PermissionRequest = { id: randomUUID(), action, risk, actor, canRemember: !once, ...(once ? {} : { remember: words }) };
+    const rules = this.rules();
+    const rule = ruleFor(rules, action.type, action.params);
     if (rule?.effect === 'deny') return this.finish(req, false, 'denied', `blocked by your rule for ${rule.tool}`);
     // A standing "allow" never skips the question for critical actions or installs.
-    if (rule?.effect === 'allow' && !once) return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
+    const exact = lasting(action.type) || EXACT_ONLY.has(action.type);
+    if (!once && rule?.effect === 'allow' && (!exact || (rule.tool === action.type && !scopes.length))) return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
+    if (!once && covered(rules, action.type, scopes)) return this.finish(req, true, 'auto', `allowed by your rule for ${words.replace(/[()]/g, '')}`);
     if (risk === 'automatic' && rule?.effect !== 'ask') return this.finish(req, true, 'auto', 'automatic');
     // Open before anybody hears of it, and closed before anybody hears the answer.
-    const words = new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => this.open.set(req.id, { req, answer }));
+    const said = new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => this.open.set(req.id, { req, answer }));
     this.onEvent?.({ type: 'permission.requested', request: req });
     if (!this.approver) this.open.delete(req.id);
     if (!this.approver) return this.finish(req, false, 'denied', 'no approver available');
@@ -194,11 +216,14 @@ export class PermissionBroker {
         timer = setTimeout(() => res('timeout'), /^job:/.test(actor) ? Math.max(this.timeoutMs, JOB_WAITS_MS) : this.timeoutMs);
         timer.unref?.();
       });
-      const r = await Promise.race([this.approver(req), words, timeout]);
+      const r = await Promise.race([this.approver(req), said, timeout]);
       this.open.delete(req.id);
       if (r === 'timeout') return this.finish(req, false, 'denied', 'approval timed out');
       const approved = typeof r === 'boolean' ? r : r.approved;
-      if (typeof r === 'object' && r.always && approved && !once) this.addRule({ tool: action.type, effect: 'allow' });
+      if (typeof r === 'object' && r.always && approved && !once) {
+        if (scopes.length) for (const s of scopes) this.addRule({ tool: action.type, effect: 'allow', scope: s.key, label: s.label });
+        else this.addRule({ tool: action.type, effect: 'allow', label: words });
+      }
       const reason = typeof r === 'boolean' ? (r ? 'approved by user' : 'denied by user') : (r.reason ?? (r.approved ? 'approved by user' : 'denied by user'));
       return this.finish(req, approved, approved ? 'approved' : 'denied', reason);
     } catch (e) {

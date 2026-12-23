@@ -22,6 +22,17 @@ describe('plain commands need no model', () => {
     ['click the Save button', { do: 'click', on: 'Save' }],
     ['double-click on Holiday photos', { do: 'double_click', on: 'Holiday photos' }],
     ['type hello there', { do: 'type', text: 'hello there' }],
+    ['switch back', { tool: 'switch_app', do: 'back' }],
+    ['switch to the previous app', { tool: 'switch_app', do: 'back' }],
+    ['switch to Budget 2026', { tool: 'switch_app', app: 'Budget 2026' }],
+    ['switch to Spotify', { tool: 'open_app', app: 'Spotify' }],
+    ['minimize this window', { tool: 'switch_app', do: 'minimize' }],
+    ['maximise Notepad', { tool: 'switch_app', app: 'Notepad', do: 'maximize' }],
+    ['close Notepad', { tool: 'switch_app', app: 'Notepad', do: 'close' }],
+    ['put Edge on the left', { tool: 'switch_app', app: 'Edge', do: 'left' }],
+    ['move this to the right side', { tool: 'switch_app', do: 'right' }],
+    ['put Edge and Notepad side by side', { tool: 'switch_app', app: 'Edge', other: 'Notepad', do: 'side_by_side' }],
+    ['show the desktop', { tool: 'switch_app', do: 'desktop' }],
     ['open Spotify', { tool: 'open_app', app: 'Spotify' }],
     ['can you open youtube please', { tool: 'open_url', url: 'youtube.com' }],
     ['go to bbc.com', { tool: 'open_url', url: 'bbc.com' }],
@@ -29,7 +40,7 @@ describe('plain commands need no model', () => {
     ['play Billie Jean by Michael Jackson', { tool: 'play_video', query: 'Billie Jean by Michael Jackson' }]
   ])('%s', (said, want) => expect(step(said)).toEqual(want));
 
-  it.each(['write a poem about rain', 'click the cheapest one', 'open the file I was working on', 'play some music', 'play Billie Jean in Edge', 'what does this page say?', 'find the best flight and book it', 'reply to Ravi that I am late', 'send this'])('leaves "%s" to the model', (said) =>
+  it.each(['write a poem about rain', 'click the cheapest one', 'open the file I was working on', 'play some music', 'play Billie Jean in Edge', 'what does this page say?', 'find the best flight and book it', 'reply to Ravi that I am late', 'send this', 'close the file without saving', 'close everything I do not need', 'put the numbers on the right cells', 'switch to dark mode in this app and tell me'])('leaves "%s" to the model', (said) =>
     expect(move(said, isApp)).toBeUndefined());
 
   it('does several in a row, or none of them itself', () => {
@@ -47,7 +58,7 @@ describe('the live bar', () => {
       on: () => true,
       isApp,
       call: async (n, a) => (log.push([n, a]), { tool: n, status: 'ok', message: 'In Notepad: pressed ctrl+s.', ...answer(n, a as Record<string, unknown>) }) as ToolOutcome,
-      keep: (s, d) => void log.push(['keep', s, d]),
+      keep: (s, d, p) => void log.push(['keep', s, d, p]),
       think: async (t, note) => (log.push(['think', t, note]), { reply: 'Done.' })
     });
     return { log, live, go: (s: string) => live.do(s, new AbortController().signal) };
@@ -57,7 +68,7 @@ describe('the live bar', () => {
     const t = make(() => ({}));
     expect(await t.go('save this')).toMatchObject({ by: 'jini', ok: true, say: 'Pressed ctrl+s' });
     expect(t.log[0]).toEqual(['use_app', { app: 'Notepad', steps: [{ do: 'keys', keys: 'ctrl+s' }] }]);
-    expect(t.log[1]).toEqual(['keep', 'save this', 'Pressed ctrl+s']);
+    expect(t.log[1]).toMatchObject(['keep', 'save this', 'Pressed ctrl+s', [{ type: 'tool', tool: 'use_app', status: 'ok', ms: expect.any(Number) }]]);
   });
   it('gives the model what is in front, and what already happened, when the quick way does not work', async () => {
     const t = make((n, a) => ((a.steps as { do: string }[] | undefined)?.[0]?.do === 'click' ? { status: 'not_possible', message: 'there is no "Export" in this app' } : {}));

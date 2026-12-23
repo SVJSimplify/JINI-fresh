@@ -29,6 +29,8 @@ export interface ToolCtx {
   callId?: string;
   /** The chat this call belongs to. Chats can run side by side. */
   sessionId?: string;
+  /** A plain command nobody has to think about: no look afterwards. */
+  quick?: boolean;
 }
 
 /**

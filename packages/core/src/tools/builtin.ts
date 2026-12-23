@@ -32,6 +32,8 @@ export interface BuiltinDeps {
   page?: PageCheck;
   apps?: AppIndex;
   onAppUsed?(app: Thing, sessionId?: string): void;
+  /** Brings an app up that is already open. Its window title, or undefined when it is not open. */
+  toFront?(app: string, signal: AbortSignal): Promise<string | undefined>;
   /** Whether a video link came from the user or a search, rather than out of the model's head. */
   videoKnown?(id: string, sessionId?: string): boolean;
   mayPress?(): boolean;
@@ -249,21 +251,27 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
     }),
     defineTool({
       name: 'open_app',
-      summary: 'Launch a desktop application by name.',
-      doc: 'Use for installed programs such as Spotify, Notepad, VS Code, Calculator. Not for websites (use open_url). "Browser" on its own means open_url with no url. If the name is not certain you get the closest ones back.',
-      args: z.object({ app: z.string().min(1).max(80).refine((s) => /^[\p{L}\p{N}\p{M} .,+()'’&_-]+$/u.test(s), 'use the name of the app only') }).strict(),
+      summary: 'Open a desktop app by name, or bring it up when it is already open.',
+      doc: 'Use for installed programs such as Spotify, Notepad, VS Code, Calculator. Not for websites (use open_url). "Browser" on its own means open_url with no url. If the name is not certain you get the closest ones back. An app that is open comes to the front as it is. Set new_window to true only when the user wants another one.',
+      args: z.object({ app: z.string().min(1).max(80).refine((s) => /^[\p{L}\p{N}\p{M} .,+()'’&_-]+$/u.test(s), 'use the name of the app only'), new_window: z.boolean().optional() }).strict(),
       examples: [
         { say: 'open spotify', call: { app: 'Spotify' } },
         { say: 'launch notepad', call: { app: 'Notepad' } }
       ],
       risk: 'automatic',
       timeoutMs: 60000,
-      async run({ app: asked }, ctx) {
+      async run({ app: asked, new_window }, ctx) {
         if (BROWSER_ALIASES.test(asked)) return openUrl('https://www.google.com/', {}, ctx.signal);
         const hit = await deps.apps?.find(asked);
         if (hit && 'close' in hit && hit.close.length) return notPossible(`I am not sure which app "${asked}" is. On this PC there is: ${hit.close.map((a) => a.name).join(', ')}. Call open_app with one of these names if it is clear which one is meant, or ask the user.`);
         const known = hit && 'app' in hit ? hit.app : undefined;
         const app = known?.name ?? asked;
+        // Like a click on the task bar: what is open comes up, with everything still in it.
+        const up = new_window ? undefined : await deps.toFront?.(app, ctx.signal);
+        if (up) {
+          if (known) deps.onAppUsed?.(known, ctx.sessionId);
+          return ok(`${app} was already open. It is in front now, showing "${pageTitle(up)}".${known?.note ? `\nWhat you learned about it before:\n${known.note}` : ''}`);
+        }
         const launch = typeof known?.data.launch === 'string' ? known.data.launch : undefined;
         if (deps.apps || (!deps.customLauncher && process.platform === 'win32')) {
           const r = await deps.desktop.run(launch ? { cmd: 'launch', path: launch } : { cmd: 'launch', name: app }, 'jini');

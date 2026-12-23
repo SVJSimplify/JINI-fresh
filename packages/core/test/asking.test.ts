@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { appTools, weighty } from '../src/freefall.js';
+import { careScopes } from '../src/freefall.js';
 import { lasting, PermissionBroker, wordsMayAnswer, yesOrNo } from '../src/permissions.js';
 import { Store } from '../src/store.js';
 
@@ -52,13 +53,43 @@ describe('when Jini asks', () => {
     expect(weighty(step({ name: 'Upload file' }), web)).toBeTruthy();
   });
 
-  it('"always allow" is never kept for tools that send, pay or delete', async () => {
+  it('"always allow" counts for what the user said it for, a general rule not for serious things, and money is always asked', async () => {
     for (const t of ['remove_agent', 'forget', 'mcp_gmail_send_email', 'mcp_linear_deleteIssue', 'mcp_shop_create_order', 'mcp_x_postTweet']) expect(lasting(t), t).toBe(true);
     for (const t of ['mcp_github_list_issues', 'mcp_calendar_get_event', 'send_keys']) expect(lasting(t), t).toBe(false);
+    let always = false;
     const asked: string[] = [];
-    const b = new PermissionBroker(store(), async (r) => (asked.push(r.action.type), { approved: true, always: true }));
-    for (let i = 0; i < 2; i++) for (const type of ['mcp_gmail_send_email', 'mcp_github_list_issues']) await b.request({ type, description: 'x', params: {} }, 'jini', 'controlled');
-    expect(asked).toEqual(['mcp_gmail_send_email', 'mcp_github_list_issues', 'mcp_gmail_send_email']);
+    const b = new PermissionBroker(store(), async (r) => (asked.push(r.action.type), { approved: true, always }));
+    const go = async () => {
+      asked.length = 0;
+      for (const type of ['mcp_gmail_send_email', 'mcp_github_list_issues', 'mcp_shop_create_order', 'remove_agent']) await b.request({ type, description: 'x', params: {} }, 'jini', 'controlled');
+      return asked;
+    };
+    b.addRule({ tool: '*', effect: 'allow' });
+    expect(await go()).toEqual(['mcp_gmail_send_email', 'mcp_shop_create_order', 'remove_agent']);
+    always = true;
+    await go();
+    expect(await go()).toEqual(['mcp_shop_create_order']);
+    // Taking the rules back brings the questions back.
+    for (const r of b.rules()) b.removeRule(r.id);
+    expect(await go()).toHaveLength(4);
+  });
+
+  it('"always" for one button in one app does not cover another', async () => {
+    const asked: string[] = [];
+    const b = new PermissionBroker(store(), async (r) => (asked.push(r.remember ?? 'never'), { approved: true, always: true }));
+    const press = (name: string, app: string, exe: string, title = 'x') => {
+      const at = { app, exe, title };
+      return b.request({ type: 'app.careful', description: 'x', params: {}, scopes: careScopes([{ do: 'click', name, role: 'button', text: '', keys: '' }], at) }, 'jini', 'controlled');
+    };
+    await press('Send', 'WhatsApp', 'whatsapp');
+    await press('Send', 'WhatsApp', 'whatsapp');
+    await press('Delete', 'WhatsApp', 'whatsapp');
+    await press('Send', 'Slack', 'slack');
+    for (let i = 0; i < 2; i++) await press('Pay now', 'Shop', 'shop');
+    await press('Send', 'Microsoft Edge', 'msedge', 'Inbox (2) - me@x.com - Gmail - Personal - Microsoft Edge');
+    await press('Send', 'Microsoft Edge', 'msedge', 'Draft - Gmail - Personal - Microsoft Edge');
+    await press('Send', 'Microsoft Edge', 'msedge', 'Contact us');
+    expect(asked).toEqual(['clicking “Send” in WhatsApp', 'clicking “Delete” in WhatsApp', 'clicking “Send” in Slack', 'never', 'never', 'clicking “Send” in Gmail', 'never']);
   });
 });
 

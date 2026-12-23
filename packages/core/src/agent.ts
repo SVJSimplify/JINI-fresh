@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import type { Aside } from './contracts.js';
 import { generateText, isStepCount, streamText, type Instructions, type LanguageModel, type ModelMessage } from 'ai';
 import type { ToolRegistry, ToolHooks } from './tools/registry.js';
 import { shortenOld } from './compact.js';
@@ -17,6 +19,9 @@ export const AGENT_SYSTEM = `You are Jini, a personal assistant that runs on the
 - The "What you can do" section below is true right now. When asked what you can do, answer from it in plain words, without tool names. Never say you cannot do something that is on it: try it, and say what happened.
 - If something needs a service or tool you do not have yet, offer to connect it, and use connect when the user agrees.
 - The user's browser is open to you without any extension: use_browser reads and uses the page in front of them.
+- For files, folders, programs, developer tools and facts about this PC, run_command is quicker and surer than clicking. Never type commands into a terminal window with use_app.
+- To work in several apps, go from one to the next: use_app and look_at_app take the app's name and bring it up, switch_app switches and arranges windows.
+- When the next step is not obvious, say in one short sentence what you do and why, then do it. The user follows along in the list of steps.
 - If you need information you do not have, ask one short question.`;
 
 export interface AgentInput {
@@ -30,6 +35,8 @@ export interface AgentInput {
   system?: string;
   maxSteps?: number;
   hooks?: ToolHooks;
+  /** What was thought and said on the way, for the list of steps. */
+  onAside?: (a: Aside) => void;
   /** Stream the reply; each text piece is passed here as it arrives. */
   onDelta?: (text: string) => void;
   /** Only these tools are offered (plan mode). Undefined offers all. */
@@ -58,7 +65,7 @@ const STALL_WITH_BACKUP_MS = 45000;
 /** Looking again is right once something has been done in between. */
 const LOOKS = new Set(['look_at_app', 'inspect_window', 'list_windows', 'browser_read', 'browser_tabs']);
 /** Pressing Next or scrolling down several times is normal. */
-const PATIENT = new Map([['use_app', 8], ['use_browser', 8]]);
+const PATIENT = new Map([['use_app', 8], ['use_browser', 8], ['run_command', 6], ['command_output', 12]]);
 
 /** Refuses a call that was already made twice with the same input in this turn. Shared by both engines. */
 export function repeatGuard(beforeCall?: ToolHooks['beforeCall']): NonNullable<ToolHooks['beforeCall']> {
@@ -160,6 +167,29 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     timer = setTimeout(() => stall.abort(Object.assign(new Error('the language model stopped responding'), { stalled: true })), input.stallMs ?? (input.fallbacks?.length ? STALL_WITH_BACKUP_MS : STALL_MS));
     timer.unref?.();
   };
+  /** Thoughts and remarks between the steps, each under one id while it grows. */
+  let now: Aside | undefined;
+  let told = 0;
+  const aside = (kind: Aside['kind'], piece: string, whole = false) => {
+    if (!input.onAside || !piece) return;
+    if (now?.kind !== kind) {
+      // The last words of a thought may not have been told yet.
+      if (now?.kind === 'think' && now.text.trim()) input.onAside({ ...now });
+      now = { type: 'aside', id: randomUUID(), kind, text: '', at: Date.now() };
+    }
+    now.text = whole ? piece : now.text + piece;
+    now.ms = Date.now() - now.at;
+    if (kind === 'think' && now.text.trim() && (whole || Date.now() - told > 200)) {
+      told = Date.now();
+      input.onAside({ ...now });
+    }
+  };
+  /** A step begins or the turn ends. A remark is only one when something follows it: the last text is the answer. */
+  const settle = (goesOn: boolean) => {
+    if (now?.kind === 'think' && now.text.trim()) input.onAside?.({ ...now });
+    if (now?.kind === 'say' && goesOn && now.text.trim()) input.onAside?.({ ...now, text: now.text.trim() });
+    now = undefined;
+  };
   const hooks: ToolHooks = {
     async beforeCall(name, args) {
       progress.touched = true;
@@ -167,6 +197,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     },
     onStart(name, args, id) {
       running++;
+      settle(true);
       clearTimeout(timer);
       input.hooks?.onStart?.(name, args, id);
     },
@@ -199,7 +230,11 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
     let answer: ModelMessage[];
     if (input.onDelta) {
       let failure: unknown;
-      const r = streamText({ ...common, onChunk: () => alive(), onError: ({ error }) => void (failure ??= error) });
+      const r = streamText({ ...common, onChunk: ({ chunk }) => {
+        alive();
+        if (chunk.type === 'reasoning-delta') aside('think', chunk.text);
+        else if (chunk.type === 'text-delta') aside('say', chunk.text);
+      }, onError: ({ error }) => void (failure ??= error) });
       for await (const piece of r.textStream) {
         alive();
         progress.touched = true;
@@ -211,12 +246,18 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
       steps = await r.steps;
       answer = (await r.response).messages;
     } else {
-      const r = await generateText(common);
+      const r = await generateText({ ...common, onStepEnd: (s) => {
+        // Here the steps come whole, so what was thought is told once they are over.
+        if (s.reasoningText) aside('think', s.reasoningText, true);
+        if (s.text && s.toolCalls.length) aside('say', s.text, true);
+        settle(s.toolCalls.length > 0);
+      } });
       steps = r.steps;
       answer = r.response.messages;
     }
+    settle(false);
     used += steps.length;
-    return { text: spoken(steps), hitStepLimit: steps.length >= left && (steps.at(-1)?.toolCalls.length ?? 0) > 0, answer };
+    return { text: spoken(steps, !!input.onAside), hitStepLimit: steps.length >= left && (steps.at(-1)?.toolCalls.length ?? 0) > 0, answer };
   };
   alive();
   try {
@@ -253,8 +294,11 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
 const NUDGE = '(Not from the user. You have not answered yet. If a step did not work, try another way now, or tell the user in one or two plain sentences what you found and what did not work.)';
 
 /** Everything the model said across the turn, so text written before a tool call is kept. */
-function spoken(steps: { text: string }[]): string {
-  return steps.map((s) => s.text.trim()).filter(Boolean).join('\n\n');
+function spoken(steps: { text: string; toolCalls: unknown[] }[], shown: boolean): string {
+  const said = steps.map((s) => ({ text: s.text.trim(), goesOn: s.toolCalls.length > 0 })).filter((s) => s.text);
+  // "Let me open that" is part of the steps, where it is shown. It does not belong in the answer.
+  const last = said.at(-1);
+  return said.filter((s) => !(shown && s.goesOn && s !== last && s.text.length <= 240 && !s.text.includes('\n'))).map((s) => s.text).join('\n\n');
 }
 
 const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
@@ -296,6 +340,8 @@ const TRIED: Record<string, string> = {
   look_at_app: 'look at the app',
   use_app: 'use the app',
   use_browser: 'use your browser',
+  run_command: 'run that command',
+  switch_app: 'switch to that app',
   take_photo: 'take a photo',
   schedule_task: 'set the reminder',
   delegate: 'get that done by a helper',

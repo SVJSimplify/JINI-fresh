@@ -6,7 +6,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { client } from "../api";
 import { Blank, count, Dot, ease, Gate, Page, Rows, RowText, Section, Sure, when, type Tone } from "../components/Page";
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
-import { targetOf } from "../chat";
+import { targetOf, type Item } from "../chat";
+import { Steps } from "../components/Steps";
 import { stepName } from "../words";
 import { Do } from "./Reach";
 
@@ -24,7 +25,7 @@ export interface Run {
   name: string;
   task: string;
   status: "running" | "done" | "failed" | "stopped";
-  steps: { what: string; tool?: string; args?: unknown; status: string; note?: string }[];
+  steps: { what: string; tool?: string; args?: unknown; status: string; note?: string; out?: string; startedAt?: number; ms?: number }[];
   result: string;
   startedAt: number;
 }
@@ -162,15 +163,7 @@ export function Work({ who, onStop }: { who: string; onStop?: (id: string) => vo
             </button>
             {shown && (
               <div className="work-in">
-                {x.steps.length > 0 && (
-                  <ol>
-                    {x.steps.slice(-12).map((s, i) => (
-                      <li key={i} className={`work-${s.status === "ok" ? "ok" : s.status === "running" ? "run" : "bad"}`}>
-                        {stepText(s)}
-                      </li>
-                    ))}
-                  </ol>
-                )}
+                {x.steps.length > 0 && <Steps small live={x.status === "running"} since={x.startedAt} items={x.steps.map((s, i): Item => ({ kind: "tool", id: `${x.id}${i}`, tool: s.tool ?? "step", title: s.what === s.tool ? undefined : s.what, status: s.status, message: s.out ?? s.note, args: s.args, target: targetOf(s.args), startedAt: s.startedAt, ms: s.ms }))} />}
                 {x.result && <p>{x.result}</p>}
                 {x.status === "running" && onStop && <Button label="Stop" size="sm" onClick={() => onStop(x.id)} />}
               </div>

@@ -7,7 +7,8 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { targetOf } from "../chat";
 import { Blank, Dot, Offline, Page, Sure, Waiting, type Tone } from "../components/Page";
 import { useAct, useOnline } from "../hooks";
-import { count, isOpen, jobWord, stepWord, stopJob, tellJob, useJobs, wantedJob, wantJob, type Job, type JobStep } from "../jobs";
+import { count, isOpen, jobWord, stepWord, stopJob, tellJob, useJobs, wantedJob, wantJob, type Job, type JobStep, itemsOf } from "../jobs";
+import { Steps } from "../components/Steps";
 import { toolWords } from "../words";
 
 const TONE: Record<JobStep["state"], Tone> = { done: "ok", doing: "live", failed: "bad", todo: "off", skipped: "off" };
@@ -83,20 +84,10 @@ function Detail({ s }: { s: JobStep }) {
           </Markdown>
         </div>
       )}
-      {s.tools.length > 0 && (
+      {(s.tools.length > 0 || !!s.asides?.length) && (
         <>
           <h3>What was done for it</h3>
-          <ul className="pd-tools">
-            {s.tools.map((t, i) => (
-              <li key={t.key ?? i}>
-                <Dot tone={t.status === "ok" ? "ok" : t.status === "running" ? "live" : t.status === "cancelled" ? "off" : "bad"} />
-                <span>
-                  {toolWords(t.tool, t.status !== "ok")} {targetOf(t.args)}
-                  {t.status !== "ok" && t.note && <small>{t.note}</small>}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <Steps items={itemsOf(s)} live={s.state === "doing"} since={s.tools[0]?.startedAt} />
         </>
       )}
     </aside>

@@ -6,7 +6,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { Ellipsis, OctagonX, Pencil, Plus, Search, Trash2, Zap } from "lucide-react";
+import { Ellipsis, OctagonX, Pencil, Search, SquarePen, Trash2, Zap } from "lucide-react";
 import lampUrl from "../assets/brand/jini-mark-dark.svg";
 import { client, statusLabel, type SessionInfo } from "../api";
 import * as chats from "../chat";
@@ -93,6 +93,15 @@ function useChatDialogs() {
   return { start, dialogs };
 }
 
+/** Chats under the day they were last used. */
+function byDay(all: SessionInfo[]): [string, SessionInfo[]][] {
+  const start = new Date().setHours(0, 0, 0, 0);
+  const name = (t: number) => (t >= start ? "Today" : t >= start - 86400000 ? "Yesterday" : t >= start - 7 * 86400000 ? "Last 7 days" : "Older");
+  const out = new Map<string, SessionInfo[]>();
+  for (const s of [...all].sort((a, b) => b.updatedAt - a.updatedAt)) out.set(name(s.updatedAt), [...(out.get(name(s.updatedAt)) ?? []), s]);
+  return [...out];
+}
+
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const at = usePlace();
   const status = useStatus();
@@ -111,21 +120,24 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <b>Jini</b>
         <IconButton label="Search and jump" tooltip="Search and jump (Ctrl K)" icon={<Search size={16} />} size="sm" variant="ghost" onClick={onSearch} />
       </div>
-      <Button
-        label="New chat"
-        icon={<Plus size={16} />}
-        width="100%"
-        isDisabled={status !== "connected"}
-        onClick={() => {
-          go("home");
-          void act(chats.create);
-        }}
-      />
       <div className="side-scroll">
-        <div className="side-group">{EVERYDAY.map((p) => <NavRow key={p.id} p={p} on={at === p.id || above(at)?.id === p.id} />)}</div>
+        <div className="side-group">
+          <button
+            className="nav nav-new"
+            disabled={status !== "connected"}
+            onClick={() => {
+              go("home");
+              void act(chats.create);
+            }}
+          >
+            <SquarePen size={16} strokeWidth={1.7} aria-hidden />
+            <span>New chat</span>
+          </button>
+          {EVERYDAY.filter((p) => p.id !== "home").map((p) => <NavRow key={p.id} p={p} on={at === p.id || above(at)?.id === p.id} />)}
+        </div>
         {isTauri() && (
           <button className="nav side-live" onClick={() => void act(() => shell("live_show"))} title={`A small bar over your other windows. Say what to do in the app underneath (${LIVE_KEYS})`}>
-            <Zap size={17} strokeWidth={1.8} aria-hidden />
+            <Zap size={16} strokeWidth={1.7} aria-hidden />
             <span>Live control</span>
             <kbd>{LIVE_KEYS}</kbd>
           </button>
@@ -139,14 +151,16 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </button>
           ))}
         </div>
-        {used.length > 0 && <h2>Recent chats</h2>}
-        <div className="side-group">
+        {byDay(used).map(([day, list]) => (
+          <div key={day} className="side-group">
+          <h2>{day}</h2>
           <AnimatePresence initial={false}>
-            {used.map((s) => (
+            {list.map((s) => (
               <ChatRow key={s.id} s={s} on={at === "home" && s.id === current} working={!!all[s.id]?.live} onRename={() => start("rename", s)} onDelete={() => start("delete", s)} />
             ))}
           </AnimatePresence>
-        </div>
+          </div>
+        ))}
       </div>
       <AnimatePresence initial={false}>
         {busy && (

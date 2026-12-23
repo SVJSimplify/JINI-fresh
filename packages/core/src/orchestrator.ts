@@ -46,7 +46,7 @@ import { Compactor, contextSize, historyBudget, tooLong } from './compact.js';
 import { helperTool, PLAN_PROMPT, planFilter, renderRoutine, todoTool, type AgentMode, type HelperProfile, type Routine, type Todo } from './agentkit.js';
 import { z } from 'zod/v4';
 import { RunLog, type Run } from './runs.js';
-import { describeJobs, Jobs, type Job } from './jobs.js';
+import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
@@ -60,6 +60,7 @@ import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
 import { Store } from './store.js';
 import { Live, type LiveAnswer } from './live.js';
+import { Terminal } from './terminal.js';
 import { Connector } from './connect.js';
 import type { Pass } from './mcp-auth.js';
 import { ABILITIES, abilityPage, gaveUp } from './abilities.js';
@@ -201,7 +202,7 @@ export class Jini extends EventEmitter {
   private baseSkillDirs: string[] = [];
   private readonly streamReplies: boolean;
   /** One entry per chat that is working right now. Also what a reloaded window reads to catch up. */
-  private readonly turns = new Map<string, { ac: AbortController; goalId: string; text: string; reply: string; steps: PlanStep[]; startedAt: number }>();
+  private readonly turns = new Map<string, { ac: AbortController; goalId: string; text: string; reply: string; steps: PlanStep[]; parts: MessagePart[]; startedAt: number }>();
   /** Messages sent to one chat run one after another; other chats are not held up. */
   private readonly queues = new Map<string, Promise<unknown>>();
   readonly plugins: PluginManager;
@@ -231,6 +232,8 @@ export class Jini extends EventEmitter {
   readonly setup: Setup;
   readonly connector: Connector;
   readonly live: Live;
+  /** Commands on this PC. */
+  readonly terminal: Terminal;
   readonly undo: UndoLog;
   /** The browser Windows opens links in. */
   private usualBrowser?: BrowserName;
@@ -354,6 +357,7 @@ export class Jini extends EventEmitter {
     this.freefall = new FreefallBridge({
       ...opts.freefall,
       onStatus: (status) => {
+        if (!this.pointerOn()) this.tellPointer({ on: false });
         this.offerAppTools();
         this.emitEvent({ type: 'freefall.status', status });
       }
@@ -372,6 +376,12 @@ export class Jini extends EventEmitter {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
+    this.terminal = new Terminal({
+      env: this.env,
+      broker: this.broker,
+      onOutput: (callId, sessionId, text) => callId && this.emitEvent({ type: 'step.output', sessionId, callId, text: text.slice(-4000) }),
+      onChange: () => this.emitEvent({ type: 'commands.changed' })
+    });
     this.undo = new UndoLog(this.store.db);
     this.keepUndo();
     this.learnAfterMs = opts.learnAfterMs ?? LEARN_AFTER_MS;
@@ -453,6 +463,7 @@ export class Jini extends EventEmitter {
         capabilities: this.capabilities,
         search: this.search,
         ...(this.onWindows() ? { browsers: this.browsers, page: this.page, apps: this.apps } : {}),
+        toFront: (app, signal) => this.toFront(app, signal),
         onAppUsed: (app, sessionId) => this.appUsed(app.id, sessionId),
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
@@ -477,6 +488,7 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(builtins);
     this.tools.registerAll(coderTools(this.coders));
     this.tools.registerAll(this.files.tools());
+    this.tools.registerAll(this.terminal.tools());
     this.tools.register(this.undo.tool());
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
@@ -493,11 +505,12 @@ export class Jini extends EventEmitter {
         }
       },
       isApp: (name) => 'app' in this.apps.lookup(name),
-      keep: (said, did) => {
+      keep: (said, did, steps) => {
         const chat = this.liveChat();
         this.sessions.append(chat, 'user', [{ type: 'text', text: said }]);
-        this.tell(chat, did);
+        this.tell(chat, did, undefined, false, steps);
       },
+      doing: (tool, args) => this.emitEvent({ type: 'live.step', tool, args }),
       think: async (text, note) => {
         const chat = this.liveChat();
         this.notes.set(chat, note);
@@ -597,6 +610,15 @@ export class Jini extends EventEmitter {
     if (on) return;
     for (const t of this.learning.values()) clearTimeout(t);
     this.learning.clear();
+  }
+
+  private async toFront(app: string, signal: AbortSignal): Promise<string | undefined> {
+    if (this.freefall.getStatus().state !== 'ready' || this.screenMode() === 'look') return undefined;
+    const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, '').trim();
+    const want = flat(app);
+    const w = (await this.page.all(signal)).find((x) => flat(x.app) === want || flat(x.exe) === want || flat(x.app).endsWith(` ${want}`));
+    if (!w) return undefined;
+    return this.freefall.call<{ title: string }>('window', { pid: w.pid, do: 'front' }, signal).then((r) => r.title || w.app, () => undefined);
   }
 
   private readonly notes = new Map<string, string>();
@@ -741,7 +763,7 @@ export class Jini extends EventEmitter {
     return hit.length > 0;
   }
 
-  activeTurns(): { sessionId: string; goalId: string; text: string; reply: string; steps: PlanStep[]; startedAt: number }[] {
+  activeTurns(): { sessionId: string; goalId: string; text: string; reply: string; steps: PlanStep[]; parts: MessagePart[]; startedAt: number }[] {
     return [...this.turns.entries()].map(([sessionId, { ac: _ac, ...t }]) => ({ sessionId, ...t }));
   }
 
@@ -837,6 +859,7 @@ export class Jini extends EventEmitter {
     for (const t of this.newsTimers.values()) clearTimeout(t);
     this.newsTimers.clear();
     this.coders.stopAll();
+    this.terminal.stopAll();
     this.own.close();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
@@ -1006,6 +1029,21 @@ export class Jini extends EventEmitter {
     return m === 'guide' || m === 'look' ? 'look' : m === 'background' ? 'background' : 'drive';
   }
 
+  /** Jini's own pointer, so the user can see what it does. */
+  pointerOn(): boolean {
+    return this.store.getSetting<boolean>('screen.pointer') !== false;
+  }
+
+  setPointer(on: boolean): boolean {
+    this.store.setSetting('screen.pointer', on);
+    this.tellPointer({ on });
+    return on;
+  }
+
+  private tellPointer(p: { on?: boolean; hide?: boolean }): void {
+    if (this.freefall.getStatus().state === 'ready') void this.freefall.call('pointer', p).catch(() => undefined);
+  }
+
   screenControlOn(): boolean {
     return this.store.getSetting<boolean>('freefall.enabled') !== false;
   }
@@ -1013,7 +1051,7 @@ export class Jini extends EventEmitter {
   /** The model gets one way to use apps: app control when it runs, the older window tools when it cannot, none when switched off. */
   private offerAppTools(): void {
     if (!this.tools) return;
-    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || n === 'use_browser' || n === 'take_photo' || OLD_WINDOW_TOOLS.has(n));
+    this.tools.unregisterWhere((n) => n === 'look_at_app' || n === 'use_app' || n === 'switch_app' || n === 'use_browser' || n === 'take_photo' || OLD_WINDOW_TOOLS.has(n));
     if (!this.screenControlOn()) return;
     const state = this.freefall.getStatus().state;
     if (state !== 'ready' && state !== 'starting') return this.tools.registerAll(this.oldWindowTools);
@@ -1121,8 +1159,8 @@ export class Jini extends EventEmitter {
   // ---- Work in the background ----
 
   /** A message Jini writes without asking a model. */
-  private tell(sessionId: string, text: string, goalId: string = randomUUID(), news = false): HandleResult {
-    this.sessions.append(sessionId, 'assistant', [{ type: 'text', text }], goalId);
+  private tell(sessionId: string, text: string, goalId: string = randomUUID(), news = false, steps: MessagePart[] = []): HandleResult {
+    this.sessions.append(sessionId, 'assistant', [...steps, { type: 'text', text }], goalId);
     this.emitEvent({ type: 'session.updated', sessionId });
     this.emitEvent({ type: 'message', goalId, sessionId, text, spoken: spoken(text), ...(news ? { news } : {}) });
     return { goalId, reply: text, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal: this.newGoal(text), sessionId };
@@ -1234,7 +1272,7 @@ export class Jini extends EventEmitter {
       this.suggestions.delete(sessionId);
       if (!news.length && !idea) return;
       this.jobs.tell(news.map((j) => j.id));
-      this.tell(sessionId, [news.length ? newsText(news) : '', idea].filter(Boolean).join('\n\n'), undefined, true);
+      this.tell(sessionId, [news.length ? newsText(news) : '', idea].filter(Boolean).join('\n\n'), undefined, true, news.flatMap(partsOf));
     }, Math.min(quiet, 700));
     t.unref?.();
     this.newsTimers.set(sessionId, t);
@@ -1444,7 +1482,7 @@ export class Jini extends EventEmitter {
     const steps = new Map<string, PlanStep>();
     const ac = new AbortController();
     const signal = opts.signal ? AbortSignal.any([ac.signal, opts.signal]) : ac.signal;
-    const turn = { ac, goalId: goal.id, text: said, reply: '', steps: goal.plan, startedAt: Date.now() };
+    const turn = { ac, goalId: goal.id, text: said, reply: '', steps: goal.plan, parts, startedAt: Date.now() };
     const sessionId = session?.id;
     if (sessionId) {
       this.turns.set(sessionId, turn);
@@ -1474,12 +1512,15 @@ export class Jini extends EventEmitter {
         });
         const first = await Promise.race([body, long]).finally(() => clearInterval(t.timer));
         if (first !== 'long') return first;
-        late.job = this.jobs.adopt(said.replace(/\s+/g, ' ').slice(0, 120), session.id, ac, parts.flatMap((p) => (p.type === 'tool' ? [{ key: p.callId, tool: p.tool, args: p.args, status: p.status, note: p.message?.split('\n')[0]?.slice(0, 300) }] : [])));
+        late.job = this.jobs.adopt(said.replace(/\s+/g, ' ').slice(0, 120), session.id, ac, parts.flatMap((p) => (p.type === 'tool' ? [{ key: p.callId, tool: p.tool, args: p.args, status: p.status, note: p.message?.split('\n')[0]?.slice(0, 300), out: p.message?.slice(0, 3000), startedAt: p.startedAt, ms: p.ms }] : [])));
+        for (const p of parts) if (p.type === 'aside') late.job.aside(p);
         void body.catch(() => undefined);
         const r = this.tell(session.id, ON_IT, goal.id);
         return { ...r, goal, job: late.job.no };
       } finally {
         free();
+        // Nothing more is coming, so the pointer does not stay on the screen.
+        if (parts.some((p) => p.type === 'tool' && ON_SCREEN.has(p.tool))) this.tellPointer({ hide: true });
       }
     } finally {
       if (sessionId) {
@@ -1542,6 +1583,16 @@ export class Jini extends EventEmitter {
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
         system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
+        onAside: (a) => {
+          if (late?.job) return late.job.aside({ ...a, text: a.text.slice(0, 3000) });
+          const kept = { ...a, text: a.text.slice(0, 6000) };
+          const at = parts.findIndex((p) => p.type === 'aside' && p.id === a.id);
+          if (at >= 0) parts[at] = kept;
+          else parts.push(kept);
+          // It is no longer the answer being written.
+          if (a.kind === 'say') turn.reply = '';
+          this.emitEvent({ type: 'aside', sessionId: session?.id, aside: kept });
+        },
         onDelta: this.streamReplies
           ? (piece) => {
               turn.reply += piece;
@@ -1559,23 +1610,25 @@ export class Jini extends EventEmitter {
           onStart: (name, args, id) => {
             late?.job?.tool({ key: id, tool: name, args, status: 'running' });
             const step = this.mk(goal, goal.plan, name, name, `Tool ${name}`, (args ?? {}) as Record<string, unknown>);
-            step.status = 'running';
+            Object.assign(step, { status: 'running', callId: id ?? step.id, startedAt: Date.now() });
             steps.set(id ?? step.id, step);
-            parts.push({ type: 'tool', callId: id ?? step.id, tool: name, args, status: 'running' });
+            parts.push({ type: 'tool', callId: id ?? step.id, tool: name, args, status: 'running', startedAt: step.startedAt });
             goal.activeWorkers = [...goal.activeWorkers, name];
             if (!late?.job) this.emitEvent({ type: 'step.started', goalId: goal.id, sessionId: session?.id, step: { ...step } });
             this.save(goal);
           },
           onFinish: (o, id) => {
             if (ON_SCREEN.has(o.tool)) screens.shift()?.();
-            late?.job?.tool({ key: id, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300) });
+            late?.job?.tool({ key: id, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300), out: o.message.slice(0, 3000) });
             outcomes.push(o);
             for (const v of videoIdsIn(`${o.message}\n${o.data === undefined ? '' : JSON.stringify(o.data)}`)) this.videos.add(v);
             const key = id ?? [...steps.keys()].at(-1) ?? '';
             const step = steps.get(key);
             const part = parts.find((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && p.callId === key);
-            if (part) Object.assign(part, { status: o.status, message: o.message });
+            const ms = step?.startedAt ? Date.now() - step.startedAt : undefined;
+            if (part) Object.assign(part, { status: o.status, message: o.message, ms });
             if (!step) return;
+            step.ms = ms;
             step.outcome = o.status;
             step.status = o.status === 'ok' ? 'done' : o.status === 'denied' ? 'denied' : 'failed';
             if (o.status === 'ok') {
@@ -1583,7 +1636,8 @@ export class Jini extends EventEmitter {
               goal.completed.push(step.title);
             } else step.error = `${o.status.replace('_', ' ')}: ${o.message.split('\n')[0]}`;
             goal.activeWorkers = goal.activeWorkers.filter((w) => w !== step.title);
-            if (!late?.job) this.emitEvent({ type: 'step.finished', goalId: goal.id, sessionId: session?.id, step: { ...step } });
+            // The window gets all of it, the goal keeps the first line.
+            if (!late?.job) this.emitEvent({ type: 'step.finished', goalId: goal.id, sessionId: session?.id, step: { ...step, result: o.message } });
             this.save(goal);
             this.postToolHook(o, session?.id);
           }
@@ -1791,7 +1845,7 @@ export class Jini extends EventEmitter {
             onStart: (n, a, id) => this.runs.step(log.id, id ?? n, { what: n, tool: n, args: a, status: 'running' }),
             onFinish: (o, id) => {
               for (const v of videoIdsIn(o.message)) this.videos.add(v);
-              this.runs.step(log.id, id ?? o.tool, { what: o.tool, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300) });
+              this.runs.step(log.id, id ?? o.tool, { what: o.tool, tool: o.tool, status: o.status, note: o.message.split('\n')[0]!.slice(0, 300), out: o.message.slice(0, 3000) });
               this.postToolHook(o, ctx.sessionId);
             }
           }
@@ -1931,6 +1985,7 @@ export class Jini extends EventEmitter {
     this.cancelTurn();
     const jobs = this.stopJobs(this.jobs.open().map((j) => j.id));
     this.coders.stopAll();
+    this.terminal.stopAll();
     this.workforce.queue.cancelAll();
     this.own.close();
     this.freefall.letGo();

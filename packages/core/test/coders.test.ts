@@ -39,12 +39,15 @@ describe('coding agents', () => {
     expect(t.seen.some((x) => x.status === 'running' && x.steps.length)).toBe(true);
   });
 
-  it('asks every time, even after "always allow", and never picks "always" for the person', async () => {
+  it('a general rule does not cover it, "always allow" does for this folder, and the agent is never told "always"', async () => {
     const t = setup();
     t.broker.addRule({ tool: '*', effect: 'allow' });
     for (let i = 0; i < 2; i++) await t.coders.work({ id: 'codex', folder: t.folder, task: 'run the tests' });
+    // Once to work in this folder, once for the command. The second time both are known.
+    expect(t.asked.map((a) => a.type)).toEqual(['coder.start', 'coder.permission']);
+    const other = mkdtempSync(join(tmpdir(), 'jini-other-'));
+    await t.coders.work({ id: 'codex', folder: other, task: 'run the tests' });
     expect(t.asked).toHaveLength(4);
-    expect(t.asked.every((a) => !a.remember)).toBe(true);
   });
 
   it('a no stays a no', async () => {

@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import type { FreefallBridge } from './freefall.js';
+import type { MessagePart } from './sessions.js';
 import type { ToolCtx, ToolOutcome } from './tools/types.js';
 import { BROWSER_EXE, type OpenWindow } from './web.js';
 
@@ -9,7 +11,7 @@ import { BROWSER_EXE, type OpenWindow } from './web.js';
  * it does not have to look first. Every step goes through the same tools, and so the same questions, as in a chat.
  */
 export interface Move {
-  tool: 'use_app' | 'open_app' | 'use_browser' | 'open_url' | 'play_video';
+  tool: 'use_app' | 'open_app' | 'use_browser' | 'open_url' | 'play_video' | 'switch_app';
   /** Without `app`, the one in front is meant. */
   args: Record<string, unknown>;
 }
@@ -62,6 +64,18 @@ export function move(said: string, isApp: (name: string) => boolean): Move | und
   if (m && KEY_NAME.test(m[1]!)) return press(m[1]!.toLowerCase().replace(/page ?(up|down)/, 'page$1').replace(/[ -]+/g, '+').replace('control', 'ctrl').replace('windows', 'win'));
   m = /^(double[- ]click|right[- ]click|click|press|tap|hit|select|choose) (?:on )?(?:the )?["“]?(.+?)["”]?(?: (?:button|link|tab|icon|option|checkbox|field|box|menu))?$/i.exec(t);
   if (m && m[2]!.split(/\s+/).length <= 8 && !/\b(and|then|which|that|first|second|third|last|cheapest|best)\b/i.test(m[2]!)) return { tool: 'use_app', args: { steps: [{ do: /^double/i.test(m[1]!) ? 'double_click' : /^right/i.test(m[1]!) ? 'right_click' : 'click', on: m[2] }] } };
+  const sw = (args: Record<string, unknown>): Move => ({ tool: 'switch_app', args });
+  if (/^(switch|go) back( to (the )?(last|previous|other) (app|window|one))?$|^(switch to )?(the )?(previous|last|other) (app|window)$|^switch (apps?|windows?)$/.test(low) && low !== 'go back') return sw({ do: 'back' });
+  if (/^(show|go to) (me )?(the |my )?desktop$|^minimi[sz]e (everything|all( windows| apps)?)$/.test(low)) return sw({ do: 'desktop' });
+  m = /^(minimi[sz]e|maximi[sz]e|restore|close|quit|exit)(?: (?:the |my )?(.+?))?(?: (?:app|window))?$/i.exec(t);
+  if (m && !/\b(tabs?|all|everything|and|or|without|dialog|popup|file)\b/i.test(m[2] ?? '')) {
+    const what = /^(this|it|that|this one|app|window)$/i.test(m[2] ?? 'this') ? undefined : m[2];
+    if (!what || what.split(/\s+/).length <= 4) return sw({ ...(what ? { app: what } : {}), do: /^mini/i.test(m[1]!) ? 'minimize' : /^maxi/i.test(m[1]!) ? 'maximize' : /^res/i.test(m[1]!) ? 'restore' : 'close' });
+  }
+  m = /^(?:put|snap|move|place) (?:the |my )?(.+?) (?:and|next to|beside) (?:the |my )?(.+?)(?: (?:side by side|next to each other|together))?$/i.exec(t);
+  if (m && /side by side|next to|beside|together/i.test(t)) return sw({ app: m[1], other: m[2], do: 'side_by_side' });
+  m = /^(?:put|snap|move|place) (?:the |my )?(.+?) (?:on|to|at|in) (?:the )?(left|right|top|bottom)(?: (?:side|half))?(?: of (?:the|my) screen)?$/i.exec(t);
+  if (m) return sw({ ...(/^(this|it|that)$/i.test(m[1]!) ? {} : { app: m[1] }), do: m[2]!.toLowerCase() });
   m = /^(?:switch|go|change|jump) to (?:the |my )?(.+?) tab$/i.exec(t);
   if (m) return { tool: 'use_browser', args: { do: 'switch_tab', tab: m[1] } };
   m = /^(?:open|launch|start|go to|switch to|show me|bring up) (?:the |my )?(.+?)(?: (?:app|website|site))?$/i.exec(t);
@@ -71,6 +85,8 @@ export function move(said: string, isApp: (name: string) => boolean): Move | und
     if (isApp(what)) return { tool: 'open_app', args: { app: what } };
     const site = SITES[what.toLowerCase()];
     if (site) return { tool: 'open_url', args: { url: site } };
+    // Not an app this PC lists, but it may well be the name of an open window.
+    if (/^(switch|go) to/i.test(t) && what.split(/\s+/).length <= 4) return sw({ app: what });
     return undefined;
   }
   m = /^play (?:the (?:song|video) |me )?(.{3,120})$/i.exec(t);
@@ -95,7 +111,9 @@ export interface LiveDeps {
   /** The model's turn, in the chat that belongs to live control. */
   think(text: string, note: string): Promise<{ reply: string; job?: number }>;
   /** What happened without the model still belongs to that chat, so "now do it again" makes sense. */
-  keep(said: string, did: string): void;
+  keep(said: string, did: string, steps: MessagePart[]): void;
+  /** Said before each step, for the bar. */
+  doing?(tool: string, args: unknown): void;
   on(): boolean;
 }
 
@@ -125,15 +143,20 @@ export class Live {
   async do(said: string, signal: AbortSignal, sessionId?: string): Promise<LiveAnswer> {
     const t0 = Date.now();
     if (!this.d.on()) return { say: 'Using apps is switched off. Turn it on under What Jini can use.', by: 'jini', ok: false, ms: 0, stay: true };
-    const ctx: ToolCtx = { signal, actor: 'jini', origin: 'user', sessionId };
+    const ctx: ToolCtx = { signal, actor: 'jini', origin: 'user', sessionId, quick: true };
     const plan = moves(said, this.d.isApp);
     if (plan) {
       const did: string[] = [];
+      const steps: MessagePart[] = [];
       let stuck: ToolOutcome | undefined;
       for (const m of plan) {
         const front = m.tool === 'use_app' ? await this.front(signal) : undefined;
         if (m.tool === 'use_app' && !front) break;
-        const r = await this.d.call(m.tool, front ? { app: front.app, ...m.args } : m.args, ctx);
+        const args = front ? { app: front.app, ...m.args } : m.args;
+        this.d.doing?.(m.tool, args);
+        const at = Date.now();
+        const r = await this.d.call(m.tool, args, ctx);
+        steps.push({ type: 'tool', callId: randomUUID(), tool: m.tool, args, status: r.status, message: r.message, startedAt: at, ms: Date.now() - at });
         if (r.status !== 'ok') {
           stuck = r;
           break;
@@ -142,8 +165,8 @@ export class Live {
       }
       if (did.length === plan.length || stuck?.status === 'denied') {
         const say = stuck ? brief(stuck.message) : did.join('. ');
-        this.d.keep(said, say);
-        return { say, by: 'jini', ok: !stuck, ms: Date.now() - t0, stay: plan.every((m) => m.tool === 'use_app' && !typing(m)) };
+        this.d.keep(said, say, steps);
+        return { say, by: 'jini', ok: !stuck, ms: Date.now() - t0, stay: plan.every((m) => (m.tool === 'use_app' && !typing(m)) || (m.tool === 'switch_app' && !/^(front|back)$/.test(String(m.args.do ?? 'front')))) };
       }
       // Something was not where it was expected. The model looks and finds another way, knowing what already happened.
       return this.ask(said, signal, t0, `${did.length ? `Already done just now: ${did.join('; ')}. Do not do that again. ` : ''}${stuck ? `The quick way did not work: ${stuck.message.slice(0, 300)}` : ''}`);
@@ -161,7 +184,7 @@ export class Live {
   }
 }
 
-const typing = (m: Move) => (m.args.steps as { do: string }[]).some((s) => s.do === 'type');
+const typing = (m: Move) => ((m.args.steps ?? []) as { do: string }[]).some((s) => s.do === 'type');
 
 /** The first line of a tool's answer, short enough for the bar. */
 function brief(s: string): string {

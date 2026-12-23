@@ -5,19 +5,20 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { ArrowDown, ArrowUp, Check, ChevronRight, CornerDownRight, Minus, Square, X } from "lucide-react";
-import { client } from "../api";
+import { client, type PermissionRequest } from "../api";
 import * as chats from "../chat";
-import type { Chat, Line, Live, Mode, Todo, ToolRun } from "../chat";
+import type { Chat, Line, Live, Mode, Todo } from "../chat";
+import { Approval } from "../components/Approval";
 import { Beside, useBeside } from "../components/Beside";
-import { Brain } from "../components/Brain";
+import { Brain, modelName } from "../components/Brain";
 import { Echo, SPOUT, type EchoMood } from "../components/Echo";
 import { ease } from "../components/Page";
 import { JobCard } from "../components/Jobs";
 import { Smoke } from "../components/Smoke";
+import { Steps } from "../components/Steps";
 import { isTauri, plain, useAct, useCoreEvent, useOnline, useRpc, useStatus } from "../hooks";
 import { isOpen, useJobs } from "../jobs";
 import { go } from "../nav";
-import { stepWords } from "../words";
 
 interface SlashCommand {
   name: string;
@@ -28,7 +29,7 @@ interface SlashCommand {
 // Things Jini's own tools can do today.
 const STARTERS = ["Open YouTube and search for lo-fi beats", "Compare three good phones under 20,000 rupees", "Remind me every Friday at 5 to send the report"];
 
-export function Home() {
+export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: string) => void }) {
   const online = useOnline();
   const { chat, current, mode, hasModel, sessions } = chats.useChats();
   const live = chat.live;
@@ -44,8 +45,10 @@ export function Home() {
     was.current = !!live;
   }, [!!live]);
 
+  const title = sessions.find((s) => s.id === current)?.title;
   return (
     <div className={`home${empty ? " home-empty" : ""}${side ? " home-side" : ""}`}>
+      <header className="chat-bar">{!empty && <h1 title={title}>{title}</h1>}</header>
       <AnimatePresence mode="popLayout" initial={false}>
         {empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.26, ease }}>
@@ -58,7 +61,7 @@ export function Home() {
         )}
       </AnimatePresence>
       {side && <Beside {...beside} />}
-      <Dock key={current} current={current} chat={chat} mode={mode} mood={mood} empty={empty} puff={puff} title={sessions.find((s) => s.id === current)?.title} />
+      <Dock key={current} current={current} chat={chat} mode={mode} empty={empty} queue={queue} drop={drop} />
     </div>
   );
 }
@@ -137,7 +140,7 @@ function Thread({ chat }: { chat: Chat }) {
     if (stuck.current) down(false);
     setAway(!stuck.current);
     was.current = { text: el.scrollHeight, view: el.clientHeight };
-  }, [chat.lines, chat.live?.text, chat.live?.tools, chat.todos]);
+  }, [chat.lines, chat.live?.text, chat.live?.items, chat.todos]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -202,7 +205,7 @@ function Words({ text, streaming }: { text: string; streaming?: boolean }) {
 function Message({ l }: { l: Line }) {
   return (
     <motion.article className={`msg msg-${l.role}`} initial={{ opacity: 0, y: l.role === "you" ? 22 : 8, scale: l.role === "you" ? 0.97 : 1 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.3, ease }}>
-      {l.tools.length > 0 && <Trail runs={l.tools} />}
+      {l.items.length > 0 && <Steps items={l.items} />}
       {l.role === "jini" ? <Words text={l.text} /> : <p>{l.text}</p>}
     </motion.article>
   );
@@ -211,53 +214,9 @@ function Message({ l }: { l: Line }) {
 function Writing({ live }: { live: Live }) {
   return (
     <article className="msg msg-jini">
-      {live.tools.length > 0 && <Trail runs={live.tools} live />}
+      <Steps items={live.items} live since={live.startedAt} />
       {live.text && <Words text={live.text} streaming />}
     </article>
-  );
-}
-
-/** What Jini really ran, in order. Problems are always in view; long lists of successes fold up. */
-function Trail({ runs: all, live }: { runs: ToolRun[]; live?: boolean }) {
-  const [open, setOpen] = useState(false);
-  // The plan has its own panel, so updating it is not worth a line here.
-  const runs = all.filter((r) => r.tool !== "todo_write" || (r.status !== "ok" && r.status !== "running"));
-  if (!runs.length) return null;
-  const bad = runs.filter((r) => r.status !== "ok" && r.status !== "running");
-  const fold = !live && !open && runs.length > 3 && !bad.length;
-  if (fold)
-    return (
-      <button className="trail-fold" onClick={() => setOpen(true)}>
-        <Check size={14} strokeWidth={2} aria-hidden />
-        {runs.length} steps, all done
-        <ChevronRight size={14} aria-hidden />
-      </button>
-    );
-  return (
-    <ol className="trail">
-      {runs.map((r) => (
-        <Step key={r.id} r={r} />
-      ))}
-    </ol>
-  );
-}
-
-function Step({ r }: { r: ToolRun }) {
-  const [open, setOpen] = useState(false);
-  const soft = r.status === "not_possible" || r.status === "denied" || r.status === "cancelled";
-  const bad = r.status !== "ok" && r.status !== "running";
-  const can = !!r.message && r.message.length > 0;
-  return (
-    <motion.li className={`step step-${r.status === "ok" ? "ok" : r.status === "running" ? "run" : soft ? "soft" : "bad"}`} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.24, ease }}>
-      <button onClick={() => can && setOpen((o) => !o)} aria-expanded={can ? open : undefined} disabled={!can}>
-        <span className="step-mark" aria-hidden>
-          {r.status === "ok" ? <Check size={13} strokeWidth={2.4} /> : soft ? <Minus size={13} strokeWidth={2.4} /> : bad ? <X size={13} strokeWidth={2.4} /> : <i />}
-        </span>
-        <span className="step-name">{stepWords(r)}</span>
-        {r.target && <span className="step-target">{r.target}</span>}
-      </button>
-      {(open || bad) && r.message && <p>{plain(new Error(r.message.replace(/^(not possible|denied|failed|rejected args|unknown tool): /i, "")))}</p>}
-    </motion.li>
   );
 }
 
@@ -293,56 +252,30 @@ function Plan({ todos }: { todos: Todo[] }) {
   );
 }
 
-function useElapsed(since?: number): number {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    if (!since) return setN(0);
-    const tick = () => setN(Math.floor((Date.now() - since) / 1000));
-    tick();
-    const t = window.setInterval(tick, 1000);
-    return () => window.clearInterval(t);
-  }, [since]);
-  return n;
-}
-
-function Dock({ chat, current, mode, mood, empty, puff }: { chat: Chat; current: string; mode: Mode; mood: EchoMood; empty: boolean; puff: number; title?: string }) {
-  const act = useAct();
+function Dock({ chat, current, mode, empty, queue, drop }: { chat: Chat; current: string; mode: Mode; empty: boolean; queue: PermissionRequest[]; drop: (id: string) => void }) {
   const online = useOnline();
   const live = chat.live;
   const { hasModel } = chats.useChats();
   const jobs = (useJobs() ?? []).filter((j) => isOpen(j) && j.sessionId === current).slice(0, 3).reverse();
-  const secs = useElapsed(live?.startedAt);
-  const echo = useRef<HTMLSpanElement>(null);
-  const doing = live?.tools.filter((t) => t.status === "running").at(-1);
-  const says = !online ? "Offline" : live ? (doing ? `${stepWords(doing)}${doing.target ? ` ${doing.target}` : ""}` : live.text ? "Writing" : "Thinking") : hasModel === false ? (empty ? "Choose above, then we can talk" : "Choose a language model in Settings first") : mode === "plan" ? "Plan mode: I look things up and plan, but change nothing" : "Ready";
+  const says = !online ? "Jini is not running right now. You can write again once it is back" : hasModel === false && !empty ? "Choose a language model in Settings first" : "";
   // A finished plan stays up for the reply that finished it, then makes room.
-  const planned = chat.todos.some((t) => t.status !== "completed") || !!live || chat.lines.at(-1)?.tools.some((t) => t.tool === "todo_write");
+  const planned = chat.todos.some((t) => t.status !== "completed") || !!live || chat.lines.at(-1)?.items.some((t) => t.kind === "tool" && t.tool === "todo_write");
   return (
     <div className="dock">
-      {!empty && live && <Smoke from={echo} spot={SPOUT} mood={mood} puff={puff} lean={0.5} className="dock-smoke" />}
       <AnimatePresence initial={false}>
         {jobs.map((j, i) => (
           <JobCard key={j.id} job={j} folded={i > 0 || !!j.loose} />
         ))}
       </AnimatePresence>
       {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
-      <div className="dock-row">
-        {!empty && <Echo ref={echo} size={34} mood={mood} />}
-        <span className="dock-says" aria-live="polite">
-          {says}
-          {live && secs > 2 && <small aria-hidden>{secs}s</small>}
-        </span>
-        <SegmentedControl label="Mode" size="sm" value={mode} onChange={(m) => void act(() => chats.setMode(m as Mode))} isDisabled={!online || !!live}>
-          <SegmentedControlItem value="act" label="Act" />
-          <SegmentedControlItem value="plan" label="Plan" />
-        </SegmentedControl>
-      </div>
-      <Composer chat={chat} id={current} />
+      <Approval queue={queue} drop={drop} docked />
+      {says && <p className="dock-says" role="status">{says}</p>}
+      <Composer chat={chat} id={current} mode={mode} />
     </div>
   );
 }
 
-function Composer({ chat, id }: { chat: Chat; id: string }) {
+function Composer({ chat, id, mode }: { chat: Chat; id: string; mode: Mode }) {
   const act = useAct();
   const online = useOnline();
   const [text, put] = useState(() => chats.draft(id));
@@ -470,9 +403,29 @@ function Composer({ chat, id }: { chat: Chat; id: string }) {
           disabled={!online}
           autoFocus={chats.hasModel() !== false}
         />
-        {live && <IconButton label="Stop" tooltip="Stop (Esc)" icon={<Square size={13} fill="currentColor" />} onClick={() => void act(() => chats.stop())} />}
-        {(!live || text.trim()) && <IconButton label={live ? "Send after this" : "Send"} icon={<ArrowUp size={17} strokeWidth={2.2} />} variant={text.trim() ? "primary" : "secondary"} type="submit" isDisabled={!online || !text.trim()} />}
+        <div className="composer-bar">
+          <SegmentedControl label="Mode" size="sm" value={mode} onChange={(m) => void act(() => chats.setMode(m as Mode))} isDisabled={!online || live}>
+            <SegmentedControlItem value="act" label="Act" />
+            <SegmentedControlItem value="plan" label="Plan" />
+          </SegmentedControl>
+          <Model />
+          <span className="grow" />
+          {live && <IconButton label="Stop" tooltip="Stop (Esc)" icon={<Square size={12} fill="currentColor" />} onClick={() => void act(() => chats.stop())} />}
+          {(!live || text.trim()) && <IconButton label={live ? "Send after this" : "Send"} icon={<ArrowUp size={17} strokeWidth={2.2} />} variant={text.trim() ? "primary" : "secondary"} type="submit" isDisabled={!online || !text.trim()} />}
+        </div>
       </form>
     </div>
+  );
+}
+
+/** Which language model answers, and the way to change it. */
+function Model() {
+  const kinds = useRpc(() => client.providerKinds(), [], ["world.changed", "changed:settings"]);
+  const model = kinds.data?.active && kinds.data.kinds[kinds.data.active].model;
+  if (!model) return null;
+  return (
+    <button type="button" className="composer-model" title={`${model}. Click to change`} onClick={() => go("settings")}>
+      {modelName(model)}
+    </button>
   );
 }

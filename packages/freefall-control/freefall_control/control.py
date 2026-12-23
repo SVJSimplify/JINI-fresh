@@ -6,8 +6,9 @@ import threading
 import time
 
 from . import inputs
+from .pointer import Pointer
 from .reader import MAX_ITEMS, MAX_TEXTS, Item, Problem, Reader, short, tidy
-from .win32 import SW_SHOWNOACTIVATE, Win, bring_to_front, front_pid, is_elevated, match, pid_of, user32, windows
+from .win32 import SW_RESTORE, SW_SHOWNOACTIVATE, Win, bring_to_front, front_pid, is_elevated, match, pid_of, place, rect_of, title_of, user32, windows
 
 DOES = ("click", "double_click", "right_click", "type", "keys", "scroll", "wait")
 NEEDS_ITEM = ("click", "double_click", "right_click")
@@ -18,6 +19,7 @@ class Control:
         self.hidden = hidden_pids or set()
         self.reader = Reader()
         self.stop = threading.Event()
+        self.pointer = Pointer()
         self.seen: dict[int, list[Item]] = {}  # last look, per program
 
     # ------------------------------------------------------------- looking
@@ -174,6 +176,8 @@ class Control:
         wins = self._wins(app)
         pid = wins[0].pid
         items = self.seen.get(pid)
+        if items is None and all(s.get("on") in (None, "") for s in steps):
+            items = []  # keys and scrolling need no look first
         try:
             plan = self._plan(steps, items if items is not None else self._read(wins))
         except Problem:
@@ -181,10 +185,16 @@ class Control:
         return dict(app=wins[0].app, exe=wins[0].exe, pid=pid, title=wins[0].title,
                     steps=[dict(do=s["do"], name=i.name if i else str(s.get("on") or ""), role=i.role if i else "", text=s.get("text", ""), keys=s.get("keys", "")) for s, i in plan])
 
-    def act(self, pid: int, steps: list[dict], mouse: bool = True) -> dict:
+    def act(self, pid: int, steps: list[dict], mouse: bool = True, show: bool = True, quick: bool = False) -> dict:
+        """`show` lets the person follow: the app comes to the front and Jini's pointer goes to what is used.
+        `quick` skips the look afterwards, for plain commands nobody has to think about."""
         self.stop.clear()
         wins = self._wins(pid=pid)
-        before = self.seen.get(pid) or self._read(wins)
+        self.show = show and mouse and self.pointer.on
+        if self.show and front_pid() != pid and not is_elevated(pid):
+            bring_to_front(wins[0].hwnd, pid)
+        blind = quick and all(s.get("on") in (None, "") for s in steps)
+        before = self.seen.get(pid) or ([] if blind else self._read(wins))
         plan = self._plan(steps, before)
         old = {i.n: i.line() for i in before if i.n}
         old_text = {i.name for i in before if i.role == "text"}
@@ -200,7 +210,7 @@ class Control:
                         raise Problem(f'"{s["on"]}" only appeared as {item.line()}. Look again and use its number')
                 done.append(self._step(wins, pid, s, item, mouse))
                 if k < len(plan):
-                    time.sleep(0.15)
+                    time.sleep(0.05 if self.show else 0.12)
             except (Problem, inputs.Blocked, ValueError) as e:
                 problem = f"Step {k} did not happen: {e}"
                 break
@@ -208,8 +218,11 @@ class Control:
                 problem = f"Step {k} failed: the app did not answer ({e.hresult & 0xFFFFFFFF:#x})"
                 break
         head = dict(done=done, problem=problem)
-        # Apps answer in their own time. Look again for a moment before saying nothing happened.
-        for pause in (0.35, 0.5, 0.8) if done else (0.05,):
+        if quick and done and not problem:
+            self.seen.pop(pid, None)  # what was known about it is out of date now
+            return {**head, "closed": False, "changed": True, "text": ""}
+        # Apps answer in their own time. Look soon, and again for a moment before saying nothing happened.
+        for pause in (0.12, 0.2, 0.35, 0.5, 0.6) if done else (0.05,):
             time.sleep(pause)
             try:
                 wins = self._wins(pid=pid)
@@ -250,6 +263,13 @@ class Control:
         what = it.line() if it else ""
         if it and it.role != "words":
             r.check(it)
+        shown = getattr(self, "show", False)
+        if shown and it and do != "wait" and it.rect[2] > 0 and self._on_screen(*it.middle):
+            self.pointer.go(*it.middle, self._check_stop)
+
+        def pressed() -> None:
+            if shown:
+                self.pointer.press()
 
         def by_hand(why: str) -> None:
             if not mouse:
@@ -265,7 +285,9 @@ class Control:
 
         if do == "click":
             if it.role in ("field", "document") and r.focus(it):
+                pressed()
                 return f"put the cursor in {what}"
+            pressed()
             if it.role != "words" and r.press(it):
                 return f"pressed {what}"
         if do == "double_click" and it.role != "words" and not mouse and r.default_action(it):
@@ -280,6 +302,8 @@ class Control:
             return f"{ {'click': 'clicked', 'double_click': 'double-clicked', 'right_click': 'right-clicked'}[do] } {what}"
 
         if do == "scroll":
+            if shown and not it:
+                self._to_middle(wins)
             way = s.get("direction") or "down"
             pages = min(20, max(1, int(s.get("pages") or 1)))
             if not it or it.role != "words":
@@ -290,9 +314,10 @@ class Control:
                 raise Problem(f"this app cannot scroll {way}")
             by_hand("scrolling here")
             items = [it] if it else sorted((i for i in self.seen.get(pid, []) if i.role in ("document", "item", "words", "text")), key=lambda i: -(i.rect[2] * i.rect[3]))
-            if not items:
+            area = rect_of(wins[0].hwnd)
+            if not items and not area:
                 raise Problem("I cannot tell where to scroll")
-            x, y = items[0].middle
+            x, y = items[0].middle if items else (area[0] + area[2] // 2, area[1] + area[3] // 2)
             self._under(x, y, pid)
             inputs.wheel(x, y, (4 if way == "up" else -4) * pages)
             return f"scrolled {way}"
@@ -344,6 +369,66 @@ class Control:
                 inputs.press(["ctrl", "end"])
             inputs.type_text(text, check)
         return f'typed "{short(text, 80)}"' + (f" in {what}" if it else "")
+
+    @staticmethod
+    def _on_screen(x: int, y: int) -> bool:
+        left, top, w, h = (user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+        return left <= x < left + w and top <= y < top + h
+
+    def _to_middle(self, wins: list[Win]) -> None:
+        r = rect_of(wins[0].hwnd)
+        if r and self._on_screen(r[0] + r[2] // 2, r[1] + r[3] // 2):
+            self.pointer.go(r[0] + r[2] // 2, r[1] + r[3] // 2, self._check_stop)
+
+    # ------------------------------------------------------------- windows
+
+    def window(self, app: str = "", do: str = "front", pid: int = 0) -> dict:
+        """Bring an app to the front, put it away, or give it a place on the screen."""
+        self.stop.clear()
+        if do == "desktop":
+            for w in windows(self.hidden):
+                if not w.minimized:
+                    user32.ShowWindow(w.hwnd, 6)
+            return dict(app="", title="", did="showed the desktop")
+        if do == "back":
+            # The one that was in front before. Minimized ones were put away on purpose.
+            open_now = [w for w in windows(self.hidden) if not w.minimized]
+            front = front_pid()
+            other = [w for w in open_now if w.pid != front] if any(w.pid == front for w in open_now) else open_now
+            if not other:
+                raise Problem("there is no other open app to go back to")
+            wins, do = [other[0]], "front"
+        elif app or pid:
+            wins = self._wins(app, pid)
+        else:
+            wins = [w for w in windows(self.hidden) if not w.minimized][:1]
+            if not wins:
+                raise Problem("no app is in front")
+        w = wins[0]
+        if is_elevated(w.pid):
+            raise Problem(f"{w.app} runs as administrator, so Windows does not let me move it")
+        if do == "minimize":
+            user32.ShowWindow(w.hwnd, 6)
+            return dict(app=w.app, title=w.title, did="minimized")
+        if do == "close":
+            user32.PostMessageW(w.hwnd, 0x0010, 0, 0)
+            for _ in range(25):
+                time.sleep(0.1)
+                if not user32.IsWindow(w.hwnd) or not user32.IsWindowVisible(w.hwnd):
+                    return dict(app=w.app, title=w.title, did="closed")
+            raise Problem(f"{w.app} did not close. It may be asking whether to save. Look at it with look_at_app")
+        if not bring_to_front(w.hwnd, w.pid, exact=True):
+            raise Problem("Windows would not bring the app to the front")
+        if do == "maximize":
+            user32.ShowWindow(w.hwnd, 3)
+        elif do == "restore":
+            user32.ShowWindow(w.hwnd, SW_RESTORE)
+        elif do in ("left", "right", "top", "bottom", "full"):
+            place(w.hwnd, do)
+        elif do != "front":
+            raise Problem(f"I cannot do \"{do}\" with a window")
+        time.sleep(0.12)
+        return dict(app=w.app, title=title_of(w.hwnd) or w.title, did={"front": "in front", "maximize": "maximized", "restore": "back to its size"}.get(do, f"on the {do}" if do != "full" else "over the whole screen"))
 
     @staticmethod
     def _under(x: int, y: int, pid: int) -> None:
