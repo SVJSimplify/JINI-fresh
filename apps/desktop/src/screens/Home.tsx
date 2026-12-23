@@ -264,7 +264,7 @@ function Dock({ chat, current, mode, empty, queue, drop }: { chat: Chat; current
     <div className="dock">
       <AnimatePresence initial={false}>
         {jobs.map((j, i) => (
-          <JobCard key={j.id} job={j} folded={i > 0 || !!j.loose} />
+          <JobCard key={j.id} job={j} folded={i > 0} />
         ))}
       </AnimatePresence>
       {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
@@ -425,7 +425,7 @@ function Model() {
   if (!model) return null;
   return (
     <button type="button" className="composer-model" title={`${model}. Click to change`} onClick={() => go("settings")}>
-      {modelName(model)}
+      {/^free$/i.test(modelName(model)) ? "Free model" : modelName(model)}
     </button>
   );
 }

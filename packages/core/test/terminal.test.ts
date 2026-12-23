@@ -34,6 +34,9 @@ describe('what a command is', () => {
     expect(keys('npm install express')).toEqual(['npm install']);
     expect(keys('git add . && git commit -m "x; y" && git status')).toEqual(['git add', 'git commit']);
     expect(keys('mkdir photos')).toEqual(['mkdir']);
+    expect(keys('mkdir $env:TEMP\\a')).toEqual(['mkdir']);
+    expect(keys('$env:EVIL x')).toEqual(['= $env:EVIL x']);
+    expect(keys('mkdir a > b.txt')).toEqual(['= mkdir a > b.txt']);
     expect(keys('python app.py')).toEqual(['= python app.py']);
     expect(keys('Remove-Item dist -Recurse')).toEqual(['= Remove-Item dist -Recurse']);
     expect(keys('.\\npm install')).toEqual(['= .\\npm install']);

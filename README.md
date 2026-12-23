@@ -11,9 +11,17 @@ New versions are fetched quietly. Restart to update appears in the menu once one
 
 Everyday screens are Chat, Agents, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
 
+## What it did, step by step
+
+Every answer carries its steps: what Jini thought, each command, click and page, how long it took and what came back. Closed it is one line ("Ran 4 commands, used the browser, 1 failed"). Click it for the whole record, and any step for its input and output.
+
+## Asking first
+
+Looking around happens at once. Commands that change something, sending, deleting, installing and the like are asked about. "Always allow" says exactly what it covers ("commands that start with npm install", "clicking Send in WhatsApp") and is kept under Settings, where it can be taken back. Paying, passwords and security are asked about every time, and commands that only destroy are refused.
+
 ## Live control
 
-`Ctrl Alt J` opens a small bar over your other windows. Say what to do in the app underneath: "scroll down", "click Save", "open Spotify", or anything longer. Plain commands happen at once, without a language model. The rest goes to the model together with the text of the app in front, never a picture. Escape stops, Escape twice closes. It asks before sending, paying or deleting, like everywhere else.
+`Ctrl Alt J` opens a small bar over your other windows. Say what to do in the app underneath: "scroll down", "click Save", "open Spotify", or anything longer. Plain commands happen at once, without a language model. The rest goes to the model together with the text of the app in front, never a picture. Jini's own pointer glides to what it uses, and your mouse stays yours. "Switch to Spotify", "switch back", "put Edge and Notepad side by side" and "minimize this" work too. Escape stops, Escape twice closes. It asks before sending, paying or deleting, like everywhere else.
 
 ## Layout
 

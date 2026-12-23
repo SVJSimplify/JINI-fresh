@@ -343,7 +343,7 @@ export class Jini extends EventEmitter {
       if (at) run.steps.forEach((s, i) => this.jobs.tool(at.job, at.step, { key: `${run.id}:${i}`, tool: s.tool ?? s.what, args: s.args, status: s.status, note: s.what === s.tool ? s.note : [s.what, s.note].filter(Boolean).join('. ') }));
     };
     if (this.ownsStore) this.tidyAfterRestart();
-    if (opts.background) this.bg = { detachMs: 8000, quietMs: 1500, planMs: 4000, ...(typeof opts.background === 'object' ? opts.background : {}) };
+    if (opts.background) this.bg = { detachMs: 20000, quietMs: 1500, planMs: 4000, ...(typeof opts.background === 'object' ? opts.background : {}) };
     this.site = new Worksite(this.host());
     this.jobs = new Jobs(this.store.db, this.site, (t) => planFilter()(t) && !ON_SCREEN.has(t));
     this.jobs.onChange = (job) => this.emitEvent({ type: 'job.updated', job });
@@ -1504,9 +1504,11 @@ export class Jini extends EventEmitter {
         if (!this.bg || !session || fromAutomation) return await body;
         // Work that takes long goes on by itself, and the chat is free again.
         const t = { timer: undefined as NodeJS.Timeout | undefined };
-        const since = Date.now();
+        let since = Date.now();
         const long = new Promise<'long'>((yes) => {
           t.timer = setInterval(() => {
+            // Waiting for the user's OK is not work that takes long.
+            if (this.broker.waiting('jini').length) since = Date.now();
             if (Date.now() - since >= this.bg!.detachMs && parts.some((p) => p.type === 'tool' && !QUICK.has(p.tool)) && !turn.reply.trim() && !signal.aborted) yes('long');
           }, Math.min(500, this.bg!.detachMs));
         });

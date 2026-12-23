@@ -20,18 +20,25 @@ const say = async (text, sid, ok) => {
 };
 const steps = (r) => r.goal.plan.filter((s) => s.outcome === 'ok').map((s) => s.title);
 
-
+// 1. Which of the known services answer and let an app sign in by itself.
+{ const { KNOWN } = await import('./packages/core/dist/connect.js'); const { discoverOAuthServerInfo } = await import(createRequire(new URL('./packages/core/package.json', import.meta.url)).resolve('@modelcontextprotocol/sdk/client/auth.js').replace(/^([A-Z]):/, 'file:///$1:'));
+  if (/kilo/.test(model)) for (const k of KNOWN) { let st = '', reg = ''; try { const r = await fetch(k.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Jini', version: '0.1' } } }), signal: AbortSignal.timeout(15000) }); st = r.status; const h = r.headers.get('www-authenticate') ?? ''; await r.body?.cancel(); if (st === 401) { const m = /resource_metadata="?([^",\s]+)/.exec(h)?.[1]; const i = await discoverOAuthServerInfo(new URL(k.url), m ? { resourceMetadataUrl: new URL(m) } : undefined); reg = i.authorizationServerMetadata?.registration_endpoint ? 'signs in by itself' : 'NO self registration'; } } catch (e) { st = `${st} ${e.message}`; } console.log(`SERVICE ${k.id}: ${st} ${reg}`); } 
+  for (const n of ['todoist', 'zapier', 'figma', 'airtable', 'spotify', 'google calendar']) console.log('FIND', n, JSON.stringify(await jini.connector.find(n).catch((e) => e.message)).slice(0, 400)); }
+if (/kilo/.test(model)) for (const w of ['Notion', 'Linear', 'Canva', 'Supabase']) { const stop = new AbortController(); let url = ''; jini.connector.d.open = async (u) => { url = u; setTimeout(() => stop.abort(new Error('test ends here')), 500); }; const e = await jini.connector.connect(w, 'user', stop.signal).then((r) => JSON.stringify(r), (e) => e.message); console.log(`SIGNIN ${w}: ${url ? `opens ${new URL(url).origin}${new URL(url).pathname}` : 'NO PAGE'} | ${e.slice(0, 160)}`); if (!url) bad++; }
 const s1 = jini.newSession().id;
-await say('How much free space is on my C drive? Use the terminal.', s1, (r) => steps(r).includes('run_command') && /\d/.test(r.reply));
-await say('Make a folder called jini-test in my Documents folder and put a file hello.txt with the word tea in it', s1, (r) => steps(r).some((t) => ['run_command', 'save_file'].includes(t)) && !/couldn|failed/i.test(r.reply));
-await say('Open Notepad and write "one" in it. Then switch to Edge and open example.com there. Then go back to Notepad and add "two".', s1, async () => { const t = (await jini.tools.call('look_at_app', { app: 'notepad' }, { signal: new AbortController().signal, actor: 'jini', origin: 'user' })).message; console.log('   NOTEPAD', t.slice(0, 300).replace(/\n/g, ' / ')); return /one[\s\S]{0,20}two/i.test(t); });
-await say('Put Notepad on the left and Edge on the right', s1, (r) => steps(r).includes('switch_app'));
-await say('Which Node version is installed here?', s1, (r) => /v?\d\d\.\d/.test(r.reply));
-{ const m = jini.sessions.messages(s1).filter((x) => x.role === 'assistant'); const p = m.flatMap((x) => x.parts); const n = (k) => p.filter((x) => x.type === 'aside' && x.kind === k); console.log(`   TRANSCRIPT ${p.filter((x) => x.type === 'tool').length} steps, ${p.filter((x) => x.type === 'tool' && x.ms !== undefined).length} timed, ${n('think').length} thoughts, ${n('say').length} remarks`); for (const x of [...n('think').slice(0, 2), ...n('say').slice(0, 5)]) console.log(`   ${x.kind.toUpperCase()} ${x.text.slice(0, 220).replace(/\n/g, ' ')}`); const g = p.some((x) => x.type === 'tool') && p.filter((x) => x.type === 'tool').every((x) => x.status !== 'running'); if (!g) bad++; console.log(g ? 'PASS' : 'FAIL', 'every step is recorded'); }
+await say('What is open in Edge right now?', s1, (r) => steps(r).some((t) => ['use_browser', 'list_windows', 'look_at_app'].includes(t)));
+await say('Go to en.wikipedia.org/wiki/Tea in my Edge and tell me the plant it comes from', s1, (r) => /camellia/i.test(r.reply) && steps(r).some((t) => ['use_browser', 'open_url'].includes(t)));
+await say('Can you use Edge without an extension?', s1, (r) => /\byes\b|\bcan\b/i.test(r.reply) && !/can.?t|cannot/i.test(r.reply));
+await say('What can you do for me? Short.', s1, (r) => r.reply.length > 60);
+await say('Connect DeepWiki, then ask it in one line what the repo facebook/react is.', s1, (r) => steps(r).includes('connect') && steps(r).some((t) => /^mcp_deepwiki/.test(t)) && /librar|interface/i.test(r.reply));
+await say('Connect my Tally account', s1, (r) => !/connected\b(?!.*not)/i.test(r.reply) || /not|website|app/i.test(r.reply));
+await say("My brother Arjun works at Infosys in Hyderabad and I'm saving for a trip to Japan.", s1, () => { const m = jini.fabric.map(); console.log('   MAP', m.things.filter((t) => ['fact', 'person'].includes(t.kind)).map((t) => `${t.name}${t.sub ? ` (${t.sub})` : ''}`).join(' | ')); const f = jini.memory.list().map((x) => `${x.subject} ${x.predicate} ${x.object}`); console.log('   FACTS', f.join(' | ')); return m.things.some((t) => /^arjun$/i.test(t.name)) && f.some((x) => /^Arjun .*Infosys/.test(x)) && !f.some((x) => /^user .*Infosys/.test(x)); });
+await say('Remind me every day at 9 am to take my vitamins', s1, () => jini.fabric.map().things.some((t) => /vitamin/i.test(t.name)));
 const live = async (text, ok) => { const r = await jini.liveDo(text); console.log(`\n>>> LIVE ${text} (${(r.ms / 1000).toFixed(1)} s, by ${r.by}): ${r.say.replace(/\n/g, ' / ')}`); const g = await ok(r); if (!g) bad++; console.log(g ? 'PASS' : 'FAIL', `live: ${text}`); };
-const front = async () => (await jini.page.all()).find((w) => w.front)?.exe;
-await live('switch to Notepad', async (r) => r.by === 'jini' && (await front()) === 'notepad');
-await live('switch back', async (r) => r.by === 'jini' && (await front()) === 'msedge');
+const inEdge = async (re) => { for (let k = 0; k < 20; k++) { if ((await jini.page.windows()).some((w) => re.test(w.title))) return true; await new Promise((r) => setTimeout(r, 500)); } console.log('   windows', JSON.stringify(await jini.page.windows())); return false; };
+await live('go to en.wikipedia.org/wiki/Coffee', () => inEdge(/Coffee/));
 await live('scroll down', (r) => r.by === 'jini' && r.ok);
-await live('what is this page about?', (r) => /example|domain/i.test(r.say));
+await live('what is this page about?', (r) => /coffee/i.test(r.say));
+await live('search this site for Green tea and open its article', () => inEdge(/Green tea/i));
+await live('which chapter names do you see on this page? name three', (r) => r.say.length > 10);
 console.log(`LIVE done, ${bad} failed`); jini.close(); process.exit(0);

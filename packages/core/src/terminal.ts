@@ -87,6 +87,9 @@ const VERSION_ONLY = /^(-v|-V|--version|version)$/;
 /** Hidden ways to run or reach something else: `$( )`, `@( )`, back ticks, redirects, other PCs, secrets in the environment. */
 const NOT_PLAIN = /\$\(|@\(|[<>]|`|\\\\[^\s\\]|\benv:|%\w+%|\$\{|::|\bfilesystem::/i;
 
+/** Of those, what can run something else or write a file. A path such as $env:TEMP does neither. */
+const RUNS_MORE = /\$\(|@\(|>|`|\$\{|::/;
+
 /** `{ $_.Length -gt 1MB }` compares. Anything that calls something does not pass. */
 const plainBlock = (b: string) => /^\{\s*\$_[\w\s$.:'"*%/+,-]*\}$/.test(b) && !/[a-z]{2,}-[a-z]{3,}/i.test(b);
 
@@ -141,13 +144,13 @@ export function commandScopes(command: string, shell: Shell = 'powershell'): Sco
   const all = pieces(command, shell);
   const whole = [{ key: `= ${command.trim()}`, label: `exactly “${command.trim().slice(0, 80)}”` }];
   // With hidden parts, only the very same command counts as the same.
-  if (!all?.length || NOT_PLAIN.test(command)) return whole;
+  if (!all?.length || RUNS_MORE.test(command)) return whole;
   const out = new Map<string, Scope>();
   for (const p of all) {
     if (onlyShows(p, shell)) continue;
     const [first, second] = words(p);
     const name = program(first);
-    if (EXACT.test(name) || /[\\/]/.test(first ?? '') || /[{}()]/.test(p)) out.set(`= ${p}`, { key: `= ${p}`, label: `exactly “${p.slice(0, 80)}”` });
+    if (EXACT.test(name) || /[\\/$%]/.test(first ?? '') || /[{}()]/.test(p)) out.set(`= ${p}`, { key: `= ${p}`, label: `exactly “${p.slice(0, 80)}”` });
     else {
       const start = TWO_WORDS.test(name) && second && !second.startsWith('-') ? `${name} ${second.toLowerCase()}` : name;
       out.set(start, { key: start, label: `commands that start with “${start}”` });
