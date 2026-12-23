@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PermissionBroker } from '../src/permissions.js';
 import { Store } from '../src/store.js';
-import { carefulWhy, chained, commandScopes, onlyShows, pieces, refused, Terminal } from '../src/terminal.js';
+import { carefulWhy, chained, commandScopes, linuxHabit, onlyShows, pieces, refused, Terminal } from '../src/terminal.js';
 import type { PermissionRequest } from '../src/contracts.js';
 
 describe('what a command is', () => {
@@ -13,6 +13,17 @@ describe('what a command is', () => {
   it.each([
     'npm install', 'git push', 'git branch -D main', 'git branch new', 'git log --output=x.txt', 'del a.txt', 'dir > list.txt', 'echo $(Remove-Item x)', 'echo hi; Remove-Item x', 'ls | ForEach-Object { Remove-Item $_ }', 'Get-Process | Where-Object { Remove-Item x }', 'Get-Process | Where-Object { $_.Kill() }', 'Get-Content notes.txt', 'type notes.txt', 'echo $env:API', '.\\dir.exe', 'C:\\x\\whoami.exe', 'ipconfig /release', 'python -c "print(1)"', 'evil.ps1 --version', 'dir \\\\server\\share', 'echo `whoami`', 'echo "$(Remove-Item x)"', '& dir', 'echo "unfinished', 'Get-Help x & calc'
   ])('asks about: %s', (c) => expect(onlyShows(c)).toBe(false));
+
+  it('notices Linux commands that PowerShell cannot run', () => {
+    for (const c of ['ls -la "$HOME/Documents" 2>/dev/null', 'ls -la', 'dir | head -50', 'npm test || echo no', 'cat a.txt | grep x']) expect(linuxHabit(c), c).toBe(true);
+    for (const c of ['ls', 'ls -r', 'Get-ChildItem -Force', 'git log --oneline', 'echo "a || b | head"', 'npm ci && npm test', 'ls | Select-Object -First 5']) expect(linuxHabit(c), c).toBe(false);
+  });
+
+  it('knows ordinary places, and nothing else from the environment', () => {
+    expect(onlyShows('Get-ChildItem -Path "$env:USERPROFILE\\Documents" -Recurse -Filter "*x*" -ErrorAction SilentlyContinue | Select-Object Name')).toBe(true);
+    expect(onlyShows('dir %USERPROFILE%\\Documents', 'cmd')).toBe(true);
+    for (const c of ['echo $env:OPENAI_KEY', '$env:TEMP\\a.exe', '$env:USERNAME', 'del $env:TEMP\\a', 'dir env:', 'ls $env:TEMP > a', '$env:TEMP = 1']) expect(onlyShows(c), c).toBe(false);
+  });
 
   it('sending errors nowhere is not writing a file', () => {
     expect(onlyShows('ls Documents\\Jini\\ 2>&1')).toBe(true);

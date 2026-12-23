@@ -185,5 +185,8 @@ describe('files', () => {
     for (const p of [join(home, '.ssh', 'id_rsa'), 'innocent/id_rsa', join(home, 'project', '.env'), '/etc/shadow.pem', join(home, 'AppData', 'x.txt')]) expect((await call('read_file', { path: p })).status, p).toBe('not_possible');
     expect((await call('save_file', { name: 'run.bat', text: 'x' })).status).toBe('not_possible');
     expect((await call('read_file', { path: 'Goa  trip .md' })).data).toBe('hi');
+    const before = asked.length;
+    expect((await call('read_file', { path: join(home, 'Documents', 'Jini') + '/' })).message).toContain('Goa  trip .md');
+    expect(asked.length).toBe(before);
   });
 });
