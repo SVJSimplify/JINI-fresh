@@ -14,6 +14,16 @@ describe('what a command is', () => {
     'npm install', 'git push', 'git branch -D main', 'git branch new', 'git log --output=x.txt', 'del a.txt', 'dir > list.txt', 'echo $(Remove-Item x)', 'echo hi; Remove-Item x', 'ls | ForEach-Object { Remove-Item $_ }', 'Get-Process | Where-Object { Remove-Item x }', 'Get-Process | Where-Object { $_.Kill() }', 'Get-Content notes.txt', 'type notes.txt', 'echo $env:API', '.\\dir.exe', 'C:\\x\\whoami.exe', 'ipconfig /release', 'python -c "print(1)"', 'evil.ps1 --version', 'dir \\\\server\\share', 'echo `whoami`', 'echo "$(Remove-Item x)"', '& dir', 'echo "unfinished', 'Get-Help x & calc'
   ])('asks about: %s', (c) => expect(onlyShows(c)).toBe(false));
 
+  it('sending errors nowhere is not writing a file', () => {
+    expect(onlyShows('ls Documents\\Jini\\ 2>&1')).toBe(true);
+    expect(onlyShows('Get-ChildItem C:\\x 2>$null | Select-Object Name')).toBe(true);
+    expect(onlyShows('dir x 2>nul', 'cmd')).toBe(true);
+    expect(onlyShows('ls x 2>/dev/null', 'bash')).toBe(true);
+    for (const c of ['ls 2>errors.txt', 'ls > $null.txt', 'ls 2>$nullx', 'Remove-Item x 2>&1', 'ls 2>&1 > a.txt', 'ls 2>&1; del x', 'ls 2>nul']) expect(onlyShows(c), c).toBe(false);
+    expect(commandScopes('npm install x 2>&1').map((s) => s.key)).toEqual(['npm install']);
+    expect(commandScopes('python -c "a 2>&1 b"').map((s) => s.key)[0]).toContain('2>&1');
+  });
+
   it('knows files that get printed in the other shells', () => {
     expect(onlyShows('sort secret.txt', 'cmd')).toBe(false);
     expect(onlyShows('find "x" secret.txt', 'cmd')).toBe(false);
