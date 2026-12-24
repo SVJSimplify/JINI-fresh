@@ -24,9 +24,11 @@ export interface Step {
   state: StepState;
   result?: string;
   /** What was really done for it. */
-  tools: { key?: string; tool: string; args?: unknown; status: string; note?: string; startedAt?: number; ms?: number; /** All it answered, shortened. */ out?: string }[];
+  tools: { key?: string; tool: string; /** What it is, in the words of the program that does it. */ title?: string; args?: unknown; status: string; note?: string; startedAt?: number; ms?: number; /** All it answered, shortened. */ out?: string }[];
   /** What was thought and said on the way. */
   asides?: Aside[];
+  startedAt?: number;
+  endedAt?: number;
   /** It failed, and another way was planned for it. */
   replaced?: boolean;
   /** The last step looks whether the goal was really met. */

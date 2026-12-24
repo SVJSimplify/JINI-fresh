@@ -35,7 +35,13 @@ Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named part
 
 **Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, palms together to make it whole, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. More light makes it quicker: webcams slow down in the dark. A sign shows while the camera is on.
 
+**Point and talk.** Rest the mouse on a part, press it, or point with your first finger, and say "what is this?", "make this red", "bigger", "take it out" or "undo". Those happen at once, without a language model. Anything else goes to the model, which knows what you point at. The wave button in the workshop starts a conversation without leaving it.
+
 What is built from parts costs nothing beyond your language model. For animals, faces and other soft shapes you can connect [Tripo](https://developers.tripo3d.com/en/keys) with your own key under Models. Each one uses credits there, so Jini asks first. `.glb` files open too.
+
+## Missions
+
+Give one bigger goal, and Jini divides it among Claude Code, Codex, your own agents and itself. When more than one of them has a part, the main screen shows all of them around the ring: what each does right now, who waits for whom, how long it takes, and the answer at the end. Parts that do not need each other are done at the same time. Back to the chat puts it away, Watch it on the card brings it back.
 
 ## One terminal for both
 

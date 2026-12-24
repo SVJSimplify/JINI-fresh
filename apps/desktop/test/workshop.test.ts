@@ -60,6 +60,20 @@ describe("hands", () => {
     expect(sum("rotate")).toBeGreaterThan(1);
     expect(Math.abs(sum("rotate", 2))).toBeLessThan(0.05);
   });
+  it("the first finger alone points, and it points with its tip", () => {
+    const { film, did } = stage();
+    const point = () => {
+      const h = hand("Right", 0.4, 0.5, false, true);
+      [5, 6, 7, 8].forEach((i, k) => (h.points[i] = { x: 0.355, y: 0.5 - k * 0.05 }));
+      return h;
+    };
+    const last = film(25, () => [point()]);
+    expect(last.doing).toBe("point");
+    expect(did.at(-1)![0]).toBe("hover");
+    // Where the tip is, not the middle of the hand.
+    expect(last.hands[0]!.y).toBeLessThan(0.36);
+    expect(film(25, () => [hand("Right", 0.4, 0.5, false, true)]).doing).not.toBe("point");
+  });
   it("does not turn when the hand closes, only when it moves", () => {
     const { film, sum } = stage();
     film(10, () => [hand("Right", 0.5, 0.5)]);

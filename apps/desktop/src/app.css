@@ -600,6 +600,69 @@ dialog::backdrop { background: var(--veil); backdrop-filter: var(--mist); }
 @media (max-width: 1160px) { .hud { grid-template-columns: minmax(150px, 1fr) minmax(0, 420px) minmax(150px, 1fr); padding-inline: 22px; } }
 @media (max-width: 900px) { .hud { grid-template-columns: minmax(0, 1fr); } .hud-mid, .hud-says { grid-column: 1; } .hud-side { display: none; } }
 
+/* ---------- a mission: one goal, and everybody who works on it ---------- */
+.mission { position: relative; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 6px; padding: 4px 32px 14px; container: mission / inline-size; }
+.mission header { display: grid; justify-items: center; gap: 7px; text-align: center; }
+.mission h1 { max-width: 46ch; font: 400 28px/1.22 var(--serif); letter-spacing: -0.015em; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mission header p { display: flex; gap: 12px; color: var(--color-text-secondary); font-size: 14px; }
+.mission header p > span { color: var(--color-text-accent); }
+.mission header p > .mission-warn { color: var(--color-text-warning); }
+.mission-failed header p > span, .mission-stopped header p > span { color: var(--color-text-secondary); }
+.mission time { font-variant-numeric: tabular-nums; color: var(--quiet); }
+.mission-floor { --beams: 1; position: relative; min-height: 0; display: grid; grid-template-columns: minmax(200px, 290px) minmax(0, 1fr) minmax(200px, 290px); align-items: center; }
+.mission-mid { grid-column: 2; min-height: 0; height: 100%; display: grid; place-items: center; container-type: size; }
+.mission-orb { position: relative; display: grid; place-content: center; width: min(100cqh, 100cqw - 90px, 440px); aspect-ratio: 1; }
+.mission-orb canvas, .mission-orb .orb-flat, .mission-arc { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mission-orb .echo { position: relative; }
+.mission-arc { rotate: -90deg; fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.mission-arc circle:first-child { stroke: color-mix(in srgb, var(--ink) 9%, transparent); }
+.mission-arc circle:last-child { stroke: var(--flame); filter: drop-shadow(0 0 3px color-mix(in srgb, var(--flame) 70%, transparent)); transition: stroke-dasharray calc(1100ms / var(--pace)) var(--ease), opacity 300ms; }
+.mission-arc-over { animation: mission-over calc(1.5s / var(--pace)) var(--ease); }
+@keyframes mission-over { 30% { scale: 1.09; } }
+.mission-side { position: relative; z-index: 1; display: grid; gap: 14px; align-content: center; min-width: 0; max-height: 100%; }
+.mission-left { grid-column: 1; }
+.mission-right { grid-column: 3; }
+.hand { position: relative; display: grid; gap: 7px; padding: 14px 16px 15px 14px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: calc(16px * var(--round)); background: color-mix(in srgb, var(--ink) 3.2%, var(--ground)); transition: border-color calc(500ms / var(--pace)), background-color calc(500ms / var(--pace)), box-shadow calc(500ms / var(--pace)); }
+.hand-top { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.hand b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.hand time { font-size: 13px; }
+.hand p { font-size: 14px; line-height: 20px; color: var(--color-text-primary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hand small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--quiet); }
+.hand-works { border-color: color-mix(in srgb, var(--flame) 48%, transparent); background: color-mix(in srgb, var(--flame) 6%, var(--ground)); box-shadow: 0 0 34px -10px color-mix(in srgb, var(--flame) 42%, transparent); }
+.hand-works small { color: color-mix(in srgb, var(--flame) 42%, var(--color-text-secondary)); }
+.hand-waits p, .hand-waits b { color: var(--color-text-secondary); }
+.hand-ok { color: var(--color-text-accent); }
+.hand-bad { color: var(--color-text-warning); }
+.hand-ticks { display: flex; gap: 5px; margin-top: 3px; }
+.hand-ticks i { flex: 1; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--ink) 13%, transparent); transition: background-color 400ms; }
+.hand-ticks .tick-done { background: var(--flame); }
+.hand-ticks .tick-doing { background: var(--flame); animation: tick calc(1.3s / var(--pace)) ease-in-out infinite alternate; }
+.hand-ticks .tick-failed { background: var(--color-text-warning); }
+@keyframes tick { to { opacity: 0.28; } }
+.beams { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; }
+.beam path:first-child { stroke: color-mix(in srgb, var(--ink) 11%, transparent); stroke-width: 1; transition: stroke 600ms; }
+.beam path:last-child { stroke: var(--flame); stroke-width: 2; opacity: 0; stroke-dasharray: 9 41; filter: drop-shadow(0 0 5px var(--flame)); transition: opacity 500ms; }
+.beam-works path:first-child { stroke: color-mix(in srgb, var(--flame) 38%, transparent); }
+.beam-works path:last-child { opacity: 1; animation: beam calc(2.1s / var(--pace)) linear infinite; }
+.beam-done path:first-child { stroke: color-mix(in srgb, var(--flame) 55%, transparent); }
+.beam-failed path:first-child { stroke: color-mix(in srgb, var(--color-text-warning) 45%, transparent); }
+@keyframes beam { from { stroke-dashoffset: 50; } to { stroke-dashoffset: 0; } }
+.mission-says { justify-self: center; max-width: min(620px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: 14px; }
+.mission-end { justify-self: center; box-sizing: border-box; width: min(680px, 100%); max-height: 24vh; overflow-y: auto; display: grid; gap: 8px; padding: 14px 18px; border-radius: calc(16px * var(--round)); border: 1px solid color-mix(in srgb, var(--flame) 26%, transparent); background: color-mix(in srgb, var(--flame) 4%, var(--ground)); }
+.mission-end small { color: var(--quiet); font-size: 13px; }
+.mission footer { display: flex; justify-content: center; gap: 22px; padding-top: 4px; }
+.mission footer button { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; border: 0; border-radius: calc(8px * var(--round)); background: none; color: var(--color-text-secondary); font: inherit; font-size: 14px; cursor: pointer; transition: color var(--quick) var(--ease); }
+.mission footer button:hover { color: var(--color-text-primary); }
+.mission footer button:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; }
+/* The picture of the finished work gets smaller, the answer is what counts. */
+@media (max-height: 760px) { .mission h1 { font-size: 23px; -webkit-line-clamp: 1; } .mission-side { gap: 9px; } .hand { padding-block: 10px 11px; gap: 4px; } .hand p { -webkit-line-clamp: 1; } }
+@container mission (max-width: 860px) { .mission-floor { --beams: 0; grid-template: minmax(0, 1fr) auto / 1fr 1fr; gap: 12px; } .mission-mid { grid-column: 1 / -1; grid-row: 1; } .mission-side { grid-row: 2; align-content: start; } .mission-left { grid-column: 1; } .mission-right { grid-column: 2; } .mission-orb .echo { scale: 0.7; } .hand p { -webkit-line-clamp: 1; } .mission-waiting .mission-mid, .mission-waiting .hand small, .mission-over .mission-mid, .mission-over .hand p, .mission-over .hand small, .mission-over .hand-ticks { display: none; } .mission-over .hand { padding-block: 8px; } .mission-over .mission-floor { align-content: center; } }
+@container (max-height: 190px) { .mission-orb .echo { scale: 0.5; } }
+/* The steps stand around the ring already, so the card below only asks. */
+.home-mission .dock .job :is(ol, .job-watch, .plan-bar), .home-mission .dock:has(.ask-card) .job { display: none; }
+.home-mission:has(.dock .ask-card, .dock .job-waits) .mission :is(footer, .mission-says) { display: none; }
+@media (prefers-reduced-motion: reduce) { .beam-works path:last-child, .hand-ticks .tick-doing, .mission-arc-over { animation: none; } }
+
 .thread { position: relative; min-height: 0; }
 .log { height: 100%; overflow-y: auto; outline-offset: -2px; mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent 100%); }
 .log-in { width: min(var(--col), 100% - 48px); margin: 0 auto; padding: 20px 0 44px; display: flex; flex-direction: column; gap: 8px; }
@@ -678,6 +741,7 @@ dialog::backdrop { background: var(--veil); backdrop-filter: var(--mist); }
 .sr-given dd { display: grid; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
 .steps-small .steps-head { min-height: 22px; font-size: 13px; }
 .todo-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.todo-text > small:first-of-type:not(:only-child) { margin-left: 8px; }
 .job-steps { padding: 0 14px 6px 18px; }
 .box { min-width: 0; border-radius: calc(9px * var(--round)); background: color-mix(in srgb, var(--ink) 5.5%, var(--ground)); overflow: hidden; }
 .box figcaption { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 0 6px 0 11px; color: var(--quiet); font-size: 12px; }
@@ -1043,9 +1107,10 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-bring:hover, .shop-bring:focus-within { border-color: #ffffff70; color: #f3f2ed; }
 .shop-bring input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 @media (max-width: 1080px) {
-  .shop-foot { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .shop-ask { order: 2; }
-  .shop-watch { bottom: 96px; }
+  .shop-foot { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .shop-ask { order: 2; grid-column: 1 / -1; }
+  .shop-part { max-width: 44%; }
+  .shop-watch { bottom: 128px; }
   .shop-part { bottom: 172px; }
   .shop-head p { display: none; }
   .shop-apart { flex-basis: 150px; }

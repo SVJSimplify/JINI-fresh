@@ -137,7 +137,7 @@ export function Hud({ chat, typing, onType, onTalk, onChat }: { chat: Chat; typi
 }
 
 /** The ring is a file of its own and comes a moment later. Without WebGL the same ring is drawn as plain lines. */
-function Orb({ mood, ring }: { mood: { current: OrbMood }; ring: "dial" | "halo" | "swarm" }) {
+export function Orb({ mood, ring }: { mood: { current: OrbMood }; ring: "dial" | "halo" | "swarm" }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const moves = useMoves();
   const look = useLook();

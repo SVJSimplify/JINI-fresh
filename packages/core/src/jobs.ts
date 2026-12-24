@@ -253,7 +253,7 @@ export class Jobs {
       let more = false;
       for (const step of free) {
         if ([...going.keys()].some((x) => x.who === step.who)) continue;
-        step.state = 'doing';
+        Object.assign(step, { state: 'doing', startedAt: this.now(), endedAt: undefined });
         job.state = 'working';
         more = true;
         going.set(step, Promise.resolve().then(() => this.work.step(job, step, signal)).then((r) => ({ step, r }), (e: Error) => ({ step, r: { state: 'failed', text: e.message } as StepOutcome })));
@@ -267,6 +267,7 @@ export class Jobs {
       }
       const { step, r } = await Promise.race(going.values());
       going.delete(step);
+      step.endedAt = this.now();
       if (ac.signal.aborted) return;
       for (const t of step.tools) if (t.status === 'running') t.status = 'cancelled';
       if (l.changed !== undefined) {
@@ -289,10 +290,11 @@ export class Jobs {
   /** Was the goal met? True when the job is over, or was stopped. */
   private async lastLook(l: { job: Job; ac: AbortController; changed?: string }, step: Step, signal: AbortSignal): Promise<boolean> {
     const { job, ac } = l;
-    step.state = 'doing';
+    Object.assign(step, { state: 'doing', startedAt: this.now(), endedAt: undefined });
     job.state = 'working';
     this.write(job);
     const c = await this.work.check(job, step, signal).catch((e: Error) => (signal.aborted ? undefined : { met: false, evidence: `I could not check it: ${e.message}`, answer: '' }));
+    step.endedAt = this.now();
     if (ac.signal.aborted) return true;
     if (!c) {
       step.state = 'todo';

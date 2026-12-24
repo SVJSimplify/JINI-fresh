@@ -373,7 +373,7 @@ export class Jini extends EventEmitter {
     this.runs.onChange = (run) => {
       this.emitEvent({ type: 'run.updated', run });
       const at = this.runsOfJobs.get(run.id);
-      if (at) run.steps.forEach((s, i) => this.jobs.tool(at.job, at.step, { key: `${run.id}:${i}`, tool: s.tool ?? s.what, args: s.args, status: s.status, note: s.what === s.tool ? s.note : [s.what, s.note].filter(Boolean).join('. ') }));
+      if (at) run.steps.forEach((s, i) => this.jobs.tool(at.job, at.step, { key: `${run.id}:${i}`, tool: s.tool ?? s.what, title: s.what === s.tool ? undefined : s.what, args: s.args, status: s.status, note: s.what === s.tool ? s.note : [s.what, s.note].filter(Boolean).join('. ') }));
     };
     if (this.ownsStore) this.tidyAfterRestart();
     if (opts.background) this.bg = { detachMs: 20000, quietMs: 1500, planMs: 4000, ...(typeof opts.background === 'object' ? opts.background : {}) };
@@ -1591,7 +1591,7 @@ export class Jini extends EventEmitter {
         return c && { id: c.id, name: c.name };
       },
       code: async (id, folder, task, job, step, signal) => {
-        const r = await this.coders.work({ id: id as CoderId, folder, task, sessionId: job.sessionId, actor: `job:${job.no}`, signal, onRun: (run) => this.runsOfJobs.set(run.id, { job: job.id, step: step.id }) });
+        const r = await this.coders.work({ id: id as CoderId, folder, task, about: step.text, sessionId: job.sessionId, actor: `job:${job.no}`, signal, onRun: (run) => this.runsOfJobs.set(run.id, { job: job.id, step: step.id }) });
         this.runsOfJobs.delete(r.id);
         return { status: r.status, result: r.result };
       },

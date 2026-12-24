@@ -13,7 +13,7 @@ const EYES = [
   <g key="d"><rect x="15.5" y="20" width="17" height="4.4" rx="2.2" /></g>
 ];
 /** Those people know are kept far apart in colour. The rest take what their name gives. */
-const HUE: Record<string, number> = { "claude code": 35, codex: 165, hermes: 95, opencode: 300, "gemini cli": 255, "github copilot": 330, cursor: 215, goose: 130 };
+const HUE: Record<string, number> = { jini: 148, "claude code": 35, codex: 165, hermes: 95, opencode: 300, "gemini cli": 255, "github copilot": 330, cursor: 215, goose: 130 };
 
 function seed(s: string): number {
   let h = [...s.toLowerCase()].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);

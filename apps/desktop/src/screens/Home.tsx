@@ -25,6 +25,8 @@ import { isTauri, plain, useAct, useCoreEvent, useOnline, useRpc, useStatus } fr
 import { isOpen, useJobs } from "../jobs";
 import { Hud } from "../hud/Hud";
 import { go } from "../nav";
+import { Mission } from "../hud/Mission";
+import { putAway, useMission } from "../hud/watching";
 import * as voice from "../voice";
 import { t, useLook } from "../look";
 
@@ -52,7 +54,6 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   const beside = useBeside();
   const [shut, setShut] = useState(kept);
   const can = online && hasModel !== false && beside.any;
-  const side = can && !shut && !empty;
   const flip = () => {
     setShut(!shut);
     try {
@@ -78,14 +79,25 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   useEffect(() => {
     if (!talking) setAsChat(false);
   }, [talking]);
-  const hud = !fresh && (empty || (talking && !asChat));
   const jobs = useJobs() ?? [];
+  const watched = useMission(jobs, current, talking);
+  const mission = !fresh && !asChat ? watched : undefined;
+  const side = can && !shut && !empty && !mission;
+  const hud = !fresh && (!!mission || empty || (talking && !asChat));
+  // Once it is over, the next thing said belongs to the chat again.
+  const asks = chat.lines.filter((l) => l.role === "you").length;
+  const over = !!mission && !isOpen(mission);
+  const before = useRef(asks);
+  useEffect(() => {
+    if (asks > before.current && over && !talking) putAway();
+    before.current = asks;
+  }, [asks]);
   const asked = queue.length > 0 || jobs.some((j) => j.state === "waiting" && (j.asks || j.draft));
   const box = useTyping(current, hud && !talking);
   const boxed = useLook().home === "box";
-  const quiet = hud && !boxed && !talking && !box.open && !asked && !v.error;
+  const quiet = hud && !mission && !boxed && !talking && !box.open && !asked && !v.error;
   return (
-    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}`}>
+    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${mission ? " home-mission" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}`}>
       <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
         {!empty && session && (
           <>
@@ -103,14 +115,18 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
           </>
         )}
         <span className="grow" />
-        {can && !empty && (
+        {can && !empty && !mission && (
           <button className={`tool tool-side${side ? " on" : ""}`} onClick={flip} aria-pressed={side} title={side ? "Hide what is going on" : "Show what is going on"} aria-label="What is going on">
             <PanelRight size={17} />
           </button>
         )}
       </header>
       <AnimatePresence mode="popLayout" initial={false}>
-        {hud ? (
+        {mission ? (
+          <Mission key={mission.id} job={mission} says={talking ? undefined : chat.live?.text.trim().split("\n").at(-1) || chat.lines.filter((l) => l.role === "jini").at(-1)?.text.trim().split("\n")[0]} onChat={() => (putAway(), talking && setAsChat(true))}>
+            {mission.answer && <Words text={mission.answer} />}
+          </Mission>
+        ) : hud ? (
           <Hud key="hud" chat={chat} typing={box.open || boxed} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => setAsChat(true)} />
         ) : empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: t(0.44), ease }}>

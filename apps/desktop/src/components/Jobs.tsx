@@ -3,6 +3,8 @@ import { motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { Check, ChevronRight, Minus, X } from "lucide-react";
 import { useAct } from "../hooks";
+import { isMission } from "../hud/crew";
+import { watch } from "../hud/watching";
 import { count, isOpen, itemsOf, jobWord, stepWord, stopJob, tellJob, wantJob, type Job } from "../jobs";
 import { go } from "../nav";
 import { ease } from "./Page";
@@ -51,6 +53,7 @@ export function JobCard({ job, folded }: { job: Job; folded?: boolean }) {
             {job.draft && <Button label="Start" size="sm" variant="primary" onClick={() => void act(() => tellJob(job.id, "yes"))} />}
             {job.waits?.includes("mouse and keyboard") && <Button label="Go ahead" size="sm" onClick={() => void act(() => tellJob(job.id, "go ahead"))} />}
             {isOpen(job) && <Button label={job.draft ? "Leave it" : "Stop"} size="sm" variant="ghost" onClick={() => void act(() => stopJob(job.id))} />}
+            {isMission(job) && <Button className="job-watch" label="Watch it" size="sm" variant="ghost" onClick={() => (watch(job.id), go("home"))} />}
             {planned && (
               <Button
                 label="See the plan"

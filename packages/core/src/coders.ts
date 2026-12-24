@@ -307,7 +307,7 @@ export class Coders {
   }
 
   /** Give an agent a task and wait for it. The run log is written as it goes, so it can be followed meanwhile. */
-  async work(o: { id: CoderId; folder: string; task: string; /** Go on in the same conversation, if the agent still has it open. */ again?: boolean; sessionId?: string; actor?: string; signal?: AbortSignal; onRun?: (r: Run) => void }): Promise<Run> {
+  async work(o: { id: CoderId; folder: string; task: string; /** The task in one line, for people. The whole of it may hold a long briefing. */ about?: string; /** Go on in the same conversation, if the agent still has it open. */ again?: boolean; sessionId?: string; actor?: string; signal?: AbortSignal; onRun?: (r: Run) => void }): Promise<Run> {
     const k = this.known(o.id);
     const fake = this.deps.spec?.(o.id);
     const path = fake ? 'test' : this.path(o.id);
@@ -324,13 +324,13 @@ export class Coders {
     if (o.again && !go) throw new CoderProblem(`${k.name} has no conversation open in ${folder} any more. Give it the task from the start, with everything it needs to know.`);
     // It was allowed to work here a moment ago, and it still asks before each step that needs it.
     if (!go) {
-      const d = !k.unsure && this.deps.trusted?.(folder) ? { approved: true, reason: '' } : await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder }, scopes: k.unsure ? false : [{ key, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
+      const d = !k.unsure && this.deps.trusted?.(folder) ? { approved: true, reason: '' } : await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${(o.about ?? o.task).slice(0, 300)}`, params: { agent: k.name, folder }, scopes: k.unsure ? false : [{ key, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
       if (!d.approved) throw new CoderProblem(`${k.name} was not started: ${d.reason}`);
       if (!fake) await this.prepare(o.id, actor);
       await this.asksAboutCommands(k, path, !!fake);
     }
 
-    const log = this.deps.runs.start(`code:${o.id}`, k.name, o.task, o.sessionId, folder);
+    const log = this.deps.runs.start(`code:${o.id}`, k.name, o.about ?? o.task, o.sessionId, folder);
     o.onRun?.(log);
     let said = '';
     let n = 0;

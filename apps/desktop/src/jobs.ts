@@ -12,13 +12,15 @@ export interface JobStep {
   result?: string;
   replaced?: boolean;
   check?: boolean;
-  tools: { key?: string; tool: string; args?: unknown; status: string; note?: string; out?: string; startedAt?: number; ms?: number }[];
+  startedAt?: number;
+  endedAt?: number;
+  tools: { key?: string; tool: string; title?: string; args?: unknown; status: string; note?: string; out?: string; startedAt?: number; ms?: number }[];
   asides?: Aside[];
 }
 
 /** What was done for one step of a job, in order. */
 export function itemsOf(s: JobStep): Item[] {
-  const tools = s.tools.map((t, i): Item => ({ kind: "tool", id: t.key ?? `${s.id}${i}`, tool: t.tool, status: t.status, message: t.out ?? t.note, args: t.args, target: targetOf(t.args), startedAt: t.startedAt, ms: t.ms }));
+  const tools = s.tools.filter((t) => !/^Plan: /.test(t.title ?? "")).map((t, i): Item => ({ kind: "tool", id: t.key ?? `${s.id}${i}`, tool: t.tool, title: t.title, status: t.status, message: t.out ?? t.note, args: t.args, target: targetOf(t.args), startedAt: t.startedAt, ms: t.ms }));
   const said = (s.asides ?? []).map((a): Item => ({ kind: a.kind, id: a.id, text: a.text, ms: a.ms, startedAt: a.at }));
   return [...tools, ...said].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
