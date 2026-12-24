@@ -32,7 +32,7 @@ const KINDS: Record<string, Kind> = {
   carbon: { color: "#2b2e33", base: { metalness: 0.4, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.05 }, grain: "vec2 k = (abs(nrm.y) > 0.7 ? q.xz : abs(nrm.x) > 0.7 ? q.zy : q.xy) * 13.0; float a = step(0.5, fract((floor(k.x) + floor(k.y) * 2.0) / 4.0)); float th = a > 0.5 ? sin(k.x * 25.0) : sin(k.y * 25.0); float fine = 1.0 - smoothstep(0.15, 0.6, length(fwidth(k))); a = mix(0.5, a, fine); c *= mix(0.6, 1.5, a) * (1.0 + th * 0.07 * fine); ro += mix(0.12, -0.08, a);" },
   leaf: { color: "#4f9a43", base: { metalness: 0, roughness: 0.62, sheen: 0.4, sheenRoughness: 0.4, side: DoubleSide }, grain: "float s = fbm(q * 9.0); c *= 0.7 + s * 0.6; c.r *= 0.9 + s * 0.3; hgt = fine(q, 60.0) * 0.003;" },
   skin: { color: "#d39a78", base: { metalness: 0, roughness: 0.55, sheen: 0.6, sheenRoughness: 0.5 }, grain: "float s = fbm(q * 8.0); c *= 0.94 + s * 0.12; c.r *= 1.0 + (s - 0.5) * 0.08; hgt = fine(q, 190.0) * 0.001;" },
-  liquid: { color: "#3f8fd8", base: { metalness: 0, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, transparent: true, opacity: 0.72 }, grain: "hgt = sin(q.x * 14.0 + uTime * 1.6) * sin(q.z * 12.0 - uTime * 1.2) * 0.004;" }
+  liquid: { color: "#3f8fd8", base: { metalness: 0, roughness: 0.16, transparent: true, opacity: 0.86 }, grain: "float s = fbm(q * 3.2 + vec3(uTime * 0.16, 0.0, uTime * 0.1)) + fbm(q * 7.0 - vec3(uTime * 0.2, 0.0, 0.0)) * 0.4; hgt = s * 0.075; c *= 0.78 + s * 0.34;" }
 };
 
 const NOISE = `

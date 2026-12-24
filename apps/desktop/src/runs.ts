@@ -34,6 +34,8 @@ export interface Board {
   working: Run[];
   outside: Outside[];
   recent: Run[];
+  /** Conversations with other programs that can still be gone on with. */
+  open?: { id: string; folder: string }[];
 }
 
 const NONE: Board = { working: [], outside: [], recent: [] };

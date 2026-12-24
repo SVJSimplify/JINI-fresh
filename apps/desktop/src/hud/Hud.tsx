@@ -120,7 +120,7 @@ export function Hud({ chat, typing, onType, onTalk, onChat }: { chat: Chat; typi
               </button>
               <button className="hud-type" onClick={onType} disabled={!online}>
                 <Keyboard size={18} strokeWidth={1.7} aria-hidden />
-                or just start typing
+                {v.waiting ? "or type, or say “Hey Jini”" : "or just start typing"}
               </button>
             </motion.div>
           )}

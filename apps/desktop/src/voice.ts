@@ -20,6 +20,15 @@ export interface VoiceSetup {
   where?: "here" | "cloud";
   service?: string;
   cloud?: Cloud;
+  /** Listening for its name. */
+  wake?: { on: boolean; state: "missing" | "getting" | "ready" | "failed"; error?: string };
+}
+/** A service of the person's own: its address and what it calls its models. */
+export interface OwnService {
+  url: string;
+  hears: string;
+  speaks: string;
+  voice: string;
 }
 export type Lang = "auto" | "en" | "hi" | "te";
 export interface Cloud {
@@ -27,6 +36,7 @@ export interface Cloud {
   services: { id: string; name: string; about: string; keyUrl: string; key: string; langs: Lang[] }[];
   voice?: string;
   lang: Lang;
+  custom?: OwnService;
 }
 interface Voice {
   state: VoiceState;
@@ -40,9 +50,11 @@ interface Voice {
   setup: VoiceSetup | null;
   /** The setup is open, because someone wants to speak. */
   asking: VoiceMode | "aloud" | "";
+  /** The microphone is open, and only the name counts. */
+  waiting: boolean;
 }
 
-let v: Voice = { state: "off", mode: "dictate", heard: "", saying: "", muted: false, error: "", setup: null, asking: "" };
+let v: Voice = { state: "off", mode: "dictate", heard: "", saying: "", muted: false, error: "", setup: null, asking: "", waiting: false };
 const watchers = new Set<() => void>();
 const set = (p: Partial<Voice>) => {
   v = { ...v, ...p };
@@ -65,14 +77,21 @@ let run = 0;
 
 let mic: { ctx: AudioContext; stream: MediaStream; node: AudioWorkletNode } | undefined;
 
-async function openMic(): Promise<void> {
+/** Goes up whenever the microphone is opened or closed, so one that was slow to open knows it is too late. */
+let turn = 0;
+
+/** `waiting`: only for its name. The noise filter needs a moment after silence and would swallow just that first word. */
+async function openMic(waiting = false): Promise<void> {
+  if (v.waiting) void client.call("voice.wait", { on: false }).catch(() => undefined);
   closeMic();
+  const mine = turn;
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("This window cannot use a microphone.");
   // Echo cancelling keeps Jini from hearing itself, the automatic gain helps with soft speech.
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: !waiting, autoGainControl: !waiting } });
   const ctx = new AudioContext({ sampleRate: 16000 });
   try {
     await ctx.audioWorklet.addModule("/mic.js");
+    if (mine !== turn) throw new Error("overtaken");
     const node = new AudioWorkletNode(ctx, "mic", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
     node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
       if (!v.muted) client.sendSound(e.data);
@@ -82,8 +101,10 @@ async function openMic(): Promise<void> {
     node.connect(ctx.destination);
     // Pulled out, or taken away in the settings of Windows.
     stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+      noMic = true;
       set({ error: "The microphone was unplugged or switched off." });
-      stop();
+      if (v.state === "off") closeMic();
+      else stop();
     });
     mic = { ctx, stream, node };
   } catch (e) {
@@ -93,11 +114,14 @@ async function openMic(): Promise<void> {
   }
 }
 function closeMic(): void {
+  turn++;
   mic?.stream.getTracks().forEach((t) => t.stop());
   void mic?.ctx.close();
   mic = undefined;
   loud.in = 0;
+  if (v.waiting) set({ waiting: false });
 }
+
 
 const micTrouble = (e: unknown): string => {
   const n = (e as DOMException)?.name;
@@ -209,6 +233,20 @@ client.onEvent((e: PushEvent) => {
     silence();
     onWords = undefined;
   }
+  if (e.type === "voice.woke") {
+    // The core has begun to listen already. This is the window catching up.
+    if (e.ready) {
+      run++;
+      // From here on somebody talks, so soft speech is helped again where the system can do that on the fly.
+      void mic?.stream.getAudioTracks()[0]?.applyConstraints({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }).catch(() => undefined);
+      set({ mode: "talk", state: "listening", heard: "", saying: "", error: "", muted: false, waiting: false });
+      chime();
+    } else {
+      closeMic();
+      set({ asking: "talk" });
+    }
+    return;
+  }
   if (e.type === "voice.state") set({ state: e.state as VoiceState, ...(e.state === "listening" || e.state === "off" ? { heard: "" } : {}) });
   else if (e.type === "voice.heard") {
     set({ heard: String(e.text ?? "") });
@@ -217,12 +255,16 @@ client.onEvent((e: PushEvent) => {
   else if (e.type === "voice.saying") words.set(Number(e.id), String(e.text));
   else if (e.type === "voice.hush") silence();
   else if (e.type === "voice.duck" && out) out.gain.gain.setTargetAtTime(e.on ? 0.25 : 1, out.ctx.currentTime, 0.05);
-  else if (e.type === "voice.status") set({ setup: { ...v.setup, ...(e.status as VoiceSetup) } });
+  else if (e.type === "voice.status") {
+    set({ setup: { ...v.setup, ...(e.status as VoiceSetup) } });
+    waitSoon();
+  }
   else if (e.type === "voice.error") set({ error: String(e.message) });
+  if (e.type === "voice.state" && e.state === "off") waitSoon();
 });
 client.onStatus((s) => {
   if (s === "connected") void look();
-  else if (v.state !== "off") {
+  else if (v.state !== "off" || v.waiting) {
     closeMic();
     silence();
     set({ state: "off" });
@@ -232,10 +274,75 @@ client.onStatus((s) => {
 export async function look(): Promise<VoiceSetup> {
   const setup = await client.call<VoiceSetup>("voice.status");
   set({ setup });
+  waitSoon();
   return setup;
 }
+
+// ------------------------------------------------------------------ "Hey Jini"
+
+/** No microphone, or not allowed. Asked again when something is plugged in. */
+let noMic = false;
+let soon: number | undefined;
+let arming = false;
+/** The bar over other windows has no ears of its own. */
+const bar = typeof window !== "undefined" && window.location.hash === "#live";
+function waitSoon(): void {
+  window.clearTimeout(soon);
+  soon = window.setTimeout(() => void waitForName(), 700);
+}
+/** Opens the microphone and hands it to the part of the core that knows only one word: Jini's name. */
+async function waitForName(): Promise<void> {
+  const on = v.setup?.wake?.on && v.setup.wake.state === "ready";
+  if (!on && v.waiting) {
+    void client.call("voice.wait", { on: false }).catch(() => undefined);
+    closeMic();
+  }
+  if (!on || bar || noMic || arming || v.waiting || v.state !== "off") return;
+  arming = true;
+  const mine = ++run;
+  try {
+    speaker();
+    await openMic(true);
+    if (mine !== run) return;
+    const yes = await client.call<boolean>("voice.wait", { on: true });
+    if (mine !== run) return;
+    if (yes) set({ waiting: true, muted: false });
+    else closeMic();
+  } catch (e) {
+    if (mine !== run) return;
+    noMic = true;
+    closeMic();
+    set({ error: micTrouble(e) });
+  } finally {
+    arming = false;
+  }
+}
+if (typeof navigator !== "undefined") navigator.mediaDevices?.addEventListener?.("devicechange", () => ((noMic = false), waitSoon()));
+
+export const setWake = async (on: boolean) => {
+  noMic = false;
+  await client.call("voice.wake", { on }, 11 * 60000);
+  await look();
+};
+
+/** Two soft notes: it has heard its name. */
+function chime(): void {
+  const { ctx, gain } = speaker();
+  [659.3, 987.8].forEach((f, i) => {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    const at = ctx.currentTime + i * 0.085;
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.09, at + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+    o.connect(g).connect(gain);
+    o.start(at);
+    o.stop(at + 0.45);
+  });
+}
 export const install = () => client.call("voice.install").then(look);
-export const connectCloud = (service: string, key: string) => client.call("voice.connect", { service, key }, 60000).then(look);
+export const connectCloud = (service: string, key: string, custom?: OwnService) => client.call("voice.connect", { service, key, ...(custom ? { custom } : {}) }, 60000).then(look);
 export const useHere = () => client.call("voice.here").then(look);
 export const forgetKey = (service: string) => client.call("voice.forgetKey", { service }).then(look);
 export const choose = (p: { voice?: string; lang?: Lang }) => client.call("voice.choose", p).then(look);
@@ -266,9 +373,12 @@ export async function start(mode: VoiceMode, sessionId?: string, words?: (text: 
     if (v.state === "waking") set({ state: "listening" });
     return true;
   } catch (e) {
+    // Stopped, or started anew, while it was still starting.
+    if (mine !== run) return false;
     closeMic();
     void client.call("voice.stop").catch(() => undefined);
     set({ state: "off", error: micTrouble(e) });
+    waitSoon();
     return false;
   }
 }
@@ -281,6 +391,7 @@ export function stop(): void {
     set({ state: "off", heard: "", saying: "" });
     void client.call("voice.stop").catch(() => undefined);
   }
+  waitSoon();
 }
 /** Takes what has been said so far as finished. */
 export const commit = () => client.call("voice.commit").catch(() => undefined);

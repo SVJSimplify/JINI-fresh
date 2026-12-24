@@ -264,7 +264,18 @@ export class Stage {
     u.uA!.value.set(c.ground.at(-1) ?? "#1a1a19");
     u.uB!.value.set(c.ground[0] ?? "#1a1a19");
     // Light needs something darker behind it to be seen.
-    if (c.light) for (const k of ["uA", "uB"] as const) u[k]!.value.lerp(new Color("#22262a"), 0.86);
+    if (c.light) for (const k of ["uA", "uB"] as const) u[k]!.value.set("#1c1f21");
+    for (const o of this.projector.children) if (o.userData.power) ((o as Mesh).material as MeshBasicMaterial).color.copy(this.flame);
+    // Light that is already there takes the new colour the next time it is drawn.
+    for (const p of this.pieces) {
+      p.holo?.dispose();
+      p.lines?.geometry.dispose();
+      (p.lines?.material as Material | undefined)?.dispose();
+      if (p.depth) p.body.remove(p.depth);
+      if (p.lines) p.body.remove(p.lines);
+      p.holo = p.depth = p.lines = undefined;
+    }
+    if (this.pieces.length) this.dress();
     this.rims[0]!.color.set("#ffffff").lerp(this.flame, 0.35);
     this.rims[1]!.color.set("#ffffff").lerp(this.flame2, 0.3);
   }
@@ -747,7 +758,7 @@ export class Stage {
     this.projector.visible = this.mix > 0.01;
     this.projector.children.forEach((o) => {
       if (o.userData.turn) o.rotation.z += dt * o.userData.turn;
-      if (o.userData.power) ((o as Mesh).material as MeshBasicMaterial).opacity = o.userData.power * this.mix * 0.36;
+      if (o.userData.power) ((o as Mesh).material as MeshBasicMaterial).opacity = o.userData.power * this.mix * 0.2;
     });
     ((this.floor.getObjectByName("beam") as Mesh).material as ShaderMaterial).uniforms.uOn!.value = this.mix;
     (this.motes.material as ShaderMaterial).uniforms.uOn!.value = this.mix;

@@ -84,6 +84,8 @@ function useNews() {
       toast({ body: `${r.name} ${ok ? "is done" : "couldn't do it"}: ${r.task.split("\n")[0]!.slice(0, 90)}`, type: ok ? "info" : "error", isAutoHide: true, autoHideDuration: 12000, uniqueID: r.id, endContent: <Button label="See it" size="sm" onClick={() => go("agents")} /> });
       void notify(ok ? `${r.name} is done` : `${r.name} couldn't do it`, r.task);
     } else if (e.type === "extension.changed") void remoteExtensions.refresh();
+    // Called by its name: the conversation is in the chat.
+    else if (e.type === "voice.woke") go("home");
     // What Jini builds, and the terminal it opens, come to the front.
     else if (e.type === "workshop.show") (want(e as unknown as Show), go("workshop"));
     else if (e.type === "shell.opened") go("terminal");

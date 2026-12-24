@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowUp, Box, FileUp, Hand, LayoutGrid, Rotate3d, Scan, Square, Trash2, Undo2, X } from "lucide-react";
 import { client } from "../api";
@@ -6,7 +6,7 @@ import * as chats from "../chat";
 import { Echo } from "../components/Echo";
 import { ease, Offline } from "../components/Page";
 import { useAct, useOnline, useReducedMotion, useRpc } from "../hooks";
-import { t, useLight, useLook } from "../look";
+import { blend, paint, t, useLight, useLook } from "../look";
 import { stepWords } from "../words";
 import type { Doing } from "../workshop/gestures";
 import { drawHands, watchHands, type Watching } from "../workshop/hands";
@@ -42,6 +42,8 @@ export function Workshop() {
   const look = useLook();
   const light = useLight();
   const still = useReducedMotion();
+  // In a light window the colours are made for white. In here it is dark.
+  const [flame, flame2] = useMemo(() => ["--flame", "--flame2"].map((k) => (light ? blend(paint(look).vars[k]!, "#ffffff", 0.42) : paint(look).vars[k]!)), [look, light]) as [string, string];
   const canvas = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
   const marks = useRef<HTMLDivElement>(null);
@@ -87,9 +89,8 @@ export function Workshop() {
   }, [ready]);
 
   useEffect(() => {
-    const css = getComputedStyle(document.documentElement);
-    stage.current?.paint({ flame: css.getPropertyValue("--flame").trim(), flame2: css.getPropertyValue("--flame2").trim(), ground: look.ground, moves: !still, light });
-  }, [ready, look, light, still]);
+    stage.current?.paint({ flame, flame2, ground: look.ground, moves: !still, light });
+  }, [ready, look, flame, flame2, light, still]);
 
   useEffect(() => {
     stage.current?.setLook(mode);
@@ -170,7 +171,7 @@ export function Workshop() {
 
   if (!online) return <div className="page"><Offline /></div>;
   return (
-    <div className={`shop shop-${mode}`} onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), void bring(e.dataTransfer.files[0]))}>
+    <div className={`shop shop-${mode}`} style={{ "--flame": flame, "--flame2": flame2, "--lamp": flame === flame2 ? flame : `linear-gradient(110deg, ${flame}, ${flame2})`, "--on-flame": light ? "#0b120d" : undefined } as React.CSSProperties} onDragOver={(e) => e.preventDefault()} onDrop={(e) => (e.preventDefault(), void bring(e.dataTransfer.files[0]))}>
       <canvas ref={canvas} className="shop-canvas" aria-label={item ? `${item.name}, in 3D` : "Workshop"} />
       <canvas ref={over} className="shop-hands" aria-hidden />
       <div ref={marks} className="shop-marks" aria-hidden />
@@ -209,7 +210,7 @@ export function Workshop() {
         )}
       </AnimatePresence>
 
-      <Watch stage={stage} over={over} />
+      <Watch stage={stage} over={over} flame={flame} />
 
       <footer className="shop-foot">
         <div className="shop-tools">
@@ -306,7 +307,7 @@ function Ask({ item, loading }: { item: Whole | null; loading: boolean }) {
 // ------------------------------------------------------------- hands
 
 /** The webcam, only while it is switched on here, and with a sign that it is. */
-function Watch({ stage, over }: { stage: React.RefObject<Stage | undefined>; over: React.RefObject<HTMLCanvasElement | null> }) {
+function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<Stage | undefined>; over: React.RefObject<HTMLCanvasElement | null> }) {
   const [on, setOn] = useState<"off" | "starting" | "on">("off");
   const [wrong, setWrong] = useState("");
   const [doing, setDoing] = useState<Doing>("");
@@ -338,7 +339,7 @@ function Watch({ stage, over }: { stage: React.RefObject<Stage | undefined>; ove
       const w = await watchHands(
         stage.current,
         ({ hands, doing }) => {
-          if (over.current) drawHands(over.current, hands, getComputedStyle(document.documentElement).getPropertyValue("--flame").trim());
+          if (over.current) drawHands(over.current, hands, flame);
           setDoing(doing);
           setSeen(hands.length > 0);
         },

@@ -11,7 +11,7 @@ export function Focus({ open, title, about, onClose, children }: { open: boolean
   return createPortal(
     <AnimatePresence>
       {open && (
-        <motion.div key="focus" className="focus" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: t(0.36), ease }} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+        <motion.div key="focus" className="focus-veil" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: t(0.36), ease }} onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
           <Card title={title} about={about} onClose={onClose}>
             {children}
           </Card>

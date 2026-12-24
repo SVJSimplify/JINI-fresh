@@ -149,7 +149,7 @@ function useTyping(id: string, on: boolean) {
     if (!on) return;
     const onKey = (e: KeyboardEvent) => {
       const at = e.target as HTMLElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], .focus") || document.querySelector(".stage-in[hidden]")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], .focus-veil") || document.querySelector(".stage-in[hidden]")) return;
       if (e.key === "Escape" && at.closest?.(".composer") && !chats.draft(id)) return at.blur();
       if (e.key.length !== 1 || at.matches?.("input, textarea, [contenteditable]") || (e.key === " " && at.matches?.("button, a"))) return;
       const el = document.querySelector<HTMLTextAreaElement>(".composer textarea");

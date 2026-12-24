@@ -61,6 +61,8 @@ interface Kept {
   calm: Calm[];
   held: boolean;
   open: boolean;
+  /** The palm. Fingers that close move, the palm does not, so turning goes by it. */
+  palm: Spot;
   /** Where it was in the last picture. */
   x: number;
   y: number;
@@ -103,7 +105,7 @@ export class Gestures {
     const gap = far(p[4]!, p[8]!, this.wide) / size;
     const long = [8, 12, 16, 20].filter((i) => far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12).length;
     if (!k) {
-      k = { calm: [new Calm(), new Calm()], held: false, open: false, x: 0, y: 0, seen: t, view: { points: [], x: 0, y: 0, pinch: 0, held: false } };
+      k = { calm: [new Calm(), new Calm(), new Calm(), new Calm()], palm: { x: 0, y: 0 }, held: false, open: false, x: 0, y: 0, seen: t, view: { points: [], x: 0, y: 0, pinch: 0, held: false } };
       this.hands.set(id, k);
     }
     // Closing takes a firmer pinch than staying closed, so it does not flicker.
@@ -112,6 +114,7 @@ export class Gestures {
     const mid = { x: (p[4]!.x + p[8]!.x) / 2, y: (p[4]!.y + p[8]!.y) / 2 };
     const x = k.calm[0]!.next(spread(1 - mid.x), t);
     const y = k.calm[1]!.next(spread(mid.y), t);
+    k.palm = { x: k.calm[2]!.next(spread(1 - (p[5]!.x + p[17]!.x + p[0]!.x) / 3), t), y: k.calm[3]!.next(spread((p[5]!.y + p[17]!.y + p[0]!.y) / 3), t) };
     k.seen = t;
     k.view = { points: p.map((q) => ({ x: spread(1 - q.x), y: spread(q.y), z: q.z })), x, y, pinch: Math.min(1, Math.max(0, (0.75 - gap) / 0.5)), held: k.held };
   }
@@ -130,31 +133,31 @@ export class Gestures {
         const h = held[0]!;
         if (this.to.amount > 0.12 && this.to.grab(h.view.x, h.view.y)) this.doing = "take";
       }
-      if (now === "zoom" || now === "pull") this.from = { far: far(a!.view, b!.view, this.wide), angle: Math.atan2(b!.view.y - a!.view.y, (b!.view.x - a!.view.x) * this.wide), amount: this.to.amount };
-      for (const k of all) [k.x, k.y] = [k.view.x, k.view.y];
+      if (now === "zoom" || now === "pull") this.from = { far: far(a!.palm, b!.palm, this.wide), angle: Math.atan2(b!.palm.y - a!.palm.y, (b!.palm.x - a!.palm.x) * this.wide), amount: this.to.amount };
+      for (const k of all) [k.x, k.y] = [k.palm.x, k.palm.y];
       return;
     }
     if (now === "turn" || now === "take") {
       const h = held[0]!;
       if (now === "take") this.to.drag(h.view.x, h.view.y);
-      else this.to.rotate((h.view.x - h.x) * 5.2, (h.view.y - h.y) * 3.4);
+      else this.to.rotate((h.palm.x - h.x) * 5.2, (h.palm.y - h.y) * 3.4);
     } else if (now === "zoom") {
-      const d = far(a!.view, b!.view, this.wide);
-      const at = Math.atan2(b!.view.y - a!.view.y, (b!.view.x - a!.view.x) * this.wide);
+      const d = far(a!.palm, b!.palm, this.wide);
+      const at = Math.atan2(b!.palm.y - a!.palm.y, (b!.palm.x - a!.palm.x) * this.wide);
       if (d > 0.05 && this.from.far > 0.05) this.to.scale((d / this.from.far) ** 1.2);
       let turn = at - this.from.angle;
       if (turn > Math.PI) turn -= Math.PI * 2;
       if (turn < -Math.PI) turn += Math.PI * 2;
       this.to.tilt(turn);
-      this.to.rotate(((a!.view.x + b!.view.x - a!.x - b!.x) / 2) * 3, ((a!.view.y + b!.view.y - a!.y - b!.y) / 2) * 2);
+      this.to.rotate(((a!.palm.x + b!.palm.x - a!.x - b!.x) / 2) * 3, ((a!.palm.y + b!.palm.y - a!.y - b!.y) / 2) * 2);
       this.from = { ...this.from, far: d, angle: at };
     } else if (now === "pull") {
-      const d = far(a!.view, b!.view, this.wide);
+      const d = far(a!.palm, b!.palm, this.wide);
       // Hands that just come into the picture have not decided anything yet.
       if (t - this.since < 0.3) this.from = { ...this.from, far: d, amount: this.to.amount };
       else if (Math.abs(d - this.from.far) > 0.04) this.to.explode(this.from.amount + (d - this.from.far - Math.sign(d - this.from.far) * 0.04) * 1.9);
     } else if (now === "point") this.to.hover(a!.view.x, a!.view.y);
-    for (const k of all) [k.x, k.y] = [k.view.x, k.view.y];
+    for (const k of all) [k.x, k.y] = [k.palm.x, k.palm.y];
   }
 
   /** The camera is off: whatever was held is let go. */

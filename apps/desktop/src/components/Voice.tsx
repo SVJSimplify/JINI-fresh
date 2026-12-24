@@ -125,13 +125,18 @@ export function CloudKey({ onDone }: { onDone?: () => void }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [own, setOwn] = useState<voice.OwnService>(s?.cloud?.custom ?? { url: "", hears: "", speaks: "", voice: "" });
   const one = services.find((x) => x.id === id) ?? services[0];
   if (!one) return null;
+  const mine = one.id === "custom";
+  // Many programs on a home network want no key.
+  const ready = mine ? !!own.url.trim() && !!own.hears.trim() && !!own.speaks.trim() : !!key.trim() || !!one.key;
+  const field = (k: keyof voice.OwnService) => ({ value: own[k], onChange: (v: string) => setOwn({ ...own, [k]: v }), width: "100%" as const, autoComplete: "off" });
   const connect = async () => {
     setBusy(true);
     setError("");
     try {
-      await voice.connectCloud(one.id, key.trim());
+      await voice.connectCloud(one.id, key.trim(), mine ? own : undefined);
       setKey("");
       onDone?.();
     } catch (e) {
@@ -145,7 +150,7 @@ export function CloudKey({ onDone }: { onDone?: () => void }) {
       className="cloud-key"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && (key.trim() || one.key)) void connect();
+        if (!busy && ready) void connect();
       }}
     >
       <div className="picks" role="radiogroup" aria-label="Voice service">
@@ -166,10 +171,20 @@ export function CloudKey({ onDone }: { onDone?: () => void }) {
           </button>
         ))}
       </div>
-      <TextInput label={`${one.name} key`} type="password" value={key} onChange={setKey} placeholder={one.key ? `Saved: ${one.key}` : "Paste the key"} width="100%" autoComplete="off" status={error ? { type: "error", message: error } : undefined} />
+      {mine && (
+        <>
+          <TextInput label="Address" {...field("url")} placeholder="https://api.example.com/v1" description="Anything that offers /audio/transcriptions and /audio/speech the way OpenAI does. http:// only on your own network" />
+          <div className="cloud-own">
+            <TextInput label="Model that listens" {...field("hears")} placeholder="whisper-large-v3-turbo" />
+            <TextInput label="Model that speaks" {...field("speaks")} placeholder="kokoro" />
+          </div>
+          <TextInput label="Voice" isOptional {...field("voice")} placeholder="af_heart" />
+        </>
+      )}
+      <TextInput isOptional={mine} label={mine ? "Key" : `${one.name} key`} type="password" value={key} onChange={setKey} placeholder={one.key ? `Saved: ${one.key}` : "Paste the key"} width="100%" autoComplete="off" status={error ? { type: "error", message: error } : undefined} />
       <div className="dialog-acts">
-        <Button label={`Get a ${one.name} key`} variant="ghost" onClick={() => void client.call("link.open", { url: one.keyUrl })} />
-        <Button label={busy ? "Trying it out" : "Connect"} type="submit" variant="primary" isLoading={busy} isDisabled={!key.trim() && !one.key} />
+        {one.keyUrl && <Button label={`Get a ${one.name} key`} variant="ghost" onClick={() => void client.call("link.open", { url: one.keyUrl })} />}
+        <Button label={busy ? "Trying it out" : "Connect"} type="submit" variant="primary" isLoading={busy} isDisabled={!ready} />
       </div>
     </form>
   );

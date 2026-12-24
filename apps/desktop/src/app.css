@@ -426,7 +426,7 @@ html[data-theme="light"] .face { --own: oklch(0.55 0.15 var(--hue)); }
 /* ---------- one thing in focus ---------- */
 /* What is behind steps back, so there is one thing to look at. */
 dialog::backdrop { background: var(--veil); backdrop-filter: var(--mist); }
-.focus { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 28px; background: var(--veil); backdrop-filter: var(--mist); }
+.focus-veil { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 28px; background: var(--veil); backdrop-filter: var(--mist); }
 .focus-card { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(560px, 100%); max-height: min(640px, 100%); border-radius: calc(20px * var(--round)); border: 1px solid var(--color-border-emphasized); background: color-mix(in srgb, var(--ink) 4.6%, var(--ground)); box-shadow: 0 30px 90px #000a; outline: none; }
 .focus-card > header { display: flex; align-items: flex-start; gap: 14px; padding: 22px 18px 14px 24px; }
 .focus-card > header > div { flex: 1; min-width: 0; }
@@ -1044,3 +1044,31 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
   .shop-head p { display: none; }
   .shop-apart { flex-basis: 150px; }
 }
+
+.cloud-own { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.say-pic { display: block; max-width: 22ch; font: 400 13.5px/1.4 var(--serif); quotes: none; color: var(--color-text-secondary); text-wrap: balance; }
+
+/* ---------- the terminal ---------- */
+.term { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.term-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px 10px 24px; border-bottom: 1px solid var(--color-border); }
+.shell-slim .term-head { padding-left: 58px; }
+.term-tabs { display: flex; flex: 1; min-width: 0; gap: 4px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.term-tab { position: relative; display: flex; flex: none; align-items: center; border-radius: calc(9px * var(--round)); }
+.term-tab > button:first-child { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 32px 0 12px; border: 0; background: none; color: var(--color-text-secondary); font: inherit; font-size: 13.5px; cursor: pointer; transition: color var(--quick) var(--ease); }
+.term-tab.on > button:first-child, .term-tab > button:first-child:hover { color: var(--color-text-primary); }
+.term-tab > button:first-child > :not(.term-on) { position: relative; }
+.term-tab > button > span:not(.term-on) { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-tab small { padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, var(--flame) 15%, transparent); color: var(--flame-text); font-size: 11px; }
+.term-tab.over > button:first-child > span:not(.term-on) { text-decoration: line-through; opacity: 0.7; }
+.term-tab .mini { position: absolute; right: 3px; width: 24px; height: 24px; }
+.term-on { position: absolute; inset: 0; border-radius: calc(9px * var(--round)); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.term-box { position: relative; min-height: 0; padding: 14px 8px 12px 24px; }
+.term-screen { height: 100%; overflow: hidden; }
+.term-screen .xterm { height: 100%; }
+.term-screen .xterm-viewport { background: none !important; }
+.term-over { position: absolute; right: 24px; bottom: 18px; padding: 8px 14px; border: 1px solid var(--color-border-emphasized); border-radius: calc(11px * var(--round)); background: color-mix(in srgb, var(--ink) 6%, var(--ground)); font-size: 13.5px; }
+.term-over button { padding: 0; border: 0; background: none; color: var(--flame-text); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.term-none { display: grid; place-content: center; padding: 24px; overflow-y: auto; }
+.term-none .give { width: min(440px, 100%); }
+.term-none h1 { font: 500 26px/1.2 var(--serif); letter-spacing: -0.01em; }
+.term-none .give > p { color: var(--color-text-secondary); text-wrap: pretty; }

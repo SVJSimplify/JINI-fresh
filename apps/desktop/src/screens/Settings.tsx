@@ -26,6 +26,7 @@ export function Settings() {
           <Speaks />
           <Moving />
           <Asking />
+          <Trusted />
           <Allowed />
           <ScreenControl />
         </>
@@ -72,6 +73,32 @@ function Asking() {
   return (
     <Section title="Asking first" about="Jini does everyday things by itself. It asks before it runs a command that changes something, sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
       <Switch label="Ask me more often, also before Jini uses an app" value={r.data.more} changeAction={async (more) => void (await act(() => client.call("approvals.style", { more }), more ? "Jini asks more often" : "Jini only asks about the serious things").then(r.reload))} />
+    </Section>
+  );
+}
+
+/** Folders where Jini works without asking for each file. */
+function Trusted() {
+  const act = useAct();
+  const r = useRpc(() => client.call<string[]>("trust.list"), [], ["changed:settings"]);
+  const [folder, setFolder] = useState("");
+  const add = () => void act(() => client.call("trust.add", { folder: folder.trim() }), "Jini works there by itself now").then((ok) => ok && (setFolder(""), r.reload()));
+  return (
+    <Section title="Folders Jini may work in by itself" about="In here it changes files and runs commands without asking, and Claude Code and Codex do too. Deleting a lot, sending, publishing and anything outside the folder is still asked about">
+      {!!r.data?.length && (
+        <Rows items={r.data} id={(x) => x}>
+          {(x) => (
+            <>
+              <RowText title={x.split(/[\\/]/).filter(Boolean).at(-1) ?? x} meta={x} />
+              <Button label="Ask again" size="sm" variant="ghost" onClick={() => void act(() => client.call("trust.remove", { folder: x }), "Jini asks there again").then(r.reload)} />
+            </>
+          )}
+        </Rows>
+      )}
+      <form className="pair-field" onSubmit={(e) => (e.preventDefault(), folder.trim() && add())}>
+        <TextInput label="Folder of one project" value={folder} onChange={setFolder} placeholder="D:\projects\shop" width="100%" autoComplete="off" />
+        <Button label="Add" type="submit" isDisabled={!folder.trim()} />
+      </form>
     </Section>
   );
 }
@@ -216,6 +243,7 @@ function Speaks() {
         <p className="hush">{s.state === "getting" ? `${s.what}, ${Math.round((s.progress ?? 0) * 100)}%` : (s.error ?? "Connect an online service, or download a voice that works without internet")}</p>
       )}
       <VoiceSetup onReady={() => undefined} />
+      {s.state === "ready" && <Switch label="Listen for “Hey Jini”" description={s.wake?.state === "getting" ? "Fetching the part that knows its name, 17 MB" : s.wake?.state === "failed" ? s.wake.error : "The microphone then stays open while Jini runs. Only its name is listened for, on this PC, and nothing is kept or sent until you say it"} value={!!s.wake?.on || s.wake?.state === "getting"} changeAction={async (on) => void (await act(() => voice.setWake(on)))} />}
     </Section>
   );
 }

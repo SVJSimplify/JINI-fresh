@@ -113,6 +113,7 @@ export function Agents() {
       </Focus>
       <Focus open={!!run} title={run?.name ?? ""} about={run?.folder} onClose={close}>
         {run && <Whole r={run} />}
+        {run && run.status !== "running" && board?.open?.some((o) => `code:${o.id}` === run.who && o.folder === run.folder) && <GoOn key={run.id} r={run} onGiven={close} />}
       </Focus>
     </Page>
   );
@@ -382,6 +383,21 @@ function Whole({ r }: { r: Run }) {
       {r.steps.length > 0 && <Steps small live={r.status === "running"} since={r.startedAt} items={itemsOf(r)} />}
       {r.result && <p>{r.result}</p>}
     </div>
+  );
+}
+
+/** The same conversation goes on: the program still knows what it did. */
+function GoOn({ r, onGiven }: { r: Run; onGiven: () => void }) {
+  const act = useAct();
+  const [task, setTask] = useState("");
+  const send = () => (onGiven(), void act(() => client.call("agents.give", { who: r.who, task: task.trim(), folder: r.folder, again: true }, 700000)));
+  return (
+    <form className="give" onSubmit={(e) => (e.preventDefault(), task.trim() && send())}>
+      <TextArea label={`Tell ${r.name} what is next`} value={task} onChange={setTask} placeholder="Good. Now add a test for it" rows={2} width="100%" />
+      <div className="dialog-acts">
+        <Button label="Send" variant="primary" type="submit" isDisabled={!task.trim()} />
+      </div>
+    </form>
   );
 }
 

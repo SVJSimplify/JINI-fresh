@@ -328,6 +328,7 @@ function Talking({ l }: { l: Look }) {
   return (
     <Section title="How Jini answers" about="In the chat and out loud">
       <Pick label="How long" of={[{ id: "short", name: "In a sentence", body: <i className="lines-pic" data-n={1} /> }, { id: "normal", name: "As it needs", body: <i className="lines-pic" data-n={2} /> }, { id: "full", name: "With the reasons", body: <i className="lines-pic" data-n={3} /> }]} value={l.talk} onChange={(talk) => change({ talk })} />
+      <Pick label="Manner" of={[{ id: "dry", name: "Dry wit", body: <q className="say-pic">Done. The build passed, to everyone’s surprise.</q> }, { id: "warm", name: "Warm", body: <q className="say-pic">All done! The build passed, nice work.</q> }, { id: "plain", name: "Only the facts", body: <q className="say-pic">Done. The build passed.</q> }]} value={l.persona} onChange={(persona) => change({ persona })} />
       <TextArea label="In your own words" isOptional value={l.manner} onChange={(manner) => change({ manner: manner.slice(0, 400) })} placeholder="Relaxed, a little dry humour, no exclamation marks. Explain technical things simply first" rows={3} width="100%" />
     </Section>
   );

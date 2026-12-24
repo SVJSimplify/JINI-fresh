@@ -51,6 +51,8 @@ export const PART = z
     pull: at3.optional().describe('Which way it goes when the thing is pulled apart. Left out, away from the middle')
   })
   .strict();
+/** Only what is said changes. What a new part gets when it is left out must not come back here. */
+const CHANGE = PART.partial().extend({ name: z.string().max(40), rename: z.string().max(40).optional(), at: at3.optional(), material: z.enum(MATERIALS).optional() }).strict();
 export type Part = z.output<typeof PART>;
 /** As it is written, before what was left out is filled in. */
 export type PartIn = z.input<typeof PART>;
@@ -247,7 +249,7 @@ export class Workshop {
       const said = await see(
         models,
         { mediaType: 'image/jpeg', data: s.picture },
-        `This is a 3D model that should be: ${wish.slice(0, 600)}. It is shown from two sides. Be a strict art director. Does somebody who sees it know at once what it is? Name the three things that would improve it most: wrong proportions, missing or misplaced parts, parts that look too plain, colours. Name parts by what they are and say what to change, in one line each. If it is really good, say only "It looks right".`,
+        `This is a 3D model that should be: ${wish.trim().replace(/\.*$/, '').slice(0, 600)}. It is shown from two sides. Be a strict art director. Does somebody who sees it know at once what it is? Name the three things that would improve it most: wrong proportions, missing or misplaced parts, parts that look too plain, colours. Name parts by what they are and say what to change, in one line each. If it is really good, say only "It looks right".`,
         AbortSignal.any([signal, AbortSignal.timeout(60000)])
       ).catch(() => '');
       if (said) notes.push(`How it looks: ${said.slice(0, 1200)}`);
@@ -278,7 +280,7 @@ export class Workshop {
         name: 'change_3d',
         summary: 'Change a 3D model in the workshop: move, recolour, add or remove parts.',
         doc: 'change has the parts to change by name, each with only what is different. add has whole new parts, as in build_3d. remove has names. To see how it is made now, use show_3d with do "read". Set undo to true to take the last change back.',
-        args: z.object({ model: which, name: z.string().max(60).optional(), change: z.array(PART.partial().extend({ name: z.string().max(40), rename: z.string().max(40).optional() }).strict()).max(80).optional(), add: z.array(PART).max(120).optional(), remove: z.array(z.string().max(40)).max(120).optional(), undo: z.boolean().optional() }).strict(),
+        args: z.object({ model: which, name: z.string().max(60).optional(), change: z.array(CHANGE).max(80).optional(), add: z.array(PART).max(120).optional(), remove: z.array(z.string().max(40)).max(120).optional(), undo: z.boolean().optional() }).strict(),
         examples: [
           { say: 'make the wings longer and red', call: { change: [{ name: 'wing', size: [6, 0.1, 1.2], color: '#d33a2c' }] } },
           { say: 'take the antenna off', call: { remove: ['antenna'] } }
