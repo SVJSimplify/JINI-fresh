@@ -80,6 +80,7 @@ export class Fabric {
     };
     // Facts saved before the fabric existed.
     if (!db.prepare("SELECT 1 FROM things WHERE kind IN ('person', 'topic') LIMIT 1").get()) for (const f of facts.list()) this.weave(f, false);
+    this.sweep();
   }
 
   /** Told once after facts change, however many changed together. */
@@ -91,6 +92,12 @@ export class Fabric {
     this.telling = true;
     queueMicrotask(() => {
       this.telling = false;
+      try {
+        this.sweep();
+      } catch {
+        // Jini is closing. The next start sweeps too.
+        return;
+      }
       this.onChange?.();
     });
   }
@@ -206,6 +213,17 @@ export class Fabric {
     this.db.prepare('DELETE FROM ties WHERE a = ? AND rel = ? AND b = ?').run(a, f.predicate, b);
     // Something only that fact spoke of goes with it.
     for (const id of [a, b]) if (id.startsWith('topic:') && !this.tiesOf(id, 1).length) this.drop(id);
+  }
+
+  /** A person or topic lives as long as a fact speaks of it. That a chat once said the word does not keep it. */
+  private sweep(): void {
+    const left = this.db.prepare("SELECT id FROM things WHERE kind IN ('person', 'topic') AND note = '' AND id LIKE 'topic:%' AND id IN (SELECT b FROM ties WHERE rel = 'about' AND a LIKE 'chat:%') AND NOT EXISTS (SELECT 1 FROM ties WHERE (a = things.id OR b = things.id) AND NOT (rel = 'about' AND a LIKE 'chat:%'))").all() as { id: string }[];
+    for (const { id } of left) this.drop(id);
+  }
+
+  /** Names known to be somebody, in small letters. */
+  people(): Set<string> {
+    return new Set(this.list('person').map((t) => t.name.toLowerCase()));
   }
 
   /** Tie a chat to everything it speaks of by name. */

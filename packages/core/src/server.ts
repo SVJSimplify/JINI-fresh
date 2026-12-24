@@ -223,7 +223,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'freefall.status': () => ({ ...jini.freefall.getStatus(), enabled: jini.screenControlOn(), mode: jini.screenMode(), pointer: jini.pointerOn() }),
     'freefall.pointer': (p) => jini.setPointer(p.on === true),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'look' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
-    'memory.list': () => jini.memory.list(),
+    'memory.list': () => jini.known(),
+    'memory.change': (p) => jini.changeFact(need(p.id, 'id'), need(p.value, 'value')),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     // The Memory screen. On the PC only: phones are not on the list of methods below.
     'fabric.map': () => {

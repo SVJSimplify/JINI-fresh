@@ -29,10 +29,11 @@ import { builtinTools, guardedFetch } from './tools/builtin.js';
 import { mcpToolDefs, slug } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
-import { MemoryGraph, memoryTools } from './memory.js';
+import { isSecret, MemoryGraph, memoryTools, type Fact } from './memory.js';
 import { appNoteTool, Fabric, recallTool } from './fabric.js';
 import { AppIndex, findAppTool } from './apps.js';
 import { learn, learnAtOnce, recap, tidyFacts } from './learn.js';
+import { groupOf, sentence, sift, type Group } from './worth.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
 import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
 import { defaultFreefallExe, appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
@@ -404,6 +405,11 @@ export class Jini extends EventEmitter {
     });
     this.undo = new UndoLog(this.store.db);
     this.keepUndo();
+    // Once, for what was saved before requests were kept out. It can be put back under What Jini did.
+    if (!this.store.getSetting('facts.sifted')) {
+      sift(this.memory);
+      this.store.setSetting('facts.sifted', true);
+    }
     this.learnAfterMs = opts.learnAfterMs ?? LEARN_AFTER_MS;
     this.apps = new AppIndex(this.fabric, this.desktop);
     this.apps.onChange = (added) => this.emitEvent({ type: 'apps.changed', added: added.length });
@@ -466,7 +472,7 @@ export class Jini extends EventEmitter {
     this.memoryTimer.unref?.();
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
-    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory), recallTool(this.fabric), this.skillTool()]);
+    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory, (id) => this.lastSaid(id)), recallTool(this.fabric), this.skillTool()]);
     // With jobs there is one kind of plan. The to-do list is for when everything happens in the chat itself.
     if (this.bg) this.tools.register(jobTool({ jobs: () => this.jobs, begin: (goal, sid) => this.beginJob(goal, sid), goAhead: (id) => this.site.goAhead(id) }));
     else this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
@@ -742,6 +748,22 @@ export class Jini extends EventEmitter {
       if (t && t.id !== 'you') this.fabric.tie(`chat:${sessionId}`, 'about', t.id);
     }
     return got.facts.length;
+  }
+
+  private lastSaid(sessionId?: string): string | undefined {
+    const m = sessionId ? this.sessions.messages(sessionId).filter((x) => x.role === 'user').at(-1) : undefined;
+    return m?.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+  }
+
+  /** What is known, in words a person would use, and the card each belongs on. */
+  known(): (Fact & { group: Group; lead: string; value: string })[] {
+    const people = this.fabric.people();
+    return this.memory.list().map((f) => ({ ...f, group: groupOf(f, people), ...sentence(f) }));
+  }
+
+  changeFact(id: string, value: string): boolean {
+    if (isSecret(value)) throw new Error('Passwords, PINs and card numbers are never saved.');
+    return !!this.memory.change(id, value);
   }
 
   private lastMessageAt(sessionId: string): number {

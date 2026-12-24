@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod/v4';
 import { cleanFact } from './learn.js';
+import { oneWord, twins, worth } from './worth.js';
 import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
 /**
@@ -61,8 +62,8 @@ const toFact = (r: Row): Fact => ({
   chat: r.chat ?? undefined
 });
 
-/** The page about the user that goes with every message. About 1,500 tokens at most. */
-const PAGE_CHARS = 6000;
+/** The page about the user that goes with every message. About 500 tokens at most: with three times as much, the questions in test/fixtures/recall.ts were answered no better. */
+const PAGE_CHARS = 2000;
 
 const isUser = (s: string) => /^(user|me|i)$/i.test(s);
 
@@ -263,6 +264,18 @@ export class MemoryGraph {
     return true;
   }
 
+  /** The person put a fact right. The old one is kept for a week like any other change. */
+  change(id: string, object: string): Fact | undefined {
+    const r = this.db.prepare('SELECT * FROM facts WHERE id = ? AND invalid_at IS NULL').get(id) as Row | undefined;
+    const o = norm(object).slice(0, 500);
+    if (!r || !o) return undefined;
+    if (r.object === o) return toFact(r);
+    this.invalidate(id, this.now());
+    const f = this.remember(r.subject, r.predicate, o, 'core', true);
+    this.from(f.id, 'told');
+    return f;
+  }
+
   private effective(r: Row, t: number): number {
     if (r.layer === 'core') return r.strength;
     return r.strength * 0.5 ** ((t - r.last_used) / (HALF_LIFE_DAYS * DAY));
@@ -351,12 +364,15 @@ function luhn(s: string): boolean {
 const SEVERAL = /^((also |really )?(likes?|loves?|enjoys?|dislikes?|hates?|prefers?|avoids?|speaks?|plays?|uses?|owns?|has|wants?|knows?|allergic( to)?|is allergic( to)?|interested in)|(has )?(a )?(friend|brother|sister|child|son|daughter|cousin|colleague|pet|dog|cat|hobby|skill)s?)$/i;
 export const severalOf = (predicate: string) => SEVERAL.test(predicate.trim());
 
-export function memoryTools(mem: MemoryGraph): ToolDef[] {
+/** The user said to keep it. Then it is kept, whatever it looks like. */
+const TOLD_TO = /\b(remember|note (?:that|down)|make a note|don'?t forget|keep in mind|save (?:this|that|it)|memori[sz]e)\b/i;
+
+export function memoryTools(mem: MemoryGraph, asked?: (sessionId?: string) => string | undefined): ToolDef[] {
   return [
     defineTool({
       name: 'remember',
       summary: 'Save a fact about the user or their world to long-term memory.',
-      doc: 'Store one fact as subject, predicate, object, e.g. ("user", "prefers", "aisle seats"). Use layer "core" only when the user asks you to remember something or states a lasting fact about themselves; "working" for facts only needed for the current task; otherwise "episodic". A new value for the same subject and predicate replaces the old one; set additive for lists (e.g. several friends). In words, add 4 to 8 other words someone might use when this matters, e.g. for a sister: sibling, family, gift. Never save passwords, PINs or card numbers.',
+      doc: 'Store one fact as subject, predicate, object, e.g. ("user", "prefers", "aisle seats"). Use layer "core" only when the user asks you to remember something or states a lasting fact about themselves; "working" for facts only needed for the current task; otherwise "episodic". A new value for the same subject and predicate replaces the old one; set additive for lists (e.g. several friends). In words, add 4 to 8 other words someone might use when this matters, e.g. for a sister: sibling, family, gift. Never save passwords, PINs or card numbers. Never save what the user wants done now ("wants to open a video"): do it instead.',
       args: z
         .object({
           subject: z.string().min(1).max(120),
@@ -372,12 +388,16 @@ export function memoryTools(mem: MemoryGraph): ToolDef[] {
         { say: 'my sister Priya lives in Pune', call: { subject: 'Priya', predicate: 'lives in', object: 'Pune', words: 'sister, sibling, family, city, visit' } }
       ],
       risk: 'automatic',
-      async run(a) {
+      async run(a, ctx) {
         if (isSecret(`${a.subject} ${a.predicate} ${a.object} ${a.words}`)) return notPossible('Passwords, PINs and card numbers are never saved. Use a password manager for those.');
-        const made = cleanFact(mem, a.subject, a.predicate, a.object).map(([s, p, o]) => {
+        const facts = cleanFact(mem, a.subject, a.predicate, a.object).map(([s, p, o]) => [s, oneWord(p), o] as const);
+        const told = TOLD_TO.test(asked?.(ctx?.sessionId) ?? '');
+        const lasting = told ? facts : facts.filter((f) => worth(...f) !== 'no');
+        if (!lasting.length) return notPossible('That is something to do now, not a lasting fact about the user, so it was not saved. Do what was asked instead.');
+        const made = lasting.map(([s, p, o]) => {
           // Said at once and saved by the model a moment later, it is still one fact.
-          const had = mem.about(s).find((f) => f.subject.toLowerCase() === s.toLowerCase() && f.object.toLowerCase() === o.toLowerCase());
-          return mem.remember(s, had?.predicate ?? p, o, a.layer, a.additive || severalOf(p), a.words);
+          const had = mem.about(s).find((f) => (f.subject.toLowerCase() === s.toLowerCase() && f.object.toLowerCase() === o.toLowerCase()) || twins(f, { subject: s, predicate: p, object: o }));
+          return mem.remember(s, had?.predicate ?? p, had?.object ?? o, !told && worth(s, p, o) === 'today' ? 'working' : a.layer, a.additive || severalOf(p), a.words);
         });
         return ok(`Remembered: ${made.map((f) => `${f.subject} ${f.predicate} ${f.object}`).join('; ')} (${a.layer}).`, { id: made[0]!.id });
       }

@@ -1,5 +1,6 @@
 import { generateText, type LanguageModel } from 'ai';
 import { isSecret, searchWords, severalOf, type Fact, type MemoryGraph } from './memory.js';
+import { oneWord, twins, worth } from './worth.js';
 
 /**
  * Learning from a chat once it has gone quiet. One small model call reads only what the user wrote
@@ -11,15 +12,20 @@ import { isSecret, searchWords, severalOf, type Fact, type MemoryGraph } from '.
 const PASTED = 1200;
 const MAX_SAID = 6000;
 const PERSONAL = /\b(my|mine|me|i|i'?m|i'?ve|i'?d|we|our|call me)\b/i;
+/** "Find me a car" has "me" in it and says nothing about anybody. */
+const ORDER = /^(?:(?:hey|hi|ok|okay|please|jini|now|and|then|can you|could you|will you|would you)[, ]+)*(?:open|find|play|show|search|get|give|go|set|create|make|compare|look|install|run|download|send|close|check|tell|take|bring|help|start|stop|pause|skip|write|explain|summari[sz]e|read|list|build)\b/i;
+const STATES = /\b(my|mine|i|i'?m|i'?ve|i'?d|we|our)\b/i;
 const NOT_LATIN = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
 
 const PROMPT = `You keep the long-term memory of a personal assistant. You get what the user wrote, and facts that need search words.
 
 PART 1. List lasting facts the user states about themselves, their people, work, studies, projects, goals, routines, places, things they own, plans, dates that matter, or tastes. Skip requests, questions, guesses, one-time things and anything about the assistant. Never write passwords, PINs, codes or card numbers. Most chats hold nothing: then list nothing.
+Test for each: will this still be true and useful next month? If not, leave it out.
 One JSON object per line: {"s":"user or a name","p":"short relation","o":"value in the user's own words","words":"4 to 8 other words people use for this"}
 Example: the user wrote "gotta pick up Asha, my sister, she just moved to Pune" gives
 {"s":"user","p":"sister","o":"Asha","words":"sibling, family, relative, gift"}
 {"s":"Asha","p":"lives in","o":"Pune","words":"city, home, address, visit"}
+The user wrote "I want you to find a repo for me and open it in my browser" gives nothing, because it is a request.
 
 PART 2. For each numbered fact, one JSON object per line: {"n":1,"words":"4 to 8 other words people might use when this matters"}
 
@@ -32,7 +38,7 @@ export interface Learned {
 
 /** What is worth reading. Commands like "open Spotify" say nothing about a person. */
 export function personal(said: string[]): string[] {
-  return said.map((s) => s.trim()).filter((s) => s && s.length <= PASTED && !s.startsWith('/') && (PERSONAL.test(s) || NOT_LATIN.test(s)));
+  return said.map((s) => s.trim()).filter((s) => s && s.length <= PASTED && !s.startsWith('/') && ((PERSONAL.test(s) && (STATES.test(s) || !ORDER.test(s))) || NOT_LATIN.test(s)));
 }
 
 export async function learn(memory: MemoryGraph, said: string[], model: LanguageModel, signal?: AbortSignal): Promise<Learned> {
@@ -63,7 +69,12 @@ export async function learn(memory: MemoryGraph, said: string[], model: Language
     if (!wasSaid(o, heard) || !(isUser(s) || wasSaid(s, heard))) continue;
     const subject = isUser(s) ? 'user' : s;
     if (memory.about(o).concat(memory.about(subject)).some((f) => same(f.subject, subject) && same(f.object, o))) continue;
-    for (const [a, b, c] of cleanFact(memory, subject, p, o)) out.facts.push(memory.remember(a, b, c, 'episodic', severalOf(b), words));
+    for (const [a, b0, c] of cleanFact(memory, subject, p, o)) {
+      const b = oneWord(b0);
+      const w = worth(a, b, c);
+      if (w === 'no' || memory.about(a).some((f) => twins(f, { subject: a, predicate: b, object: c }))) continue;
+      out.facts.push(memory.remember(a, b, c, w === 'today' ? 'working' : 'episodic', severalOf(b), words));
+    }
   }
   return out;
 }

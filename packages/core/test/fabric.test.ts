@@ -135,7 +135,7 @@ describe('recall', () => {
     const { facts, fabric } = world();
     for (const [s, p, o] of first ? [...FACTS, ...more] : [...more, ...FACTS]) facts.remember(s, p, o, 'episodic', true);
     const page = fabric.page();
-    expect(page.text.length).toBeLessThan(6400);
+    expect(page.text.length).toBeLessThan(2200);
     return QUESTIONS.filter(([q, a]) => page.text.includes(a) || fabric.forMessage(q, page.ids).includes(a)).length;
   };
 

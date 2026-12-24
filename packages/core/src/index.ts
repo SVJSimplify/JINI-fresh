@@ -23,6 +23,7 @@ export * from './tools/types.js';
 export * from './tools/registry.js';
 export { builtinTools, normalizeUrl } from './tools/builtin.js';
 export * from './memory.js';
+export { groupOf, sentence, sift, worth, type Group, type Worth } from './worth.js';
 export * from './tools/output-store.js';
 export * from './freefall.js';
 export * from './plugins.js';
