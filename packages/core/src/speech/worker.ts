@@ -12,7 +12,7 @@ export type ToWorker =
   | { t: 'pcm'; pcm: Uint8Array }
   | { t: 'commit' }
   | { t: 'deaf' }
-  | { t: 'talking'; on: boolean }
+  | { t: 'talking'; on: boolean; asks?: boolean }
   /** `quick`: nothing is being heard yet, so being early counts more than the last bit of polish. */
   | { t: 'say'; id: number; quick?: boolean; text: string; voice: number; speed: number; lang: string }
   | { t: 'hush' };
@@ -24,7 +24,7 @@ export type FromWorker =
   | { t: 'partial'; text: string }
   | { t: 'final'; text: string; ms: number }
   | { t: 'audio'; id: number; pcm: Uint8Array; rate: number }
-  | { t: 'said'; id: number }
+  | { t: 'said'; id: number; failed?: boolean }
   | { t: 'error'; message: string };
 
 interface Sherpa {
@@ -140,16 +140,19 @@ async function speak(): Promise<void> {
   try {
     for (let m = line.shift(); m; m = line.shift()) {
       const mine = age;
-      const cfg = new sherpa.GenerationConfig({ sid: m.voice, speed: m.speed, numSteps: m.quick ? 5 : 8, extra: { lang: m.lang } });
-      const a = await mouth.generateAsync({ text: m.text, sid: m.voice, speed: m.speed, enableExternalBuffer: true, generationConfig: cfg });
-      if (mine !== age) continue;
-      const out = new Int16Array(a.samples.length);
-      for (let i = 0; i < out.length; i++) out[i] = Math.max(-1, Math.min(1, a.samples[i]!)) * 32767;
-      send({ t: 'audio', id: m.id, pcm: new Uint8Array(out.buffer), rate: a.sampleRate });
-      send({ t: 'said', id: m.id });
+      try {
+        const cfg = new sherpa.GenerationConfig({ sid: m.voice, speed: m.speed, numSteps: m.quick ? 5 : 8, extra: { lang: m.lang } });
+        const a = await mouth.generateAsync({ text: m.text, sid: m.voice, speed: m.speed, enableExternalBuffer: true, generationConfig: cfg });
+        if (mine !== age) continue;
+        const out = new Int16Array(a.samples.length);
+        for (let i = 0; i < out.length; i++) out[i] = Math.max(-1, Math.min(1, a.samples[i]!)) * 32767;
+        send({ t: 'audio', id: m.id, pcm: new Uint8Array(out.buffer), rate: a.sampleRate });
+        send({ t: 'said', id: m.id });
+      } catch (e) {
+        send({ t: 'error', message: (e as Error).message });
+        send({ t: 'said', id: m.id, failed: true });
+      }
     }
-  } catch (e) {
-    send({ t: 'error', message: (e as Error).message });
   } finally {
     making = false;
   }
@@ -162,7 +165,7 @@ process.on('message', (m: ToWorker) => {
     else if (m.t === 'pcm') pcm(m.pcm);
     else if (m.t === 'commit') turn?.commit();
     else if (m.t === 'deaf') turn = undefined;
-    else if (m.t === 'talking') turn?.jiniTalks(m.on);
+    else if (m.t === 'talking') turn?.jiniTalks(m.on, m.asks);
     else if (m.t === 'say') {
       line.push(m);
       void speak();

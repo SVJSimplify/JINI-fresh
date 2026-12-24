@@ -168,13 +168,19 @@ export class Speech {
       const script = this.d.worker ?? join(HERE, 'speech-worker.mjs');
       const child = fork(existsSync(script) ? script : join(HERE, 'worker.js'), [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true } as never);
       this.child = child;
+      let ready = false;
       const timer = setTimeout(() => (child.kill(), no(new Error('The voice took too long to start.'))), 90000);
       child.on('message', (m: FromWorker) => {
         if (m.t === 'ready') {
+          ready = true;
           clearTimeout(timer);
           ok();
           this.tell(true);
-        } else if (m.t === 'error' && this.child === child) no(new Error(m.message));
+        } else if (m.t === 'error' && this.child === child && !ready) {
+          clearTimeout(timer);
+          child.kill();
+          no(new Error(m.message));
+        }
         this.d.on(m);
       });
       child.on('error', no);

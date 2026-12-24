@@ -12,10 +12,10 @@ export interface TurnDeps {
   rate?: number;
 }
 
-/** A pause this long ends a sentence that sounds complete. */
-const DONE_MS = 650;
+/** A pause this long ends a sentence that sounds complete. Shorter ones cut off people who stop to think. */
+const DONE_MS = 900;
 /** Nothing says that it is complete, and nothing that it is not. */
-const MAYBE_MS = 1000;
+const MAYBE_MS = 1250;
 /** "Open the" or "and then": more is coming. */
 const OPEN_MS = 2200;
 /** Long talk is written down piece by piece, or every look at it would take longer than the last. */
@@ -24,13 +24,15 @@ const BEFORE_S = 0.45;
 const AFTER_S = 0.35;
 const LONGEST_S = 28;
 
-const OPEN_END = /(?:^|\s)(?:and|or|but|so|because|then|also|like|the|a|an|my|your|his|her|their|this|that's|to|of|for|with|in|on|at|from|by|about|into|is|are|was|if|when|which|who|uh|um|uhm|er|hmm|i|i'm|we|you|it's|let's|can|could|would|please|open|search|find|click|type|play|send)[,.… ]*$/i;
+const OPEN_END = /(?:^|\s)(?:and|or|but|so|because|the|a|an|my|your|his|her|their|to|of|with|from|into|if|uh|um|uhm|er|hmm|i'm|let's)[,.… ]*$/i;
+/** These also end a whole sentence ("turn it on."), so a full stop is believed. */
+const MAYBE_END = /(?:^|\s)(?:then|also|like|this|that's|for|in|on|at|by|about|is|are|was|when|which|who|i|we|you|it's|can|could|would|please|open|search|find|click|type|play|send)[,… ]*$/i;
 /** Sounds, not words. */
 const NOISE = /^(?:(?:uh+|um+|uhm+|erm*|h+m+|mm+|mhm+|mm-?hmm+|ah+|oh+|huh|eh)[\s,.!?…-]*)+$/i;
 /** Said while listening. They do not mean "stop talking". */
 const NODS = /^(?:(?:uh-?huh|mm-?hmm|mhm|yeah|yep|yes|ok|okay|right|sure|i see|got it|cool|nice|great|wow)[\s,.!?]*){1,2}$/i;
 
-export const endsOpen = (text: string): boolean => /[,…-]$/.test(text.trim()) || (!/[?!]$/.test(text.trim()) && OPEN_END.test(text.trim()));
+export const endsOpen = (text: string): boolean => /[,…-]$/.test(text.trim()) || (!/[?!]$/.test(text.trim()) && OPEN_END.test(text.trim())) || MAYBE_END.test(text.trim());
 export const isNoise = (text: string): boolean => !/[\p{L}\p{N}]/u.test(text) || NOISE.test(text.trim());
 export const isNod = (text: string): boolean => NODS.test(text.trim());
 
@@ -74,6 +76,8 @@ export class Turn {
   private asked = 0;
   private nextLook = 0;
   private endAt?: number;
+  private gen = 0;
+  private covered = 0;
   private over = false;
   private peak = 0.02;
   private jini = false;
@@ -83,16 +87,16 @@ export class Turn {
     this.rate = d.rate ?? 16000;
   }
 
-  /** While Jini speaks, a nod is not an interruption, and more is needed to count as speech. */
-  jiniTalks(on: boolean): void {
-    this.jini = on;
+  /** While Jini speaks, a nod is not an interruption, and more is needed to count as speech. After a question, "yes" is the answer. */
+  jiniTalks(on: boolean, asks = false): void {
+    this.jini = on && !asks;
   }
 
   /** Soft speech is made louder before anything looks at it. Noise alone is not: it stays under the limit. */
   louder(w: Float32Array): Float32Array {
     let top = 0;
     for (const x of w) top = Math.max(top, Math.abs(x));
-    this.peak = top > this.peak ? top : Math.max(0.004, this.peak * 0.9985);
+    this.peak = top > this.peak ? top : Math.max(0.004, this.peak * 0.98);
     const gain = Math.min(24, Math.max(1, 0.35 / this.peak));
     return gain === 1 ? w : w.map((x) => Math.max(-1, Math.min(1, x * gain)));
   }
@@ -157,10 +161,14 @@ export class Turn {
     }
     const spokenThen = this.spoken;
     const t0 = Date.now();
+    const gen = this.gen;
+    const upTo = this.samples;
     this.busy = true;
     void this.d
       .hear(this.audio())
       .then((text) => {
+        if (gen !== this.gen) return;
+        this.covered = upTo;
         this.latest = text;
         const all = this.all();
         if (!isNoise(all) && (!this.jini || !isNod(all))) {
@@ -178,7 +186,7 @@ export class Turn {
         const took = Date.now() - t0;
         this.nextLook = this.spoken + (this.rate * Math.max(350, took * 1.6)) / 1000;
         // Something was said while it was being read.
-        if (this.asked && this.spoken > spokenThen && !this.speaking) {
+        if (this.asked && (gen !== this.gen || this.spoken > spokenThen) && !this.speaking) {
           this.asked = 0;
           this.look(true);
         } else this.asked = 0;
@@ -192,8 +200,13 @@ export class Turn {
   private cut(): void {
     this.done = this.all();
     this.latest = '';
-    this.chunks = [];
-    this.samples = 0;
+    let drop = this.covered;
+    while (this.chunks.length && drop >= this.chunks[0]!.length) {
+      const c = this.chunks.shift()!;
+      drop -= c.length;
+      this.samples -= c.length;
+    }
+    this.covered = 0;
   }
 
   private close(): void {
@@ -215,6 +228,8 @@ export class Turn {
   private lastText = '';
   private reset(): void {
     this.lastText = this.latest;
+    this.gen++;
+    this.covered = 0;
     this.chunks = [];
     this.samples = this.quiet = this.spoken = this.asked = 0;
     this.speaking = this.told = false;

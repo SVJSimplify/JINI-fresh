@@ -47,6 +47,8 @@ export const loud = { in: 0, out: 0 };
 
 /** Called with every finished sentence while dictating. */
 let onWords: ((text: string) => void) | undefined;
+/** Goes up with every start and stop, so a start that was overtaken knows it. */
+let run = 0;
 
 // ------------------------------------------------------------------ microphone
 
@@ -190,6 +192,11 @@ function silence(): void {
 
 client.onSound(play);
 client.onEvent((e: PushEvent) => {
+  if (e.type === "voice.state" && e.state === "off" && v.state !== "waking") {
+    closeMic();
+    silence();
+    onWords = undefined;
+  }
   if (e.type === "voice.state") set({ state: e.state as VoiceState, ...(e.state === "listening" || e.state === "off" ? { heard: "" } : {}) });
   else if (e.type === "voice.heard") {
     set({ heard: String(e.text ?? "") });
@@ -230,10 +237,15 @@ export async function start(mode: VoiceMode, sessionId?: string, words?: (text: 
     return false;
   }
   onWords = words;
+  const mine = ++run;
   set({ mode, state: "waking", heard: "", saying: "", error: "", muted: false });
   try {
     speaker();
     await openMic();
+    if (mine !== run) {
+      closeMic();
+      return false;
+    }
     await client.call("voice.start", { mode, ...(sessionId ? { sessionId } : {}) }, 100000);
     if (v.state === "waking") set({ state: "listening" });
     return true;
@@ -245,6 +257,7 @@ export async function start(mode: VoiceMode, sessionId?: string, words?: (text: 
   }
 }
 export function stop(): void {
+  run++;
   closeMic();
   silence();
   onWords = undefined;
@@ -255,7 +268,11 @@ export function stop(): void {
 }
 /** Takes what has been said so far as finished. */
 export const commit = () => client.call("voice.commit").catch(() => undefined);
-export const mute = (on: boolean) => set({ muted: on });
+/** The end of a sentence is found by listening on, so what was said before muting is sent now. */
+export const mute = (on: boolean) => {
+  set({ muted: on });
+  if (on && v.state === "hearing") void commit();
+};
 export const interrupt = () => void client.call("voice.hush").catch(() => undefined);
 
 let warmed = 0;

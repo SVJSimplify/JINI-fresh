@@ -208,6 +208,7 @@ export class AutomationScheduler {
 
   resume(id: string): Automation {
     const a = this.must(id);
+    if (a.schedule.kind === 'once' && a.schedule.at <= this.now()) throw new Error('Its time has already passed. Set a new one instead.');
     a.enabled = true;
     this.store.saveAutomation(a);
     if (this.started) this.arm(a);
@@ -238,7 +239,10 @@ export class AutomationScheduler {
     if (cur) {
       cur.lastRun = run.at;
       cur.history = [...cur.history, run].slice(-MAX_HISTORY);
-      if (cur.schedule.kind === 'once') cur.enabled = false;
+      if (cur.schedule.kind === 'once') {
+        cur.enabled = false;
+        this.disarm(id);
+      }
       this.store.saveAutomation(cur);
       this.onFired?.(cur, run);
     }

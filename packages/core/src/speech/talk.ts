@@ -153,6 +153,7 @@ export class Talk {
     clearTimeout(this.filler);
     this.d.speech.post({ t: 'deaf' });
     this.d.speech.use(false);
+    this.playing = false;
     this.set('off');
   }
 
@@ -170,7 +171,7 @@ export class Talk {
   /** The window has begun or ended playing. Only it knows when the last sound is out. */
   played(on: boolean): void {
     this.playing = on;
-    this.d.speech.post({ t: 'talking', on });
+    this.d.speech.post({ t: 'talking', on, asks: this.asked });
     if (!this.talking()) return;
     if (on) this.set('speaking');
     else if (!this.made.size && this.state === 'speaking') this.set(this.open ? 'thinking' : 'listening');
@@ -184,6 +185,7 @@ export class Talk {
     }
     if (m.t === 'said') {
       this.made.delete(m.id);
+      if (m.failed && !this.made.size && !this.playing && (this.state === 'speaking' || this.state === 'thinking')) this.set(this.open ? 'thinking' : 'listening');
       return;
     }
     if (m.t === 'error') {
@@ -219,7 +221,7 @@ export class Talk {
       this.asked = false;
       if (yes === 'on screen') this.say('For this one, please press the button on the screen.');
       else if (yes === 'which') this.say('There is more than one question open. Please choose on the screen.');
-      return this.set('thinking');
+      return this.set(this.open ? 'thinking' : 'listening');
     }
     if (STOP.test(text)) {
       this.hush();
@@ -238,6 +240,8 @@ export class Talk {
     this.cut = new Sentences();
     this.saidNow = 0;
     this.more = false;
+    this.goal = '';
+    this.asked = false;
     this.set('thinking');
     clearTimeout(this.filler);
     this.filler = setTimeout(() => {

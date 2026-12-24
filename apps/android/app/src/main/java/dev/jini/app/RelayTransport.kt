@@ -103,15 +103,13 @@ class RelayTransport(
                 revoke("This device was revoked or the pairing expired")
                 return
             }
-            if (code == 4404) {
-                giveUp("Desktop address changed - rescan QR")
-                return
-            }
             if (code == 403 || code == 400 || code == 4403) {
                 giveUp("Relay refused this device")
                 return
             }
             if (error != null) _lastError.value = error
+            // The relay forgets a room nobody is in, also when the PC is only switched off. It opens again with the PC.
+            if (code == 4404) _lastError.value = "Your PC is offline. Trying again"
             if (attempt >= 3) _lastError.value = "Your PC looks offline. Trying again. If Jini is open there, scan a new QR code"
             _state.value = LinkState.Connecting
             calls.failAll(error ?: "Connection closed")

@@ -158,6 +158,8 @@ export class Coders {
     const dirs = (this.env.PATH ?? this.env.Path ?? '').split(delimiter).filter((d) => d && isAbsolute(d));
     // Installed with npm but not on the PATH of a program that started earlier.
     if (this.platform === 'win32' && this.env.APPDATA) dirs.push(join(this.env.APPDATA, 'npm'));
+    // The same for winget, which is how Jini installs them.
+    if (this.platform === 'win32' && this.env.LOCALAPPDATA) dirs.push(join(this.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'));
     const places = [...dirs.flatMap((d) => k.commands.map((c) => join(d, c))), ...k.also(home, this.env)];
     for (const p of places) for (const e of ext) if (isFile(p + e)) return p + e;
     return undefined;

@@ -368,7 +368,13 @@ export class Pairing {
     // it listens, so rooms are opened after that, not before.
     void this.tunnel.start().then(
       () => this.reopen(),
-      (e: Error) => this.broker.audit('pairing', 'pairing.resume', 'controlled', 'failed', e.message)
+      (e: Error) => {
+        this.broker.audit('pairing', 'pairing.resume', 'controlled', 'failed', e.message);
+        if (this.stopped) return;
+        // The port may free up later. Paired phones must not wait for a restart of Jini.
+        const t = setTimeout(() => !this.stopped && this.init(), 30000);
+        t.unref?.();
+      }
     );
   }
 
