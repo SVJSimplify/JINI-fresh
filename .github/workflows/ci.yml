@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - run: npm run typecheck -w @jini/core
       - run: npm test -w @jini/core
       - run: npm run build -w @jini/core
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - run: npm run typecheck -w @jini/desktop && npm test -w @jini/desktop
       - run: npm run build -w @jini/desktop
 
@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm install
+      - run: npm ci
       - run: npm run bundle -w @jini/core
       - name: Fetch official Node 22 (win-x64) and stage core resources
         shell: pwsh
