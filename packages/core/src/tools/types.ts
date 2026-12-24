@@ -50,6 +50,8 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
   /** When to use it, when not to, edge cases. Sent with every rejection. */
   doc: string;
   args: S;
+  /** Reads what a careless model meant, before it is checked. */
+  mend?: (raw: unknown) => unknown;
   /** At least two; each must pass `args`. Enforced by tests. */
   examples: { say: string; call: z.input<S> }[];
   risk: ToolRisk<z.output<S>>;

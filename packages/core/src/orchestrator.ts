@@ -69,6 +69,7 @@ import { eyesTool } from './eyes.js';
 import { pcTools } from './pc.js';
 import { Shells } from './shells.js';
 import { Trust } from './trust.js';
+import { Sculptor } from './sculpt.js';
 import { Workshop } from './workshop.js';
 import { Store } from './store.js';
 import { Live, type LiveAnswer, type LiveCheck } from './live.js';
@@ -258,6 +259,7 @@ export class Jini extends EventEmitter {
   readonly shells: Shells;
   readonly trust: Trust;
   readonly workshop: Workshop;
+  readonly sculptor: Sculptor;
   /** How many windows are open that can draw. */
   windowsOpen: () => number = () => 0;
   readonly talk: Talk;
@@ -437,6 +439,7 @@ export class Jini extends EventEmitter {
       watched: () => this.windowsOpen() > 0,
       models: () => this.lookers()
     });
+    this.sculptor = new Sculptor({ store: this.store, workshop: this.workshop, broker: this.broker, onChange: () => this.emitEvent({ type: 'workshop.changed' }) });
     this.shells = new Shells({
       env: this.env,
       broker: this.broker,
@@ -568,6 +571,7 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(this.terminal.tools());
     this.tools.register(this.shells.tool());
     this.tools.registerAll(this.workshop.tools());
+    this.tools.register(this.sculptor.tool());
     this.tools.register(eyesTool({ models: () => this.lookers(), desktop: this.desktop, broker: this.broker, where: (p) => this.pictureAt(p), trusted: (p) => this.trust.covers(p) }));
     if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker }));
     this.tools.register(this.undo.tool());

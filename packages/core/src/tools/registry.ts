@@ -129,7 +129,7 @@ export class ToolRegistry {
     const def = this.tools.get(name);
     if (!def) return finish({ tool: name, status: 'unknown_tool', message: `No tool named "${name}". Available: ${this.names().join(', ')}` });
 
-    const parsed = def.args.safeParse(raw ?? {});
+    const parsed = def.args.safeParse(def.mend ? def.mend(raw ?? {}) : (raw ?? {}));
     if (!parsed.success) {
       return finish({ tool: name, status: 'rejected_args', message: `Invalid arguments: ${z.prettifyError(parsed.error)}\nHow to use ${name}: ${this.usage(def)}` });
     }

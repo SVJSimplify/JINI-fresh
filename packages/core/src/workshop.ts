@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { LanguageModel } from 'ai';
 import { z } from 'zod/v4';
 import { see } from './eyes.js';
+import { mendPart } from './workshop-mend.js';
 import { STARTERS } from './workshop-starters.js';
 import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
@@ -95,6 +96,49 @@ export function checkModel(m: Model): string | undefined {
   return all > 3000 ? `That is ${all} pieces with all copies. 3000 is the most.` : undefined;
 }
 
+/** What was meant, and which parts made no sense and were left out. One bad part does not cost the other sixty. */
+export function mendModel(raw: unknown): { model: unknown; left: string[] } {
+  let v = raw;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return { model: raw, left: [] };
+    }
+  }
+  if (!v || typeof v !== 'object') return { model: raw, left: [] };
+  const o = v as Record<string, unknown>;
+  const parts = mendParts(o.parts);
+  if (!Array.isArray(parts)) return { model: v, left: [] };
+  const left: string[] = [];
+  const names = new Map<string, number>();
+  const good = parts.flatMap((p) => {
+    const r = PART.safeParse(p);
+    const why = r.success ? NEEDS[r.data.shape](r.data) && `it needs ${NEEDS[r.data.shape](r.data)}` : r.error.issues[0] && `${r.error.issues[0].path.join('.')}: ${r.error.issues[0].message}`;
+    const name = String((p as { name?: string })?.name ?? 'a part');
+    if (why || !r.success) return left.push(`${name} (${String(why).slice(0, 90)})`), [];
+    // Two of the same name become "leg" and "leg 2".
+    const k = name.toLowerCase();
+    const n = (names.get(k) ?? 0) + 1;
+    names.set(k, n);
+    return [n > 1 ? { ...(p as object), name: `${name.slice(0, 36)} ${n}` } : p];
+  });
+  // When most of it is wrong, it is better written again.
+  if (left.length > parts.length * 0.35) return { model: { ...o, parts }, left: [] };
+  return { model: { name: String(o.name ?? 'Model').trim().slice(0, 60) || 'Model', ...(o.about ? { about: String(o.about).slice(0, 300) } : {}), parts: good.slice(0, 220) }, left };
+}
+const mendParts = (v: unknown): unknown => {
+  let p = v;
+  if (typeof p === 'string') {
+    try {
+      p = JSON.parse(p);
+    } catch {
+      return v;
+    }
+  }
+  return Array.isArray(p) ? p.map((x, i) => mendPart(x, i, Object.keys(PART.shape), MATERIALS, SHAPES)) : v;
+};
+
 export interface Item {
   id: string;
   name: string;
@@ -124,6 +168,7 @@ export class Workshop {
   /** What the window shows, or showed last. */
   current?: string;
   private readonly waiting = new Map<string, (s: Seen) => void>();
+  private readonly left = new Map<string, string[]>();
   private old: { id: string; model: Model }[] = [];
 
   constructor(
@@ -231,7 +276,7 @@ export class Workshop {
   }
 
   /** Shows it, waits for the window to draw it, and has somebody with eyes look at it. */
-  private async look(k: Kept, wish: string, signal: AbortSignal): Promise<string> {
+  private async look(k: Kept, wish: string, signal: AbortSignal, whole = false): Promise<string> {
     if (!this.d.watched()) {
       this.show({ id: k.id });
       return '';
@@ -243,18 +288,23 @@ export class Workshop {
     this.show({ id: k.id });
     const s = await drawn;
     if (!s || signal.aborted) return '';
-    const notes = [s.size ? `It is ${s.size.map((v) => Math.round(v * 100) / 100).join(' x ')} in all (x, y, z).` : '', s.loose.length ? `These parts touch nothing and hang in the air: ${s.loose.slice(0, 12).join(', ')}. Move them to where they belong, unless they are meant to float.` : ''].filter(Boolean);
+    const notes = [s.size ? `It is ${s.size.map((v) => Math.round(v * 100) / 100).join(' x ')} in all (x, y, z).` : '', s.loose.length && !whole ? `These parts touch nothing and hang in the air: ${s.loose.slice(0, 12).join(', ')}. Move them to where they belong, unless they are meant to float.` : ''].filter(Boolean);
     if (s.picture) {
       const models = await this.d.models().catch(() => []);
       const said = await see(
         models,
         { mediaType: 'image/jpeg', data: s.picture },
-        `This is a 3D model that should be: ${wish.trim().replace(/\.*$/, '').slice(0, 600)}. It is shown from two sides. Be a strict art director. Does somebody who sees it know at once what it is? Name the three things that would improve it most: wrong proportions, missing or misplaced parts, parts that look too plain, colours. Name parts by what they are and say what to change, in one line each. If it is really good, say only "It looks right".`,
+        whole ? `Somebody ordered a 3D model of: ${wish.slice(0, 600)}. It is shown from two sides. In two sentences: what does it look like, and does it fit?` : `This is a 3D model that should be: ${wish.trim().replace(/\.*$/, '').slice(0, 600)}. It is shown from two sides. Be a strict art director. Does somebody who sees it know at once what it is? Name the three things that would improve it most: wrong proportions, missing or misplaced parts, parts that look too plain, colours. Name parts by what they are and say what to change, in one line each. If it is really good, say only "It looks right".`,
         AbortSignal.any([signal, AbortSignal.timeout(60000)])
       ).catch(() => '');
       if (said) notes.push(`How it looks: ${said.slice(0, 1200)}`);
     }
     return notes.length ? `\n${notes.join('\n')}` : '';
+  }
+
+  /** The same for a ready file: it is shown, and somebody with eyes says whether it is what was asked for. */
+  async judge(k: Kept, wish: string, signal: AbortSignal): Promise<string> {
+    return (await this.look(k, wish, signal, true)).replace(/\n$/, '');
   }
 
   tools(): ToolDef[] {
@@ -265,6 +315,12 @@ export class Workshop {
         summary: 'Build a 3D model of anything out of parts, and show it in the workshop, where the user can turn it and pull it apart by hand.',
         doc: `Use when the user wants to see something in 3D, a hologram, a model, or how something is built. ${GUIDE}`,
         args: MODEL,
+        mend: (raw) => {
+          const { model, left } = mendModel(raw);
+          const name = (model as { name?: string })?.name;
+          if (name) left.length ? this.left.set(name, left) : this.left.delete(name);
+          return model;
+        },
         examples: [{ say: 'show me a desk lamp in 3D', call: LAMP }],
         risk: 'automatic',
         timeoutMs: 200000,
@@ -272,7 +328,9 @@ export class Workshop {
           const bad = checkModel(m);
           if (bad) return notPossible(`${bad} Nothing was built.`);
           const k = this.save(m);
-          const looked = await this.look(k, `${m.name}. ${m.about ?? ''}`, ctx.signal);
+          const left = this.left.get(m.name) ?? [];
+          this.left.delete(m.name);
+          const looked = `${left.length ? `\nLeft out, because they made no sense: ${left.slice(0, 12).join('; ')}. Add them with change_3d if they matter.` : ''}${await this.look(k, `${m.name}. ${m.about ?? ''}`, ctx.signal)}`;
           return ok(`Built "${k.name}" with ${m.parts.length} parts. It is in the workshop, and the user sees it.${looked}${looked.includes('How it looks: ') && !/How it looks: "?It looks right/i.test(looked) ? '\nImprove it once or twice with change_3d before you tell the user it is ready.' : ''}`, { id: k.id });
         }
       }),
@@ -281,6 +339,12 @@ export class Workshop {
         summary: 'Change a 3D model in the workshop: move, recolour, add or remove parts.',
         doc: 'change has the parts to change by name, each with only what is different. add has whole new parts, as in build_3d. remove has names. To see how it is made now, use show_3d with do "read". Set undo to true to take the last change back.',
         args: z.object({ model: which, name: z.string().max(60).optional(), change: z.array(CHANGE).max(80).optional(), add: z.array(PART).max(120).optional(), remove: z.array(z.string().max(40)).max(120).optional(), undo: z.boolean().optional() }).strict(),
+        mend: (raw) => {
+          if (!raw || typeof raw !== 'object') return raw;
+          const o = raw as Record<string, unknown>;
+          const change = Array.isArray(o.change) ? o.change.map((c, i) => mendPart(c, i, [...Object.keys(PART.shape), 'rename'], MATERIALS, SHAPES)) : o.change;
+          return { ...o, ...(o.change ? { change } : {}), ...(o.add ? { add: mendParts(o.add) } : {}) };
+        },
         examples: [
           { say: 'make the wings longer and red', call: { change: [{ name: 'wing', size: [6, 0.1, 1.2], color: '#d33a2c' }] } },
           { say: 'take the antenna off', call: { remove: ['antenna'] } }

@@ -248,6 +248,11 @@ export class Stage {
     this.composer.addPass(new RenderPass(this.scene, this.cam));
     this.ao = new GTAOPass(this.scene, this.cam, 4, 4);
     this.ao.blendIntensity = 0.85;
+    // The floor ends somewhere, and its end must not be darkened into a line behind small things.
+    const ao = this.ao as unknown as { _overrideVisibility(): void; _restoreVisibility(): void };
+    const [hide, back] = [ao._overrideVisibility.bind(ao), ao._restoreVisibility.bind(ao)];
+    ao._overrideVisibility = () => (hide(), void (this.floor.visible = false));
+    ao._restoreVisibility = () => (back(), void (this.floor.visible = true));
     this.composer.addPass(this.ao);
     this.bloom = new UnrealBloomPass(new Vector2(4, 4), 0.4, 0.7, 0.92);
     this.composer.addPass(this.bloom);

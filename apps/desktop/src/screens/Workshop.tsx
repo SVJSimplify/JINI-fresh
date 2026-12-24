@@ -25,6 +25,12 @@ interface Item {
   parts?: number;
 }
 type Whole = Item & { model?: Model };
+interface Tripo {
+  on: boolean;
+  key: string;
+  keyUrl: string;
+  credits?: number;
+}
 
 const PICTURES = import.meta.glob<string>("../assets/workshop/*.webp", { eager: true, query: "?url", import: "default" });
 const pictureOf = (i: Item) => (i.starter ? PICTURES[`../assets/workshop/${i.id}.webp`] : thumb(i.id, i.at));
@@ -59,6 +65,7 @@ export function Workshop() {
   const [shelf, setShelf] = useState(false);
   const list = useRpc(() => client.call<{ items: Item[]; current?: string }>("workshop.list"), [], ["workshop.changed"]);
   const wanted = useWanted();
+  const tripo = useRpc(() => client.call<Tripo>("sculpt.status"), [], ["workshop.changed"]);
 
   useEffect(() => {
     let live = true;
@@ -224,7 +231,7 @@ export function Workshop() {
             <button className="shop-btn shop-icon" onClick={() => void act(async () => { const was = await client.call<Item | null>("workshop.back", { id: item.id }); if (!was) throw new Error("There is no earlier version since Jini started"); await put(item.id); })} title="Take the last change back" aria-label="Take the last change back"><Undo2 size={17} /></button>
           )}
         </div>
-        <Ask item={item} loading={loading} />
+        <Ask item={item} loading={loading} tripo={!!tripo.data?.on} />
       </footer>
 
       <AnimatePresence>
@@ -245,6 +252,7 @@ export function Workshop() {
                 </li>
               ))}
             </ul>
+            {tripo.data && <TripoKey s={tripo.data} />}
             <label className="shop-bring">
               <FileUp size={16} aria-hidden /> Open a .glb file
               <input type="file" accept=".glb" onChange={(e) => (void bring(e.target.files?.[0]), (e.target.value = ""))} />
@@ -260,15 +268,20 @@ export function Workshop() {
 
 const IDEAS = ["a mechanical keyboard", "a human heart", "a sports car from the sixties", "a lighthouse on a rock", "a robot arm", "a grand piano", "a space station", "a violin"];
 
+const WAYS = { change: ["Change", "Changes this model"], new: ["New", "Builds it from parts. Costs nothing extra and comes apart"], sculpt: ["Tripo", "Sculpted by Tripo in one piece. Uses your credits there"] } as const;
+
 /** Says what to build, or what should be different. It goes to the same chat as everything else. */
-function Ask({ item, loading }: { item: Whole | null; loading: boolean }) {
+function Ask({ item, loading, tripo }: { item: Whole | null; loading: boolean; tripo: boolean }) {
   const { chat, current } = chats.useChats();
   const [text, setText] = useState("");
-  const [fresh, setFresh] = useState(true);
+  const [how, setHow] = useState<"change" | "new" | "sculpt">("new");
+  const fresh = how !== "change";
   const [mine, setMine] = useState("");
   const [idea] = useState(() => IDEAS[Math.floor(Math.random() * IDEAS.length)]!);
   // Its own model is what one goes on working on.
-  useEffect(() => setFresh(!item || !!item.starter || item.kind === "file"), [item]);
+  const own = !!item && !item.starter && item.kind === "parts";
+  useEffect(() => setHow((h) => (own ? "change" : h === "sculpt" ? h : "new")), [item, own]);
+  const ways = [...(own ? (["change"] as const) : []), "new" as const, ...(tripo ? (["sculpt"] as const) : [])];
   const step = chat.live?.items.filter((i) => i.kind === "tool" && i.status === "running").at(-1);
   const says = chat.live ? (step?.kind === "tool" ? stepWords(step) : chat.live.text.trim().split("\n").at(-1)?.slice(-140) || "Thinking about it") : mine === current ? chat.lines.at(-1)?.role !== "you" && chat.lines.at(-1)?.text.trim() : "";
   const send = () => {
@@ -276,7 +289,7 @@ function Ask({ item, loading }: { item: Whole | null; loading: boolean }) {
     if (!q) return;
     setMine(current);
     setText("");
-    void chats.send(fresh || !item ? `Build this in the 3D workshop: ${q}` : `Change the 3D model "${item.name}": ${q}`);
+    void chats.send(how === "sculpt" ? `Have Tripo sculpt this for the 3D workshop: ${q}` : fresh || !item ? `Build this in the 3D workshop: ${q}` : `Change the 3D model "${item.name}": ${q}`);
   };
   return (
     <div className="shop-ask">
@@ -290,10 +303,10 @@ function Ask({ item, loading }: { item: Whole | null; loading: boolean }) {
         )}
       </AnimatePresence>
       <form onSubmit={(e) => (e.preventDefault(), send())}>
-        {item && !item.starter && item.kind === "parts" && (
-          <button type="button" className="shop-kind" onClick={() => setFresh(!fresh)} title={fresh ? "Builds a new model. Press to change this one instead" : "Changes this model. Press to build a new one instead"}>{fresh ? "New" : "Change"}</button>
+        {ways.length > 1 && (
+          <button type="button" className="shop-kind" onClick={() => setHow(ways[(ways.indexOf(how) + 1) % ways.length]!)} title={`${WAYS[how][1]}. Press for: ${WAYS[ways[(ways.indexOf(how) + 1) % ways.length]!][0]}`}>{WAYS[how][0]}</button>
         )}
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={fresh ? `Build me ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={how === "sculpt" ? "A small green dragon, sitting" : fresh ? `Build me ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
         {chat.live ? (
           <button type="button" className="shop-go" onClick={() => void chats.stop()} aria-label="Stop"><Square size={13} fill="currentColor" /></button>
         ) : (
@@ -301,6 +314,46 @@ function Ask({ item, loading }: { item: Whole | null; loading: boolean }) {
         )}
       </form>
     </div>
+  );
+}
+
+/** An extra for animals, people and other soft shapes, on the person's own account. */
+function TripoKey({ s }: { s: Tripo }) {
+  const act = useAct();
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (s.on)
+    return (
+      <p className="shop-tripo">
+        <span>Tripo is connected{s.credits !== undefined ? `, ${Math.round(s.credits)} credits` : ""}</span>
+        <button onClick={() => void act(() => client.call("sculpt.forget"), "The Tripo key is gone")}>Forget the key</button>
+      </p>
+    );
+  if (!open)
+    return (
+      <p className="shop-tripo">
+        <span>Dragons and faces come out better with Tripo</span>
+        <button onClick={() => setOpen(true)}>Connect</button>
+      </p>
+    );
+  return (
+    <form
+      className="shop-key"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!key.trim() || busy) return;
+        setBusy(true);
+        void act(() => client.call("sculpt.connect", { key: key.trim() }, 40000), "Tripo is connected").then((ok) => (setBusy(false), ok && (setKey(""), setOpen(false))));
+      }}
+    >
+      <p>Tripo turns a sentence into one finished shape. Each one uses credits on your account there, and Jini asks you before it starts. What you describe is sent to Tripo.</p>
+      <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste your Tripo key" aria-label="Tripo key" autoComplete="off" autoFocus />
+      <div>
+        <button type="button" onClick={() => void client.call("link.open", { url: s.keyUrl })}>Get a key</button>
+        <button type="submit" disabled={!key.trim() || busy}>{busy ? "Trying it out" : "Connect"}</button>
+      </div>
+    </form>
   );
 }
 

@@ -1072,3 +1072,13 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .term-none .give { width: min(440px, 100%); }
 .term-none h1 { font: 500 26px/1.2 var(--serif); letter-spacing: -0.01em; }
 .term-none .give > p { color: var(--color-text-secondary); text-wrap: pretty; }
+.shop-tripo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 18px 12px; color: var(--color-text-secondary); font-size: 12.5px; line-height: 17px; }
+.shop-tripo button, .shop-key button { flex: none; height: 30px; padding: 0 11px; border: 1px solid var(--edge); border-radius: calc(9px * var(--round)); background: none; color: #f3f2ed; font: inherit; font-size: 12.5px; cursor: pointer; }
+.shop-tripo button:hover, .shop-key button:hover { border-color: #ffffff47; }
+.shop-key { display: grid; gap: 10px; padding: 4px 18px 14px; }
+.shop-key p { color: var(--color-text-secondary); font-size: 12.5px; line-height: 17px; }
+.shop-key input { box-sizing: border-box; width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--edge); border-radius: calc(10px * var(--round)); outline: 0; background: #ffffff0d; color: inherit; font: inherit; font-size: 13.5px; }
+.shop-key input:focus { border-color: var(--flame); }
+.shop-key div { display: flex; justify-content: flex-end; gap: 8px; }
+.shop-key button[type="submit"] { border-color: transparent; background: #f3f2ed; color: #17181a; }
+.shop-key button:disabled { opacity: 0.45; cursor: default; }

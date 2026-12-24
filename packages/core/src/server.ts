@@ -342,6 +342,10 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'workshop.remove': (p) => jini.workshop.remove(need(p.id, 'id')),
     'workshop.back': (p) => jini.workshop.back(need(p.id, 'id')) ?? null,
     'workshop.at': (p) => ((jini.workshop.current = need(p.id, 'id')), true),
+    // Tripo, with the user's own key. It only travels inwards.
+    'sculpt.status': () => jini.sculptor.status(),
+    'sculpt.connect': (p) => jini.sculptor.connect(need(p.key, 'key')),
+    'sculpt.forget': () => jini.sculptor.forget(),
     'workshop.seen': (p) => {
       const size = Array.isArray(p.size) && p.size.length === 3 ? (p.size.map(Number) as [number, number, number]) : undefined;
       jini.workshop.seen(need(p.id, 'id'), { picture: typeof p.picture === 'string' && p.picture.length < 3_000_000 ? Buffer.from(p.picture, 'base64') : undefined, loose: Array.isArray(p.loose) ? p.loose.map((x) => String(x).slice(0, 40)).slice(0, 40) : [], size });

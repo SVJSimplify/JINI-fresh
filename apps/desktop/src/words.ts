@@ -5,6 +5,7 @@ const DOING: Record<string, [now: string, done: string, base: string]> = {
   build_3d: ["Building in the workshop", "Built in the workshop", "build in the workshop"],
   change_3d: ["Changing the model", "Changed the model", "change the model"],
   show_3d: ["Going to the workshop", "Showed it in the workshop", "show it in the workshop"],
+  sculpt_3d: ["Tripo is sculpting", "Tripo sculpted", "have Tripo sculpt"],
   terminal: ["Working in the terminal", "Worked in the terminal", "work in the terminal"],
   edit_file: ["Editing", "Edited", "edit"],
   search_files: ["Searching your files for", "Searched your files for", "search your files for"],

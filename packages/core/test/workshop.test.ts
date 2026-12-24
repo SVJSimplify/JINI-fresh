@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MockLanguageModelV3 } from 'ai/test';
-import { checkModel, MODEL, Workshop, type Show } from '../src/workshop.js';
+import { checkModel, mendModel, MODEL, Workshop, type Show } from '../src/workshop.js';
+import { Sculptor } from '../src/sculpt.js';
+import { Store } from '../src/store.js';
 import { STARTERS } from '../src/workshop-starters.js';
 import { mix, PLAIN } from '../src/look.js';
 import { Wake } from '../src/speech/wake.js';
@@ -29,7 +31,7 @@ function shop(o: { watched?: boolean; eyes?: string } = {}) {
   });
   const use = (name: string, args: unknown) => {
     const t = w.tools().find((x) => x.name === name) as ToolDef;
-    return t.run(t.args.parse(args) as never, ctx as never) as Promise<{ status: string; say?: string; reason?: string; data?: { id: string } }>;
+    return t.run(t.args.parse(t.mend ? t.mend(args) : args) as never, ctx as never) as Promise<{ status: string; say?: string; reason?: string; data?: { id: string } }>;
   };
   return { w, use, shown, looked, dir };
 }
@@ -137,5 +139,97 @@ describe('Hey Jini', () => {
     expect(n).toBe(1);
     w.rest();
     expect(w.listening()).toBe(false);
+  });
+});
+
+describe('what small models write', () => {
+  it('is read as it was meant', () => {
+    const { model, left } = mendModel({
+      name: 'Robot',
+      parts: JSON.stringify([
+        { name: 'body', type: 'cube', dimensions: { x: 2, y: '3', z: 1 }, position: { x: 0, y: 1.5, z: 0 }, material: 'brushed steel', colour: 'dark red', smoothness: 0.4 },
+        { name: 'leg', shape: 'Cylinder', radius: '0.2', height: 1, at: [0.5, 0, 0], color: '#abc', material: 'unobtainium' },
+        { name: 'leg', shape: 'cylinder', radius: 0.2, height: 1, at: [-0.5, 0, 0], color: 'rgb(255, 0, 16)' },
+        { shape: 'cone', r: 0.4, h: 0.5, at: [0, 3.2, 0], scale: 2, note: null }
+      ])
+    });
+    expect(left).toEqual([]);
+    const p = MODEL.parse(model).parts;
+    expect(p[0]).toMatchObject({ shape: 'box', size: [2, 3, 1], at: [0, 1.5, 0], material: 'brushed', color: '#c8352b' });
+    expect(p[1]).toMatchObject({ name: 'leg', shape: 'cylinder', r: 0.2, h: 1, color: '#aabbcc', material: 'plastic' });
+    expect(p[2]).toMatchObject({ name: 'leg 2', color: '#ff0010' });
+    expect(p[3]).toMatchObject({ name: 'cone 4', shape: 'cylinder', r2: 0, scale: [2, 2, 2] });
+    expect(checkModel(MODEL.parse(model))).toBeUndefined();
+  });
+  it('one part without sense does not cost the others, and is named', async () => {
+    const { use, w } = shop();
+    const parts = [1, 2, 3, 4].map((i) => ({ name: `ball ${i}`, shape: 'sphere', r: 1, at: [i, 0, 0] }));
+    const r = JSON.stringify(await use('build_3d', { name: 'Balls', parts: [...parts, { name: 'thing', shape: 'hypercube' }, { name: 'no size', shape: 'box' }] }));
+    expect(r).toContain('4 parts');
+    expect(r).toContain('thing (');
+    expect(r).toContain('no size (it needs size)');
+    expect(w.list()[0]!.parts).toBe(4);
+  });
+  it('mostly nonsense is sent back instead of drawn', () => {
+    expect(MODEL.safeParse(mendModel({ name: 'x', parts: [{ name: 'a', shape: 'what' }, { name: 'b', shape: 'sphere', r: 1 }] }).model).success).toBe(false);
+  });
+  it('leaves good models exactly as they are', () => {
+    for (const s of STARTERS) expect(MODEL.parse(mendModel(s.model).model), s.id).toEqual(MODEL.parse(s.model));
+  });
+});
+
+describe('Tripo', () => {
+  type Call = { url: string; auth?: string; body?: Record<string, unknown> };
+  const make = (o: { states?: object[]; yes?: boolean; balance?: () => Response } = {}) => {
+    const calls: Call[] = [];
+    const states = [...(o.states ?? [{ status: 'queued' }, { status: 'running', progress: 40 }, { status: 'success', output: { model_url: 'https://files.example/m.glb' } }])];
+    const dir = mkdtempSync(join(tmpdir(), 'jini-tripo-'));
+    const { w } = shop();
+    const good = (data: object) => Response.json({ code: 0, status: 'success', data });
+    const s = new Sculptor({
+      store: new Store(join(dir, 'x.db')),
+      workshop: w,
+      broker: { request: async () => ({ approved: o.yes ?? true, risk: 'controlled', reason: 'no' }) as never },
+      onChange: () => undefined,
+      every: 1,
+      fetch: (async (url: string, i?: RequestInit) => {
+        calls.push({ url, auth: (i?.headers as Record<string, string>)?.authorization, body: i?.body ? JSON.parse(String(i.body)) : undefined });
+        if (url.endsWith('/account/balance')) return o.balance?.() ?? good({ balance: 300, frozen: 0 });
+        if (url.endsWith('/text-to-model')) return good({ task_id: 't1', status: 'queued' });
+        if (url.includes('/tasks/')) return good({ task_id: 't1', ...(states.length > 1 ? states.shift() : states[0]) });
+        return new Response('glTF-the-dragon');
+      }) as never
+    });
+    const t = s.tool();
+    const run = () => t.run({ name: 'Dragon', prompt: 'a small green dragon' } as never, ctx as never).then((r) => JSON.stringify(r));
+    return { s, w, calls, run };
+  };
+  it('keeps a key only when it works, and never shows it', async () => {
+    const bad = make({ balance: () => Response.json({ code: 2, message: 'no' }, { status: 401 }) });
+    await expect(bad.s.connect('tsk_wrong-key-123')).rejects.toThrow('did not accept that key');
+    expect(bad.s.status().on).toBe(false);
+    const { s } = make();
+    const st = await s.connect('tsk_secret-key-12345');
+    expect(st).toMatchObject({ on: true, credits: 300 });
+    expect(JSON.stringify(st)).not.toContain('secret-key');
+    expect(s.forget().on).toBe(false);
+  });
+  it('makes one, orders it once, and does not hand the key to the file server', async () => {
+    const { s, w, calls, run } = make();
+    expect(await run()).toContain('not connected');
+    await s.connect('tsk_secret-key-12345');
+    expect(await run()).toContain('Tripo made');
+    expect(w.list()[0]).toMatchObject({ name: 'Dragon', kind: 'file' });
+    expect(calls.filter((c) => c.url.endsWith('/text-to-model'))).toHaveLength(1);
+    expect(calls.at(-1)).toMatchObject({ url: 'https://files.example/m.glb', auth: undefined });
+  });
+  it('asks before it spends, and says plainly what went wrong', async () => {
+    const no = make({ yes: false });
+    await no.s.connect('tsk_secret-key-12345');
+    expect(await no.run()).toContain('denied');
+    expect(no.calls.some((c) => c.url.endsWith('/text-to-model'))).toBe(false);
+    const f = make({ states: [{ status: 'failed', error_message: 'too vague' }] });
+    await f.s.connect('tsk_secret-key-12345');
+    expect(await f.run()).toContain('too vague');
   });
 });
