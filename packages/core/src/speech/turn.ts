@@ -10,6 +10,8 @@ export interface TurnDeps {
   on(h: Heard): void;
   fail(e: Error): void;
   rate?: number;
+  /** The least time between two looks at one sentence while it is still being spoken. */
+  lookMs?: number;
 }
 
 /** A pause this long ends a sentence that sounds complete. Shorter ones cut off people who stop to think. */
@@ -82,6 +84,10 @@ export class Turn {
   private peak = 0.02;
   private jini = false;
   private told = false;
+  /** To know whether to stop speaking, the words are needed soon, whatever that costs. */
+  private every(): number {
+    return this.jini ? 350 : (this.d.lookMs ?? 350);
+  }
 
   constructor(private readonly d: TurnDeps) {
     this.rate = d.rate ?? 16000;
@@ -111,7 +117,7 @@ export class Turn {
       this.spoken += w.length;
       if (!this.speaking) {
         this.speaking = true;
-        this.nextLook = this.spoken + this.rate * 0.35;
+        this.nextLook = this.spoken + (this.rate * this.every()) / 1000;
       }
       if (!this.told && !this.jini && this.spoken > this.rate * 0.16) this.tell();
       if (this.spoken >= this.nextLook) this.look();
@@ -184,7 +190,7 @@ export class Turn {
       .finally(() => {
         this.busy = false;
         const took = Date.now() - t0;
-        this.nextLook = this.spoken + (this.rate * Math.max(350, took * 1.6)) / 1000;
+        this.nextLook = this.spoken + (this.rate * Math.max(this.every(), took * 1.6)) / 1000;
         // Something was said while it was being read.
         if (this.asked && (gen !== this.gen || this.spoken > spokenThen) && !this.speaking) {
           this.asked = 0;

@@ -37,6 +37,9 @@ export interface SpeechStatus {
   error?: string;
   megabytes: number;
   loaded: boolean;
+  /** On this PC, or with a service on the internet, which then has a name. */
+  where?: 'here' | 'cloud';
+  service?: string;
 }
 
 export interface SpeechDeps {

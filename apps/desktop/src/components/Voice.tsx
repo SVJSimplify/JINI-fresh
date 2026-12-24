@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { Check, Mic, MicOff, Square, X } from "lucide-react";
+import { client } from "../api";
+import { plain } from "../hooks";
 import { moves } from "../motion";
 import * as voice from "../voice";
 import { ease } from "./Page";
@@ -113,14 +117,77 @@ export function Dictating({ onDone }: { onDone: () => void }) {
 
 const mb = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} GB` : `${n} MB`);
 
-/** Asked once, before the first word: the voice is a download, and then it is Jini's own. */
+/** A key for a voice service. Tried out before it is kept. */
+export function CloudKey({ onDone }: { onDone?: () => void }) {
+  const s = voice.useVoice().setup;
+  const services = s?.cloud?.services ?? [];
+  const [id, setId] = useState(s?.cloud?.now ?? services[0]?.id ?? "");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const one = services.find((x) => x.id === id) ?? services[0];
+  if (!one) return null;
+  const connect = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await voice.connectCloud(one.id, key.trim());
+      setKey("");
+      onDone?.();
+    } catch (e) {
+      setError(plain(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="cloud-key"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && (key.trim() || one.key)) void connect();
+      }}
+    >
+      <div className="picks" role="radiogroup" aria-label="Voice service">
+        {services.map((x) => (
+          <button
+            key={x.id}
+            type="button"
+            role="radio"
+            aria-checked={x.id === one.id}
+            onClick={() => {
+              setId(x.id);
+              setKey("");
+              setError("");
+            }}
+          >
+            <b>{x.name}</b>
+            <span>{x.about}</span>
+          </button>
+        ))}
+      </div>
+      <TextInput label={`${one.name} key`} type="password" value={key} onChange={setKey} placeholder={one.key ? `Saved: ${one.key}` : "Paste the key"} width="100%" autoComplete="off" status={error ? { type: "error", message: error } : undefined} />
+      <div className="dialog-acts">
+        <Button label={`Get a ${one.name} key`} variant="ghost" onClick={() => void client.call("link.open", { url: one.keyUrl })} />
+        <Button label={busy ? "Trying it out" : "Connect"} type="submit" variant="primary" isLoading={busy} isDisabled={!key.trim() && !one.key} />
+      </div>
+    </form>
+  );
+}
+
+/** Asked once, before the first word: a service on the internet, or a download that is then Jini's own. */
 export function VoiceSetup({ onReady }: { onReady: (what: voice.VoiceMode) => void }) {
   const v = voice.useVoice();
   const s = v.setup;
   const what = v.asking;
   const [seen, setSeen] = useState(false);
+  const [way, setWay] = useState<"cloud" | "here">("cloud");
+  const getting = s?.state === "getting";
   useEffect(() => {
-    if (what) setSeen(true);
+    if (what) {
+      setSeen(true);
+      setWay(s?.state === "getting" || s?.state === "failed" ? "here" : "cloud");
+    }
   }, [what]);
   useEffect(() => {
     if (what && s?.state === "ready") {
@@ -130,39 +197,49 @@ export function VoiceSetup({ onReady }: { onReady: (what: voice.VoiceMode) => vo
   }, [what, s?.state]);
   if (!seen) return null;
   const close = () => voice.askSetup("");
-  const getting = s?.state === "getting";
   return (
-    <Dialog isOpen={!!what} onOpenChange={(o) => !o && close()} width={440}>
+    <Dialog isOpen={!!what} onOpenChange={(o) => !o && close()} width={480}>
       <DialogHeader title="Give Jini ears and a voice" onOpenChange={close} />
       <div className="dialog-form">
-        <p>
-          One download of {mb(s?.megabytes ?? 612)}, then it works without internet. Jini hears soft speech, knows when you have finished, and answers out loud. What you say is recognised on this PC, and no sound is sent anywhere.
-        </p>
-        {getting && (
-          <div className="getting" role="progressbar" aria-valuenow={Math.round((s.progress ?? 0) * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Download">
-            <i>
-              <b style={{ transform: `scaleX(${s.progress ?? 0})` }} />
-            </i>
-            <small>
-              {s.what}
-              <span>{Math.round((s.progress ?? 0) * 100)}%</span>
-            </small>
-          </div>
+        <SegmentedControl label="Where" value={way} onChange={(x) => setWay(x as "cloud" | "here")}>
+          <SegmentedControlItem value="cloud" label="Online service" />
+          <SegmentedControlItem value="here" label="On this PC" />
+        </SegmentedControl>
+        {way === "cloud" ? (
+          <>
+            <p>Nothing to download. What you say while you talk with Jini is sent to the service you pick, and it counts on your account there.</p>
+            <CloudKey />
+          </>
+        ) : (
+          <>
+            <p>One download of {mb(s?.megabytes ?? 612)}, then it works without internet. What you say is recognised on this PC, and no sound is sent anywhere.</p>
+            {getting && (
+              <div className="getting" role="progressbar" aria-valuenow={Math.round((s.progress ?? 0) * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Download">
+                <i>
+                  <b style={{ transform: `scaleX(${s.progress ?? 0})` }} />
+                </i>
+                <small>
+                  {s.what}
+                  <span>{Math.round((s.progress ?? 0) * 100)}%</span>
+                </small>
+              </div>
+            )}
+            {s?.state === "failed" && <p className="ask-care">{s.error}</p>}
+            <div className="dialog-acts">
+              {getting ? (
+                <>
+                  <Button label="Stop" variant="ghost" onClick={() => void voice.cancelInstall()} />
+                  <Button label="Go on in the background" onClick={close} />
+                </>
+              ) : (
+                <>
+                  <Button label="Not now" variant="ghost" onClick={close} />
+                  <Button label={s?.state === "failed" ? "Try again" : "Download"} variant="primary" onClick={() => void voice.install()} />
+                </>
+              )}
+            </div>
+          </>
         )}
-        {s?.state === "failed" && <p className="ask-care">{s.error}</p>}
-        <div className="dialog-acts">
-          {getting ? (
-            <>
-              <Button label="Stop" variant="ghost" onClick={() => void voice.cancelInstall()} />
-              <Button label="Go on in the background" onClick={close} />
-            </>
-          ) : (
-            <>
-              <Button label="Not now" variant="ghost" onClick={close} />
-              <Button label={s?.state === "failed" ? "Try again" : "Download"} variant="primary" onClick={() => void voice.install()} />
-            </>
-          )}
-        </div>
       </div>
     </Dialog>
   );

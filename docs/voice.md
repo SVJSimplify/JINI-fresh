@@ -8,8 +8,12 @@ Jini has its own ears and voice. See "Talking with Jini" in the README for what 
 | Sound to the core and back | binary WebSocket frames: 16 kHz mono 16-bit in; out: utterance number (u32), rate (u32), 16-bit samples |
 | When a person has started and finished | `packages/core/src/speech/turn.ts` |
 | Models, in a process of their own | `packages/core/src/speech/worker.ts`, set up by `index.ts` |
+| A service on the internet instead of the models (Deepgram, ElevenLabs) | `packages/core/src/speech/cloud.ts` |
+| Which of the two is in use, and the keys | `packages/core/src/speech/box.ts` |
 | The conversation: answering, interrupting, news, yes and no | `packages/core/src/speech/talk.ts` |
 
-RPC: `voice.status`, `voice.install`, `voice.start { mode: "talk" | "dictate", sessionId }`, `voice.stop`, `voice.commit`, `voice.hush`, `voice.say { text }`, `voice.style { sid, speed }`. Events: `voice.state`, `voice.heard`, `voice.saying`, `voice.level`, `voice.hush`, `voice.duck`, `voice.error`. They go only to the window that has the microphone.
+A cloud service gets sound only while someone speaks: silence is told from speech on the PC (`Gate`). To add a service, add an entry to `CLOUD` with `hear`, `speak` and `voices`. A key is kept only after it spoke a sentence and understood it again.
+
+RPC: `voice.connect { service, key }`, `voice.here`, `voice.forgetKey { service }`, `voice.choose { voice, lang }`, `voice.voices`, `voice.status`, `voice.install`, `voice.start { mode: "talk" | "dictate", sessionId }`, `voice.stop`, `voice.commit`, `voice.hush`, `voice.say { text }`, `voice.style { sid, speed }`. Events: `voice.state`, `voice.heard`, `voice.saying`, `voice.level`, `voice.hush`, `voice.duck`, `voice.error`. They go only to the window that has the microphone.
 
 A yes or no in words answers an open question (`approvals.say`). Payments, passwords and security settings still need the button on the screen.

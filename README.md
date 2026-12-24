@@ -23,7 +23,7 @@ Looking around happens at once. Commands that change something, sending, deletin
 
 Press the wave button next to the message box and talk. Jini hears soft speech, waits while you think, answers out loud while it is still writing, and stops the moment you talk over it. The microphone button next to it only writes down what you say. Bigger work goes on in the background while you keep talking.
 
-The first time it downloads two open models (about 612 MB). After that speech is recognised and spoken on your PC, and no sound leaves it. What you said goes to your language model as text, like a typed message. Choose the voice and its speed in Settings.
+The first time you choose where that happens. **Online service:** paste a [Deepgram](https://console.deepgram.com/) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key. Nothing is downloaded, and the sound of what you say goes to that service. **On this PC:** it downloads two open models (about 612 MB), and no sound leaves your PC. What you said goes to your language model as text, like a typed message. Choose the voice and its speed in Settings.
 
 In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
 

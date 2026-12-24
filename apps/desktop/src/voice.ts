@@ -4,7 +4,7 @@ import { plain } from "./hooks";
 
 /**
  * The window's half of Jini's voice: the microphone, the speaker, and what is going on, for the screens that
- * show it. Recognising and speaking happen in the core, on this PC.
+ * show it. The core recognises and speaks, on this PC or with a service the person connected.
  */
 export type VoiceState = "off" | "waking" | "listening" | "hearing" | "thinking" | "speaking";
 export type VoiceMode = "dictate" | "talk";
@@ -16,6 +16,17 @@ export interface VoiceSetup {
   megabytes: number;
   loaded: boolean;
   style?: { sid: number; speed: number };
+  /** On this PC, or with a service on the internet. */
+  where?: "here" | "cloud";
+  service?: string;
+  cloud?: Cloud;
+}
+export type Lang = "auto" | "en" | "hi" | "te";
+export interface Cloud {
+  now?: string;
+  services: { id: string; name: string; about: string; keyUrl: string; key: string; langs: Lang[] }[];
+  voice?: string;
+  lang: Lang;
 }
 interface Voice {
   state: VoiceState;
@@ -147,19 +158,20 @@ function play(data: ArrayBuffer): void {
   src.start(at);
   until = at + buf.duration;
   sources.push(src);
-  window.setTimeout(() => sources.includes(src) && set({ saying: words.get(id) ?? "" }), (at - ctx.currentTime) * 1000);
+  window.setTimeout(() => sources.includes(src) && set({ saying: words.get(id) ?? v.saying }), (at - ctx.currentTime) * 1000);
   if (first) {
     window.clearTimeout(quietAt);
     void client.call("voice.playing", { on: true }).catch(() => undefined);
   }
   src.onended = () => {
     sources = sources.filter((s) => s !== src);
-    words.delete(id);
+    // One sentence can come in many pieces, so its words stay until all is quiet.
     if (!sources.length) quietAt = window.setTimeout(quiet, 120);
   };
 }
 function quiet(): void {
   if (sources.length) return;
+  if (words.size > 60) words.clear();
   set({ saying: "" });
   void client.call("voice.playing", { on: false }).catch(() => undefined);
 }
@@ -223,6 +235,10 @@ export async function look(): Promise<VoiceSetup> {
   return setup;
 }
 export const install = () => client.call("voice.install").then(look);
+export const connectCloud = (service: string, key: string) => client.call("voice.connect", { service, key }, 60000).then(look);
+export const useHere = () => client.call("voice.here").then(look);
+export const forgetKey = (service: string) => client.call("voice.forgetKey", { service }).then(look);
+export const choose = (p: { voice?: string; lang?: Lang }) => client.call("voice.choose", p).then(look);
 export const cancelInstall = () => client.call("voice.cancel").then(look);
 export const setStyle = async (style: { sid?: number; speed?: number }) => {
   await client.call("voice.style", style);

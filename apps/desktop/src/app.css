@@ -943,3 +943,11 @@ html[data-theme="light"] :is(.focus-card, .member:hover, .know-card:hover, .styl
 html[data-theme="light"] .astryx-switch-thumb { --color-background-surface: #fff; }
 dialog :is(h1, h2, h3) { font-family: var(--serif); }
 html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-icon-secondary: #cfcdc4; --color-text-secondary: #cfcdc4; }
+
+/* ---------- a key for the voice ---------- */
+.cloud-key { display: grid; gap: 14px; }
+.cloud-key .picks { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.cloud-key .picks button { justify-items: start; align-content: start; gap: 4px; min-height: 0; padding: 14px 16px; text-align: left; }
+.cloud-key .picks b { color: var(--color-text-primary); font-weight: 600; font-size: 14.5px; }
+.cloud-key .picks span { font-size: 13px; line-height: 1.4; }
+.stack > .stack, .stack > .cloud-key { width: 100%; }

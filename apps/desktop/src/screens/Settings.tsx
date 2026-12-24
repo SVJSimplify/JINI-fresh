@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { client } from "../api";
@@ -9,7 +10,7 @@ import { Dot, Offline, Page, Rows, RowText, Section } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { setMotion, stillByWindows, useMoves } from "../motion";
 import * as voice from "../voice";
-import { VoiceSetup } from "../components/Voice";
+import { CloudKey, VoiceSetup } from "../components/Voice";
 import { ADVANCED, LOOK_BACK, YOURS } from "../nav";
 import { toolWords } from "../words";
 import { Links } from "./Advanced";
@@ -144,35 +145,75 @@ function You() {
 
 const VOICES = ["Ada", "Bela", "Cora", "Devi", "Esha", "Farhan", "Gabe", "Hari", "Ian", "Jon"];
 
-/** Jini's own ears and voice. */
+const LANGS: Record<voice.Lang, string> = { auto: "Any language", en: "English", hi: "Hindi", te: "Telugu" };
+
+/** Jini's ears and voice: with a service on the internet, or with the models on this PC. */
 function Speaks() {
   const v = voice.useVoice();
+  const act = useAct();
+  const [changing, setChanging] = useState(false);
   useEffect(() => void voice.look().catch(() => undefined), []);
   const s = v.setup;
+  const cloud = s?.cloud;
+  const now = cloud?.now;
+  const list = useRpc(() => (now ? client.call<{ id: string; name: string; about?: string }[]>("voice.voices", undefined, 30000) : Promise.resolve([])), [now]);
   if (!s) return null;
   const sid = s.style?.sid ?? 0;
   const speed = s.style?.speed ?? 1.05;
-  const hear = (style: { sid?: number; speed?: number }) => void voice.setStyle(style).then(() => voice.aloud("Hi, this is how I sound."));
+  const service = cloud?.services.find((x) => x.id === now);
+  const sample = () => voice.aloud("Hi, this is how I sound.");
+  const hear = (style: { sid?: number; speed?: number }) => void voice.setStyle(style).then(sample);
+  const voices = list.data ?? [];
+  // The one in use is shown even when it is not on the account's own list.
+  const options = [...(cloud?.voice && !voices.some((x) => x.id === cloud.voice) ? [{ value: cloud.voice, label: "The usual voice" }] : []), ...voices.map((x) => ({ value: x.id, label: x.about ? `${x.name}, ${x.about}` : x.name }))];
   return (
-    <Section title="Voice" about="Talk with Jini, or dictate. It is recognised on this PC, and no sound is sent anywhere" actions={s.state === "ready" ? <Dot tone="ok">Ready</Dot> : s.state !== "getting" ? <Button label="Set up" size="sm" onClick={() => voice.askSetup("aloud")} /> : undefined}>
+    <Section
+      title="Voice"
+      about={now ? `Talk with Jini, or dictate. What you say goes to ${service?.name}, which turns it into text and speaks the answers` : "Talk with Jini, or dictate. It is recognised on this PC, and no sound is sent anywhere"}
+      actions={s.state === "ready" ? !changing && <Button label="Change" size="sm" onClick={() => setChanging(true)} /> : s.state !== "getting" ? <Button label="Set up" size="sm" onClick={() => voice.askSetup("aloud")} /> : undefined}
+    >
       {s.state === "ready" ? (
         <div className="stack">
-          <div className="chips" role="radiogroup" aria-label="Voice">
-            {VOICES.map((n, i) => (
-              <button key={n} role="radio" aria-checked={i === sid} onClick={() => hear({ sid: i })}>
-                {n}
-              </button>
-            ))}
-          </div>
+          <p>
+            <Dot tone="ok">{now ? `${service?.name}, online` : "On this PC"}</Dot>
+          </p>
+          {changing && (
+            <div className="stack">
+              <CloudKey onDone={() => (setChanging(false), sample())} />
+              <div className="dialog-acts">
+                <Button label="Close" variant="ghost" onClick={() => setChanging(false)} />
+                {service && <Button label="Forget this key" variant="ghost" onClick={() => void act(() => voice.forgetKey(service.id), "The key is gone").then(() => setChanging(false))} />}
+                {now && <Button label="Use this PC instead" onClick={() => void act(() => voice.useHere(), "Jini hears and speaks on this PC").then(() => setChanging(false))} />}
+              </div>
+            </div>
+          )}
+          {now ? (
+            <>
+              <Selector label="Voice" options={options} value={cloud?.voice ?? ""} onChange={(x) => x && void voice.choose({ voice: x }).then(sample)} width="100%" />
+              <SegmentedControl label="You speak" value={cloud?.lang ?? "en"} onChange={(x) => void voice.choose({ lang: x as voice.Lang })}>
+                {(service?.langs ?? []).map((l) => (
+                  <SegmentedControlItem key={l} value={l} label={LANGS[l]} />
+                ))}
+              </SegmentedControl>
+            </>
+          ) : (
+            <div className="chips" role="radiogroup" aria-label="Voice">
+              {VOICES.map((n, i) => (
+                <button key={n} role="radio" aria-checked={i === sid} onClick={() => hear({ sid: i })}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
           <SegmentedControl label="Speed" value={speed < 0.98 ? "slow" : speed > 1.12 ? "fast" : "normal"} onChange={(x) => hear({ speed: x === "slow" ? 0.9 : x === "fast" ? 1.25 : 1.05 })}>
             <SegmentedControlItem value="slow" label="Slower" />
             <SegmentedControlItem value="normal" label="Normal" />
             <SegmentedControlItem value="fast" label="Faster" />
           </SegmentedControl>
-          <p className="hush">Jini understands English best for now</p>
+          {!now && <p className="hush">Jini understands English best here. An online service also knows Hindi and Telugu</p>}
         </div>
       ) : (
-        <p className="hush">{s.state === "getting" ? `${s.what}, ${Math.round((s.progress ?? 0) * 100)}%` : (s.error ?? `One download of ${s.megabytes} MB. After that it works without internet`)}</p>
+        <p className="hush">{s.state === "getting" ? `${s.what}, ${Math.round((s.progress ?? 0) * 100)}%` : (s.error ?? "Connect an online service, or download a voice that works without internet")}</p>
       )}
       <VoiceSetup onReady={() => undefined} />
     </Section>

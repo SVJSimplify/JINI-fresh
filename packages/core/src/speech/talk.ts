@@ -191,6 +191,8 @@ export class Talk {
     if (m.t === 'error') {
       this.d.emit({ type: 'voice.error', message: m.message });
       if (/stopped by itself/.test(m.message)) this.stop();
+      // What was said got lost on the way, so there is nothing to answer.
+      else if (this.state === 'hearing') this.set(this.open ? 'thinking' : 'listening');
       return;
     }
     if (!this.on()) return;

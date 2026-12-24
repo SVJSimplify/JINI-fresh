@@ -176,7 +176,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'commands.stop': (p) => jini.terminal.kill(need(p.id, 'id')),
     'live.stop': () => (jini.liveStop(), true),
     // Jini's own ears and voice.
-    'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle() }),
+    'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle(), cloud: jini.speech.state() }),
+    // A service on the internet instead of the models on this PC. Keys only travel inwards.
+    'voice.connect': (p) => jini.speech.connect(p.service, String(p.key ?? '')),
+    'voice.here': () => jini.speech.useHere(),
+    'voice.forgetKey': (p) => jini.speech.forget(p.service),
+    'voice.choose': (p) => jini.speech.choose(p),
+    'voice.voices': () => jini.speech.voices(),
     'voice.install': () => (void jini.speech.install(), jini.speech.status()),
     // Getting ready before the button is pressed.
     'voice.warm': () => (jini.speech.installed() ? jini.speech.wake().then(() => true, () => false) : false),

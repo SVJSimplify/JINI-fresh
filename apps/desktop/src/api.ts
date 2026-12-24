@@ -106,7 +106,7 @@ export type RpcMethod =
   | "freefall.pointer"
   | "commands.running"
   | "commands.stop"
-  | "voice.status" | "voice.install" | "voice.cancel" | "voice.warm" | "voice.style" | "voice.start" | "voice.stop" | "voice.commit" | "voice.playing" | "voice.say" | "voice.hush";
+  | "voice.status" | "voice.connect" | "voice.here" | "voice.forgetKey" | "voice.choose" | "voice.voices" | "voice.install" | "voice.cancel" | "voice.warm" | "voice.style" | "voice.start" | "voice.stop" | "voice.commit" | "voice.playing" | "voice.say" | "voice.hush";
 
 export interface SessionInfo {
   id: string;
