@@ -78,7 +78,7 @@ export function Done({ j }: { j: Job }) {
         <ChevronRight size={14} className={open ? "turned" : ""} aria-hidden />
       </button>
       {open && (
-        <motion.div className="proof" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, ease }}>
+        <motion.div className="proof" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.34, ease }}>
           <small>
             {jobWord(j)}, {when(j.updatedAt)}
           </small>

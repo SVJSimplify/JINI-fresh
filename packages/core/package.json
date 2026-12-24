@@ -33,6 +33,8 @@
     "@cline/shared": "^0.2.3",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "ai": "^7.1.16",
+    "fflate": "^0.8.4",
+    "unpdf": "^1.4.0",
     "ws": "^8.18.0",
     "zod": "^3.25.0"
   },

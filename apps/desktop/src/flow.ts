@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { moves } from "./motion";
 
 /**
  * Text that arrives in lumps, shown as a steady stream: it catches up quickly when much is waiting and slowly
@@ -42,7 +43,7 @@ export function useGlowIn(box: RefObject<HTMLElement | null>, length: number, on
   useLayoutEffect(() => {
     const reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
     const Range_ = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-    if (!on || !reg || !Range_ || !box.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!on || !reg || !Range_ || !box.current || !moves()) return;
     const size = (box.current.textContent ?? "").length;
     const seen = born.current.at(-1)?.upTo ?? 0;
     if (size < seen) born.current = [];

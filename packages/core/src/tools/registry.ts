@@ -1,7 +1,7 @@
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { z } from 'zod/v4';
 import type { RiskLevel } from '../contracts.js';
-import type { PermissionBroker } from '../permissions.js';
+import { asking, ruleFor, type PermissionBroker } from '../permissions.js';
 import type { ToolOutputStore } from './output-store.js';
 import type { ToolCtx, ToolDef, ToolOutcome } from './types.js';
 
@@ -27,7 +27,7 @@ export interface ToolHooks {
   onFinish?(outcome: ToolOutcome, callId?: string): void;
 }
 
-type Broker = Pick<PermissionBroker, 'request' | 'audit'> & Partial<Pick<PermissionBroker, 'waiting'>>;
+type Broker = Pick<PermissionBroker, 'request' | 'audit'> & Partial<Pick<PermissionBroker, 'waiting' | 'rules'>>;
 
 function schemaOf(def: ToolDef): Record<string, unknown> {
   if (def.jsonSchema) return def.jsonSchema;
@@ -135,14 +135,16 @@ export class ToolRegistry {
     }
     const args = parsed.data;
 
+    if (ruleFor(this.broker.rules?.() ?? [], name, args)?.effect === 'deny') return finish({ tool: name, status: 'denied', message: 'Not allowed: blocked by your rule' });
+
     if (def.risk !== 'self') {
       const risk = typeof def.risk === 'function' ? def.risk(args) : def.risk;
-      const decision = await this.broker.request({ type: name, description: (def.asks?.(args as never) ?? `${def.summary} ${JSON.stringify(args)}`).slice(0, 500), params: args as Record<string, unknown>, label: LABEL[name] ?? (/^mcp_/.test(name) ? `“${name.replace(/^mcp_[^_]+_/, '').replace(/_/g, ' ')}” in ${name.split('_')[1]}` : `this: ${def.summary.replace(/\.$/, '').slice(0, 90)}`) }, ctx.actor, risk, def.summary);
+      const decision = await asking.run(ctx.signal, () => this.broker.request({ type: name, description: (def.asks?.(args as never) ?? `${def.summary} ${JSON.stringify(args)}`).slice(0, 500), params: args as Record<string, unknown>, label: LABEL[name] ?? (/^mcp_/.test(name) ? `“${name.replace(/^mcp_[^_]+_/, '').replace(/_/g, ' ')}” in ${name.split('_')[1]}` : `this: ${def.summary.replace(/\.$/, '').slice(0, 90)}`) }, ctx.actor, risk, def.summary));
       if (!decision.approved) return finish({ tool: name, status: 'denied', message: `Not allowed: ${decision.reason}` });
     }
 
     try {
-      const r = await withTimeout(def.run(args, ctx), def.timeoutMs ?? 60000, ctx.signal, () => (this.broker.waiting?.(ctx.actor).length ?? 0) > 0);
+      const r = await withTimeout(asking.run(ctx.signal, () => def.run(args, ctx)), def.timeoutMs ?? 60000, ctx.signal, () => (this.broker.waiting?.(ctx.actor).length ?? 0) > 0);
       if (r.status === 'ok') {
         // The first line says what happened. The rest can be the contents of an app, which does not belong in a log.
         this.broker.audit(ctx.actor, name, 'automatic', 'executed', r.say.split('\n')[0]!);

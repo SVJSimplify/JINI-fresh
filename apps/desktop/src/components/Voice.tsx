@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Check, Mic, MicOff, Square, X } from "lucide-react";
+import { moves } from "../motion";
 import * as voice from "../voice";
 import { ease } from "./Page";
 
@@ -23,7 +24,7 @@ export function Wave({ bars = 28, height = 28, from = "in", quiet }: { bars?: nu
     let last = 0;
     let id = 0;
     const colour = getComputedStyle(c).color;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const still = !moves();
     const draw = (t: number) => {
       id = requestAnimationFrame(draw);
       const v = quiet ? 0 : from === "in" ? voice.loud.in : from === "out" ? voice.loud.out : Math.max(voice.loud.in, voice.loud.out);
@@ -67,7 +68,7 @@ export function VoiceBar() {
   if (v.saying) said.current = v.saying;
   const line = v.state === "speaking" ? v.saying || said.current : v.heard;
   return (
-    <motion.section className={`voice voice-${v.state}`} aria-label="Talking with Jini" initial={{ opacity: 0, y: 10, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.985 }} transition={{ duration: 0.26, ease }}>
+    <motion.section className={`voice voice-${v.state}`} aria-label="Talking with Jini" initial={{ opacity: 0, y: 10, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.985 }} transition={{ duration: 0.44, ease }}>
       <p className="voice-line" aria-live="polite">
         {line || <span>{v.muted ? "Your microphone is off" : v.state === "waking" ? "Go ahead, I'm waking up" : v.state === "thinking" ? "" : "Say something"}</span>}
       </p>
@@ -177,7 +178,7 @@ export function VoiceTrouble() {
   return (
     <AnimatePresence>
       {error && (
-        <motion.p className="dock-says" role="alert" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+        <motion.p className="dock-says" role="alert" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
           {error}
         </motion.p>
       )}

@@ -19,7 +19,7 @@ function NavRow({ p, on }: { p: Place; on: boolean }) {
   const I = p.icon;
   return (
     <button className={`nav${on ? " on" : ""}`} onClick={() => go(p.id)} aria-current={on ? "page" : undefined}>
-      {on && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.28, ease }} />}
+      {on && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.48, ease }} />}
       <I size={18} strokeWidth={1.7} aria-hidden />
       <span>{p.label}</span>
     </button>
@@ -29,7 +29,7 @@ function NavRow({ p, on }: { p: Place; on: boolean }) {
 function ChatRow({ s, on, working, onRename, onDelete }: { s: SessionInfo; on: boolean; working: boolean; onRename: () => void; onDelete: () => void }) {
   const act = useAct();
   return (
-    <motion.div layout="position" className={`chat-row${on ? " on" : ""}`} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.22, ease }}>
+    <motion.div layout="position" className={`chat-row${on ? " on" : ""}`} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.37, ease }}>
       <button
         className="chat-name"
         onClick={() => {
@@ -108,7 +108,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               void act(chats.create);
             }}
           >
-            {fresh && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.24, ease }} />}
+            {fresh && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.41, ease }} />}
             <Plus size={18} strokeWidth={1.8} aria-hidden />
             <span>New</span>
           </button>
@@ -130,7 +130,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         <div className="side-group">
           {tabs.map((t) => (
             <button key={t.id} className={`nav${at === `ext:${t.id}` ? " on" : ""}`} onClick={() => go(`ext:${t.id}`)} title={t.description} aria-current={at === `ext:${t.id}` ? "page" : undefined}>
-              {at === `ext:${t.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.24, ease }} />}
+              {at === `ext:${t.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.41, ease }} />}
               <span>{t.title}</span>
             </button>
           ))}
@@ -145,7 +145,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
         <AnimatePresence initial={false}>
           {!shut && (
-            <motion.div key="recents" className="side-group side-recents" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease }}>
+            <motion.div key="recents" className="side-group side-recents" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.41, ease }}>
               <AnimatePresence initial={false}>
                 {used.map((s) => (
                   <ChatRow key={s.id} s={s} on={at === "home" && s.id === current} working={!!all[s.id]?.live} onRename={() => start("rename", s)} onDelete={() => start("delete", s)} />
@@ -157,13 +157,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </div>
       <AnimatePresence initial={false}>
         {working && (
-          <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.2, ease }}>
+          <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.34, ease }}>
             <OctagonX size={16} strokeWidth={1.8} aria-hidden />
             Stop everything
           </motion.button>
         )}
         {update.kind !== "idle" && (
-          <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+          <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
             <p>
               {update.kind === "ready" && `Jini ${update.version} is here`}
               {update.kind === "waiting" && "Restarts as soon as the running work is done"}

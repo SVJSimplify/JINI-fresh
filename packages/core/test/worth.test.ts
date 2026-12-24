@@ -142,6 +142,8 @@ describe('for the person', () => {
     [['user', 'wants to', 'open a bakery'], 'You want to open a bakery', 'plans'],
     [['user', 'teaches', 'maths'], 'You teach maths', 'you'],
     [['user', 'landlord is', 'Mr Rao'], 'Your landlord is Mr Rao', 'people'],
+    [['user', 'building', 'an app for farmers'], 'You are building an app for farmers', 'work'],
+    [['user', 'sibling', 'Ravi'], 'Your sibling is Ravi', 'people'],
     [['Goa', 'is', 'warm in winter'], 'Goa is warm in winter', 'more']
   ])('%j', ([subject, predicate, object], text, group) => {
     const s = sentence({ subject, predicate, object });

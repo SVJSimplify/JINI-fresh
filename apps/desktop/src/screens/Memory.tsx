@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
 import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
 import { Button } from "@astryxdesign/core/Button";
-import { IconButton } from "@astryxdesign/core/IconButton";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
+import { useToast } from "@astryxdesign/core/Toast";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { AlarmClock, AppWindow, Bot, FileText, Hash, Lightbulb, ListChecks, MessageSquare, PlaySquare, Plug, Sparkles, User, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
+import { AlarmClock, AppWindow, Bot, BriefcaseBusiness, Compass, FileText, Hash, Heart, Lightbulb, ListChecks, MessageSquare, Pencil, PlaySquare, Plug, Shapes, Sparkles, Trash2, User, UserRound, UsersRound, Wrench, type LucideIcon } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
-import { Blank, count, ease, Offline, Page, Rows, RowText, Sure, Waiting, when } from "../components/Page";
+import { Focus } from "../components/Focus";
+import { Blank, count, Offline, Page, Rows, Sure, Waiting, when } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { go } from "../nav";
 
@@ -44,7 +43,12 @@ interface Fact {
   createdAt: number;
   via?: "told" | "chat" | "correction";
   chat?: string;
+  /** Said the way a person would, and the part that can be changed. */
+  lead: string;
+  value: string;
+  group: Group;
 }
+type Group = "you" | "people" | "work" | "likes" | "plans" | "more";
 /** A way of doing something that worked, checked at the time. */
 interface HowTo {
   steps: { text: string; who?: string }[];
@@ -97,9 +101,20 @@ const GROUPS: [string, Kind[]][] = [
   ["Agents and apps", ["agent", "app", "profile", "skill", "plugin"]]
 ];
 const ORDER: Kind[] = ["fact", "person", "topic", "reminder", "routine", "agent", "app", "profile", "skill", "plugin", "howto", "file", "job", "chat"];
+/** What there is to know about somebody. An empty one says how to fill it. */
+const CARDS: { id: Group; title: string; icon: LucideIcon; about: string; say: string }[] = [
+  { id: "you", title: "You", icon: User, about: "Who you are and how you live", say: "I live in Pune and I'm allergic to peanuts" },
+  { id: "people", title: "People", icon: UsersRound, about: "Who matters to you", say: "My sister Meera works at a bakery" },
+  { id: "work", title: "Work and projects", icon: BriefcaseBusiness, about: "What you do and what you are building", say: "I'm building an app for farmers" },
+  { id: "likes", title: "Likes", icon: Heart, about: "What you enjoy, and what you don't", say: "I love old Hindi songs" },
+  { id: "plans", title: "Plans", icon: Compass, about: "Where you are heading", say: "I'm saving for a trip to Japan" },
+  { id: "more", title: "Everything else", icon: Shapes, about: "What fits nowhere else", say: "" }
+];
+/** The map starts with you, your people and your facts. The rest is one press away. */
+const TUCKED = ["Chats", "Work", "Agents and apps"];
 const KEEP: Record<Fact["layer"], string> = { core: "Kept for good", episodic: "Fades if it never comes up", working: "Only for today" };
 
-const FROM: Record<NonNullable<Fact["via"]>, string> = { told: "You told Jini,", chat: "Picked up from a chat,", correction: "From how you corrected Jini," };
+const FROM: Record<NonNullable<Fact["via"]>, string> = { told: "You told Jini", chat: "Picked up from a chat", correction: "From how you corrected Jini" };
 
 type Dotted = Node<{ kind: Kind; name: string; sub?: string; state: "" | "on" | "near" | "far" }, "thing">;
 
@@ -211,137 +226,242 @@ function settle(at: Map<string, { x: number; y: number }>, m: MapData, kids: Map
 
 export function Memory() {
   const online = useOnline();
-  const r = useRpc(() => client.call<MapData>("fabric.map"), [], ["changed:memory", "changed:schedule", "changed:agents", "changed:jobs", "changed:chats"]);
-  const facts = useRpc(() => client.call<Fact[]>("memory.list"), [], ["changed:memory"]);
-  const learned = useRpc(() => client.call<Learned[]>("memory.learned"), [], ["changed:memory"]);
-  const [view, setView] = useState("map");
-  const [pick, setPick] = useState("");
-  const [find, setFind] = useState("");
   const act = useAct();
+  const facts = useRpc(() => client.call<Fact[]>("memory.list"), [], ["changed:memory"]);
+  const map = useRpc(() => client.call<MapData>("fabric.map"), [], ["changed:memory", "changed:schedule", "changed:agents", "changed:jobs", "changed:chats"]);
+  const learned = useRpc(() => client.call<Learned[]>("memory.learned"), [], ["changed:memory"]);
+  const [view, setView] = useState<"cards" | "map">("cards");
+  /** The card in front: a group of facts, the ways that worked, or one thing with all that belongs to it. */
+  const [open, setOpen] = useState<{ group: Group } | { thing: string } | "ways" | null>(null);
+  const [find, setFind] = useState("");
   const reload = () => {
-    r.reload();
     facts.reload();
+    map.reload();
     learned.reload();
   };
-  const [hidden, setHidden] = useState<string[]>([]);
-  const all = r.data;
-  // Hiding a kind also takes the lines to it away. What only hung on it moves next to you.
-  const m = useMemo<MapData | null>(() => {
-    if (!all) return null;
-    const off = new Set(GROUPS.filter(([g]) => hidden.includes(g)).flatMap(([, k]) => k));
-    if (!off.size) return all;
-    const things = all.things.filter((t) => !off.has(t.kind));
-    const ids = new Set(things.map((t) => t.id));
-    return { ...all, things, ties: all.ties.filter((t) => ids.has(t.a) && ids.has(t.b)) };
-  }, [all, hidden]);
-  const close = useMemo(() => new Set((m?.ties ?? []).flatMap((t) => (t.a === pick ? [t.b] : t.b === pick ? [t.a] : []))), [m, pick]);
-  const [flow, setFlow] = useState<ReactFlowInstance<Dotted> | null>(null);
-  // The card takes room from the map, so what was picked is brought back into view.
-  useEffect(() => {
-    const t = window.setTimeout(() => void flow?.fitView(pick ? { nodes: [{ id: pick }, ...[...close].map((id) => ({ id }))], maxZoom: 1.1, padding: 0.25, duration: 320 } : { maxZoom: 1.1, padding: 0.08, duration: 320 }), 380);
-    return () => window.clearTimeout(t);
-  }, [pick, flow]);
-  // New things come into view by themselves, unless the person moved the map to look at something.
-  const moved = useRef(false);
-  const shown = m?.things.length ?? 0;
-  useEffect(() => {
-    if (!flow || pick || moved.current) return;
-    const t = window.setTimeout(() => void flow.fitView({ maxZoom: 1.1, padding: 0.12, duration: 320 }), 120);
-    return () => window.clearTimeout(t);
-  }, [shown, flow]);
-  const have = GROUPS.map(([g, kinds]) => [g, (all?.things ?? []).filter((t) => kinds.includes(t.kind)).length] as const).filter(([, n]) => n > 0);
-  const spots = useMemo(() => (m ? place(m) : null), [m]);
-  const nodes = useMemo<Dotted[]>(
-    () => (m && spots ? m.things.flatMap((t) => (spots.has(t.id) ? [{ id: t.id, type: "thing" as const, position: spots.get(t.id)!, data: { kind: t.kind, name: t.name, sub: t.sub, state: !pick ? "" : t.id === pick ? "on" : close.has(t.id) ? "near" : "far" } } as Dotted] : [])) : []),
-    [m, spots, pick, close]
-  );
-  const edges = useMemo<Edge[]>(
-    () => (m?.ties ?? []).map((t) => {
-      const on = !!pick && (t.a === pick || t.b === pick);
-      return { id: `${t.a}|${t.rel}|${t.b}`, source: t.a, target: t.b, type: "straight", className: on ? "tie-on" : pick ? "tie-far" : undefined, label: on && t.rel !== "has" ? t.rel : undefined };
-    }),
-    [m, pick]
-  );
+  // In the order they were told: a sister comes before what is known about her.
+  const all = useMemo(() => facts.data && [...facts.data].sort((a, b) => a.createdAt - b.createdAt), [facts.data]);
+  const m = map.data;
   const searching = find.trim().length > 1;
+  const thing = open && typeof open === "object" && "thing" in open ? open.thing : "";
+  const group = open && typeof open === "object" && "group" in open ? CARDS.find((c) => c.id === open.group) : undefined;
+  const ways = learned.data ?? [];
 
   return (
     <Page
       title="Memory"
-      about="What Jini knows and what it worked out. Kept on this PC, and given to your language model when you chat"
+      about="What Jini knows about you. Kept on this PC, and shown to your language model when it matters"
       wide
       actions={
         online &&
-        m && (
+        all && (
           <>
-            <TextInput label="Search memory" isLabelHidden value={find} onChange={setFind} placeholder="Search" size="sm" width={220} autoComplete="off" />
-            <SegmentedControl label="View" size="sm" value={view} onChange={setView}>
-              <SegmentedControlItem value="map" label="Map" />
-              <SegmentedControlItem value="list" label="List" />
-            </SegmentedControl>
+            <TextInput label="Search memory" isLabelHidden value={find} onChange={setFind} placeholder="Search" size="sm" width={200} autoComplete="off" />
+            <Button label={view === "map" ? "Back to the cards" : "See how it connects"} size="sm" variant="ghost" onClick={() => setView(view === "map" ? "cards" : "map")} />
           </>
         )
       }
     >
       {!online ? (
         <Offline />
-      ) : r.err ? (
-        <Blank tone="bad" title="That didn't load" hint={r.err} action={<Button label="Try again" size="sm" onClick={reload} />} />
-      ) : !m ? (
+      ) : facts.err && !all ? (
+        <Blank tone="bad" title="That didn't load" hint={facts.err} action={<Button label="Try again" size="sm" onClick={reload} />} />
+      ) : !all ? (
         <Waiting />
+      ) : searching ? (
+        <Found query={find.trim()} onPick={(id) => setOpen({ thing: id })} />
+      ) : view === "map" ? (
+        m ? <Woven all={m} pick={thing} onPick={(id) => setOpen(id ? { thing: id } : null)} /> : <Waiting />
       ) : (
         <>
-          <div className="section section-body between">
-            <Switch
-              label="Let Jini learn"
-              description="From what you say, how you correct it and which way of doing a job worked. Never passwords, PINs or card numbers. It never changes what Jini is allowed to do"
-              value={m.learning}
-              changeAction={async (on) => void (await act(() => client.call("memory.setLearning", { on })).then(r.reload))}
-            />
-            <div className="memory-count">
-              <p className="hush">{[count(m.counts.facts ?? 0, "fact"), count(learned.data?.length ?? 0, "way that worked", "ways that worked")].join(", ")}</p>
-              <Sure
-                label="Forget everything Jini learned"
-                action="Forget all"
-                title="Forget everything?"
-                description="Every fact and every way of doing things Jini learned goes. Chats, reminders and agents stay. Facts can be put back for a week, under What Jini did."
-                isDisabled={!(m.counts.facts || learned.data?.length)}
-                onYes={() => act(() => client.call("memory.forgetAll"), "Everything learned is forgotten").then(reload)}
-              />
-            </div>
+          <div className="know">
+            {CARDS.map((c) => {
+              const mine = all.filter((f) => f.group === c.id);
+              return c.id === "more" && !mine.length ? null : <Known key={c.id} c={c} facts={mine} onOpen={() => (mine.length ? setOpen({ group: c.id }) : (chats.write(c.say), go("home")))} />;
+            })}
           </div>
-          <div className={`memory${pick ? " memory-open" : ""}`}>
-            {searching ? (
-              <Found query={find.trim()} onPick={setPick} />
-            ) : view === "list" ? (
-              <FactList facts={facts.data ?? []} learned={learned.data ?? []} onPick={(name) => setPick(m.things.find((t) => t.name.toLowerCase() === name.toLowerCase())?.id ?? "you")} onGone={reload} />
-            ) : (all?.things.length ?? 0) < 2 ? (
-              <Blank title="Nothing here yet" hint="Try telling Jini: my sister Meera lives in Pune. It shows up here a moment later" action={<Button label="Go to chat" size="sm" onClick={() => go("home")} />} />
-            ) : (
-              <div className="flow memory-map">
-                <div className="memory-kinds" role="group" aria-label="Show on the map">
-                  {have.map(([g, n]) => (
-                    <button key={g} aria-pressed={!hidden.includes(g)} onClick={() => setHidden((h) => (h.includes(g) ? h.filter((x) => x !== g) : [...h, g]))}>
-                      {g} <small>{n}</small>
-                    </button>
-                  ))}
-                </div>
-                <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => setPick(n.id === pick ? "" : n.id)} onMoveStart={(e) => void (e && (moved.current = true))} onPaneClick={() => setPick("")} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.35, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements>
-                  <Background color="#262b29" gap={24} size={1} />
-                  <Controls showInteractive={false} />
-                </ReactFlow>
-              </div>
-            )}
-            <AnimatePresence>
-              {pick && (
-                <motion.aside key="card" className="section memory-card" aria-label="What Jini knows" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.24, ease }}>
-                  <Card id={pick} onPick={setPick} onGone={reload} />
-                </motion.aside>
+          <footer className="know-foot">
+            <Switch label="Let Jini learn as you talk" description="Never passwords, PINs or card numbers" value={m?.learning ?? true} changeAction={async (on) => void (await act(() => client.call("memory.setLearning", { on })).then(map.reload))} />
+            <div>
+              {ways.length > 0 && <Button label={count(ways.length, "way that worked", "ways that worked")} size="sm" variant="ghost" onClick={() => setOpen("ways")} />}
+              {(all.length > 0 || ways.length > 0) && (
+                <Sure
+                  label="Forget everything Jini learned"
+                  action="Forget everything"
+                  title="Forget everything?"
+                  description={`All ${count(all.length, "fact")} and every way of doing things go. Chats, reminders and agents stay. For a week you can put the facts back, under What Jini did.`}
+                  onYes={() => act(() => client.call("memory.forgetAll"), "Everything learned is forgotten").then(reload)}
+                />
               )}
-            </AnimatePresence>
-          </div>
+            </div>
+          </footer>
         </>
       )}
+      <Focus open={!!group} title={group?.title ?? ""} about={group?.about} onClose={() => setOpen(null)}>
+        <Told facts={(all ?? []).filter((f) => f.group === group?.id)} onChanged={reload} />
+      </Focus>
+      <Focus open={open === "ways"} title="Ways that worked" about="How Jini did jobs that turned out right" onClose={() => setOpen(null)}>
+        <Ways list={ways} onGone={reload} />
+      </Focus>
+      <Focus open={!!thing} title={m?.things.find((t) => t.id === thing)?.name ?? "What Jini knows"} onClose={() => setOpen(null)}>
+        <Card id={thing} onPick={(id) => setOpen(id ? { thing: id } : null)} onGone={reload} />
+      </Focus>
     </Page>
+  );
+}
+
+function Known({ c, facts, onOpen }: { c: (typeof CARDS)[number]; facts: Fact[]; onOpen: () => void }) {
+  return (
+    <button className={`know-card${facts.length ? "" : " know-empty"}`} onClick={onOpen} title={facts.length ? undefined : "Put this in the message box, to change and send"}>
+      <span className="know-head">
+        <c.icon size={18} strokeWidth={1.7} aria-hidden />
+        <b>{c.title}</b>
+        {facts.length > 0 && <small>{facts.length}</small>}
+      </span>
+      {facts.length ? (
+        <ul>
+          {facts.slice(0, 4).map((f) => (
+            <li key={f.id}>
+              {f.lead} {f.value}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>
+          Nothing yet. Try saying <q>{c.say}</q>
+        </p>
+      )}
+    </button>
+  );
+}
+
+/** Facts as sentences. Each can be put right or forgotten where it stands. */
+function Told({ facts, onChanged }: { facts: Fact[]; onChanged: () => void }) {
+  if (!facts.length) return <p className="hush pad">Nothing left here</p>;
+  return (
+    <ul>
+      {facts.map((f) => (
+        <Sentence key={f.id} f={f} onChanged={onChanged} />
+      ))}
+    </ul>
+  );
+}
+
+function Sentence({ f, onChanged }: { f: Fact; onChanged: () => void }) {
+  const act = useAct();
+  const toast = useToast();
+  const [edit, setEdit] = useState<string | null>(null);
+  const text = `${f.lead} ${f.value}`;
+  const forget = () =>
+    act(
+      () => client.call("memory.forgetOne", { id: f.id }),
+      () => {
+        const done = toast({ body: "Forgotten", isAutoHide: true, uniqueID: f.id, endContent: <Button label="Undo" size="sm" onClick={() => {
+          done();
+          void act(() => client.call("memory.restore", { id: f.id })).then(onChanged);
+        }} /> });
+        onChanged();
+      }
+    );
+  return (
+    <li className="told">
+      {edit === null ? (
+        <>
+          <div>
+            <p>{text}</p>
+            <small title={KEEP[f.layer]}>
+              {FROM[f.via ?? "told"]}, {when(f.createdAt)}
+            </small>
+          </div>
+          <button className="mini" aria-label={`Change: ${text}`} title="Change" onClick={() => setEdit(f.value)}>
+            <Pencil size={15} />
+          </button>
+          <button className="mini" aria-label={`Forget: ${text}`} title="Forget" onClick={() => void forget()}>
+            <Trash2 size={15} />
+          </button>
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(() => client.call("memory.change", { id: f.id, value: edit })).then((ok) => ok && (setEdit(null), onChanged()));
+          }}
+          onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), e.stopPropagation(), e.nativeEvent.stopImmediatePropagation(), setEdit(null))}
+        >
+          <span>{f.lead}</span>
+          <input autoFocus value={edit} onChange={(e) => setEdit(e.target.value)} aria-label={`The new text after "${f.lead}"`} />
+          <Button label="Save" size="sm" type="submit" isDisabled={!edit.trim()} />
+        </form>
+      )}
+    </li>
+  );
+}
+
+/** Everything and how it belongs together, with you in the middle. */
+function Woven({ all, pick, onPick }: { all: MapData; pick: string; onPick: (id: string) => void }) {
+  const [hidden, setHidden] = useState<string[]>(TUCKED);
+  // Hiding a kind also takes the lines to it away. What only hung on it moves next to you.
+  const m = useMemo<MapData>(() => {
+    const off = new Set(GROUPS.filter(([g]) => hidden.includes(g)).flatMap(([, k]) => k));
+    const things = all.things.filter((t) => !off.has(t.kind));
+    const ids = new Set(things.map((t) => t.id));
+    return { ...all, things, ties: all.ties.filter((t) => ids.has(t.a) && ids.has(t.b)) };
+  }, [all, hidden]);
+  const close = useMemo(() => new Set(m.ties.flatMap((t) => (t.a === pick ? [t.b] : t.b === pick ? [t.a] : []))), [m, pick]);
+  const [flow, setFlow] = useState<ReactFlowInstance<Dotted> | null>(null);
+  // New things come into view by themselves, unless the person moved the map to look at something.
+  const moved = useRef(false);
+  const shown = m.things.length;
+  useEffect(() => {
+    if (!flow || moved.current) return;
+    const t = window.setTimeout(() => void flow.fitView({ maxZoom: 1.15, padding: 0.12, duration: 640 }), 120);
+    return () => window.clearTimeout(t);
+  }, [shown, flow]);
+  const have = GROUPS.map(([g, kinds]) => [g, all.things.filter((t) => kinds.includes(t.kind)).length] as const).filter(([, n]) => n > 0);
+  const spots = useMemo(() => place(m), [m]);
+  const nodes = useMemo<Dotted[]>(
+    () => m.things.flatMap((t) => (spots.has(t.id) ? [{ id: t.id, type: "thing" as const, position: spots.get(t.id)!, data: { kind: t.kind, name: t.name, sub: t.sub, state: !pick ? "" : t.id === pick ? "on" : close.has(t.id) ? "near" : "far" } } as Dotted] : [])),
+    [m, spots, pick, close]
+  );
+  const edges = useMemo<Edge[]>(
+    () => m.ties.map((t) => ({ id: `${t.a}|${t.rel}|${t.b}`, source: t.a, target: t.b, type: "straight", className: pick ? (t.a === pick || t.b === pick ? "tie-on" : "tie-far") : undefined })),
+    [m, pick]
+  );
+  return (
+    <div className="flow memory memory-map">
+      <div className="memory-kinds" role="group" aria-label="Show on the map">
+        {have.map(([g, n]) => (
+          <button key={g} aria-pressed={!hidden.includes(g)} onClick={() => ((moved.current = false), setHidden((h) => (h.includes(g) ? h.filter((x) => x !== g) : [...h, g])))}>
+            {g} <small>{n}</small>
+          </button>
+        ))}
+      </div>
+      <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => onPick(n.id)} onMoveStart={(e) => void (e && (moved.current = true))} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.15, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }}>
+        <Background color="#262b29" gap={24} size={1} />
+        <Controls showInteractive={false} />
+      </ReactFlow>
+    </div>
+  );
+}
+
+function Ways({ list, onGone }: { list: Learned[]; onGone: () => void }) {
+  const act = useAct();
+  const ways = useRpc(() => client.call<{ on: boolean }>("memory.ways"));
+  return (
+    <>
+      {ways.data && <Switch label="Look here when planning something like it" description="In tests this made jobs neither faster nor better, so it starts switched off" value={ways.data.on} changeAction={async (on) => void (await act(() => client.call("memory.ways", { on })).then(ways.reload))} />}
+      <Rows items={list} id={(h) => h.id}>
+        {(h) => (
+          <>
+            <div className="row-text">
+              <strong>{h.name}</strong>
+              <Way h={h.data} />
+            </div>
+            <Sure label={`Forget how ${h.name} was done`} action="Forget" title="Forget this way?" description="Next time Jini works it out from the start." onYes={() => act(() => client.call("fabric.forget", { id: h.id }), "Forgotten").then(onGone)} />
+          </>
+        )}
+      </Rows>
+    </>
   );
 }
 
@@ -350,30 +470,20 @@ function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void
   const r = useRpc(() => client.call<About | null>("fabric.about", { id }).then((about) => ({ id, about })), [id]);
   useEffect(() => {
     // Forgotten somewhere else while it was open.
-    if (r.data?.id === id && !r.data.about) onPick("");
+    if (id && r.data?.id === id && !r.data.about) onPick("");
   }, [r.data]);
   const a = r.data?.about;
   if (r.err) return <Blank tone="bad" title="That didn't load" hint={r.err} />;
   if (!a || a.thing.id !== id) return <Waiting rows={2} />;
-  const [Icon, what] = KIND[a.thing.kind];
+  const what = KIND[a.thing.kind][1];
+  const meta = [a.thing.kind === "you" || a.thing.kind === "fact" ? "" : what, a.thing.data.when ?? "", a.thing.usedAt ? `last used ${when(a.thing.usedAt)}` : ""].filter(Boolean).join(", ");
   const person = a.thing.kind === "person" || a.thing.kind === "topic";
   return (
     <>
-      <header className="section-head">
-        <div>
-          <h2 className="memory-name">
-            <Icon size={16} strokeWidth={1.8} aria-hidden />
-            {a.thing.name}
-          </h2>
-          <p>{[a.thing.kind === "you" ? "" : a.thing.kind === "fact" ? "" : what, a.thing.data.when ?? "", a.thing.usedAt ? `last used ${when(a.thing.usedAt)}` : ""].filter(Boolean).join(", ")}</p>
-        </div>
-        <IconButton label="Close" icon={<X size={16} />} size="sm" variant="ghost" onClick={() => onPick("")} />
-      </header>
-      <div className="section-body stack">
+      {meta && <p className="hush memory-meta">{meta}</p>}
+      <div className="stack wide-stack">
         {a.facts.length > 0 && (
-          <Rows items={a.facts} id={(f) => f.id}>
-            {(f) => <FactRow f={f} onGone={() => (r.reload(), onGone())} />}
-          </Rows>
+          <Told facts={a.facts} onChanged={() => (r.reload(), onGone())} />
         )}
         {a.thing.note && (
           <div className="tips">
@@ -416,17 +526,6 @@ function Card({ id, onPick, onGone }: { id: string; onPick: (id: string) => void
   );
 }
 
-function FactRow({ f, onGone, bare }: { f: Fact; onGone: () => void; bare?: boolean }) {
-  const act = useAct();
-  const text = `${/^(user|me|i)$/i.test(f.subject) ? "You" : f.subject}: ${f.predicate} ${f.object}`;
-  return (
-    <>
-      <RowText title={bare ? `${f.predicate} ${f.object}` : text} meta={`${FROM[f.via ?? "told"]} ${when(f.createdAt)}. ${KEEP[f.layer]}`} />
-      <Sure label={`Forget: ${text}`} action="Forget" title="Forget this?" description={text} onYes={() => act(() => client.call("memory.forgetOne", { id: f.id }), "Forgotten").then(onGone)} />
-    </>
-  );
-}
-
 /** The steps that worked, and what did not. */
 function Way({ h }: { h: HowTo }) {
   return (
@@ -446,66 +545,6 @@ function Way({ h }: { h: HowTo }) {
         ))}
       </ol>
       {h.avoid.length > 0 && <p className="hush">Did not work: {h.avoid.join("; ")}</p>}
-    </div>
-  );
-}
-
-function FactList({ facts, learned, onPick, onGone }: { facts: Fact[]; learned: Learned[]; onPick: (name: string) => void; onGone: () => void }) {
-  const groups = useMemo(() => {
-    const by = new Map<string, Fact[]>();
-    for (const f of facts) {
-      const who = /^(user|me|i)$/i.test(f.subject) ? "You" : f.subject;
-      by.set(who, [...(by.get(who) ?? []), f]);
-    }
-    return [...by].sort(([a, x], [b, y]) => Number(b === "You") - Number(a === "You") || y.length - x.length || a.localeCompare(b));
-  }, [facts]);
-  const act = useAct();
-  const ways = useRpc(() => client.call<{ on: boolean }>("memory.ways"));
-  if (!groups.length && !learned.length) return <Blank title="No facts yet" hint="Things you tell Jini about yourself are listed here" />;
-  return (
-    <div className="memory-list">
-      {groups.map(([who, list]) => (
-        <section key={who} className="section" aria-label={who}>
-          <header className="section-head">
-            <button className="link" onClick={() => onPick(who)}>
-              {who}
-            </button>
-          </header>
-          <div className="section-body flush">
-            <Rows items={list} id={(f) => f.id}>
-              {(f) => <FactRow f={f} onGone={onGone} bare />}
-            </Rows>
-          </div>
-        </section>
-      ))}
-      {learned.length > 0 && (
-        <section className="section" aria-label="Ways that worked">
-          <header className="section-head">
-            <div>
-              <h2>Ways that worked</h2>
-              <p>How Jini did jobs that turned out right. In tests, planning with these made jobs neither faster nor better, so that part starts switched off</p>
-            </div>
-          </header>
-          {ways.data && (
-            <div className="section-body">
-              <Switch label="Look here when planning something like it" value={ways.data.on} changeAction={async (on) => void (await act(() => client.call("memory.ways", { on })).then(ways.reload))} />
-            </div>
-          )}
-          <div className="section-body flush">
-            <Rows items={learned} id={(h) => h.id}>
-              {(h) => (
-                <>
-                  <div className="row-text">
-                    <strong>{h.name}</strong>
-                    <Way h={h.data} />
-                  </div>
-                  <Sure label={`Forget how ${h.name} was done`} action="Forget" title="Forget this way?" description="Next time Jini works it out from the start." onYes={() => act(() => client.call("fabric.forget", { id: h.id }), "Forgotten").then(onGone)} />
-                </>
-              )}
-            </Rows>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

@@ -70,7 +70,7 @@ function Card({ req, more, drop, docked }: { req: PermissionRequest; more: numbe
       initial={{ opacity: 0, y: docked ? 14 : 0, x: docked ? 0 : 24 }}
       animate={{ opacity: 1, y: 0, x: 0 }}
       exit={{ opacity: 0, y: docked ? 8 : 0, x: docked ? 0 : 24 }}
-      transition={{ duration: 0.24, ease }}
+      transition={{ duration: 0.41, ease }}
     >
       <header aria-live="polite">
         <small>

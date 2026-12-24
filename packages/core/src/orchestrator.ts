@@ -33,6 +33,7 @@ import { isSecret, MemoryGraph, memoryTools, type Fact } from './memory.js';
 import { appNoteTool, Fabric, recallTool } from './fabric.js';
 import { AppIndex, findAppTool } from './apps.js';
 import { learn, learnAtOnce, recap, tidyFacts } from './learn.js';
+import { Attachments, type Attached } from './attach.js';
 import { groupOf, sentence, sift, type Group } from './worth.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
 import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
@@ -117,6 +118,8 @@ export interface HandleOptions {
   signal?: AbortSignal;
   origin?: 'user' | 'automation';
   sessionId?: string;
+  /** Files that go with the message, by the id they got when they were added. */
+  files?: string[];
 }
 
 export interface HandleResult {
@@ -229,6 +232,7 @@ export class Jini extends EventEmitter {
   readonly experience: Experience;
   /** How many phones are linked. The server knows. */
   phones: () => number = () => 0;
+  readonly attached: Attachments;
   readonly files: Files;
   /** Jini's own browser window, for work in the background. */
   readonly own: OwnBrowser;
@@ -379,7 +383,9 @@ export class Jini extends EventEmitter {
     this.fabric.onChange = () => this.emitEvent({ type: 'memory.changed' });
     this.experience = new Experience(this.fabric, () => this.learningOn());
     this.experience.trim();
-    this.files = new Files({ dataDir: this.dataDir, broker: this.broker, env: this.env, asked: (actor) => this.broker.whyFor?.(actor), onWrite: (n, sid, actor) => {
+    this.attached = new Attachments(this.dataDir);
+    this.sessions.files = (list) => this.attached.words(list, true);
+    this.files = new Files({ dataDir: this.dataDir, attached: this.attached.dir, broker: this.broker, env: this.env, asked: (actor) => this.broker.whyFor?.(actor), onWrite: (n, sid, actor) => {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
@@ -566,6 +572,7 @@ export class Jini extends EventEmitter {
     // Work that was cut off goes on where it can.
     if (this.bg) {
       this.jobs.resume();
+      for (const s of this.sessions.list(200)) if (this.jobs.untold(s.id).length) this.newsSoon(s.id);
       this.watchWorld();
     }
     if ((!opts.model || opts.freefall) && this.screenControlOn()) void this.freefall.start();
@@ -756,9 +763,9 @@ export class Jini extends EventEmitter {
   }
 
   /** What is known, in words a person would use, and the card each belongs on. */
-  known(): (Fact & { group: Group; lead: string; value: string })[] {
+  known(facts = this.memory.list()): (Fact & { group: Group; lead: string; value: string })[] {
     const people = this.fabric.people();
-    return this.memory.list().map((f) => ({ ...f, group: groupOf(f, people), ...sentence(f) }));
+    return facts.map((f) => ({ ...f, group: groupOf(f, people), ...sentence(f) }));
   }
 
   changeFact(id: string, value: string): boolean {
@@ -813,6 +820,7 @@ export class Jini extends EventEmitter {
   cancelTurn(sessionId?: string): boolean {
     const hit = sessionId ? [this.turns.get(sessionId)].filter((t) => t !== undefined) : [...this.turns.values()];
     for (const t of hit) t.ac.abort(new Error('cancelled'));
+    if (!sessionId) for (const a of this.unseen) a.abort(new Error('cancelled'));
     return hit.length > 0;
   }
 
@@ -832,6 +840,8 @@ export class Jini extends EventEmitter {
     this.newsTimers.delete(id);
     this.jobs.removeSession(id);
     this.fabric.drop(`chat:${id}`);
+    // The copies of attached files go with the chat they were given to.
+    for (const m of this.sessions.messages(id)) for (const p of m.parts) if (p.type === 'file') this.attached.drop(p.id);
     return this.sessions.delete(id);
   }
 
@@ -1223,7 +1233,8 @@ export class Jini extends EventEmitter {
     const answered = this.broker.answerInWords(text);
     if (answered) return this.say(session, text, { yes: 'OK, going ahead.', no: 'OK, I left it.', 'on screen': 'For this one I need you to press the button on the card itself.', which: 'More than one question is open. Please answer on the cards.' }[answered]);
     const prev = this.queues.get(session.id) ?? Promise.resolve();
-    const mine = prev.catch(() => undefined).then(() => this.runTurn(text, model, opts, this.sessions.get(session.id) ?? session));
+    const at = this.stops;
+    const mine = prev.catch(() => undefined).then(() => (at === this.stops ? this.runTurn(text, model, opts, this.sessions.get(session.id) ?? session) : this.say(session, text, 'Stopped.')));
     this.queues.set(session.id, mine);
     try {
       return await mine;
@@ -1251,7 +1262,8 @@ export class Jini extends EventEmitter {
   private async takeOn(text: string, session: SessionInfo, model: LanguageModel, goal: Goal, signal: AbortSignal): Promise<HandleResult | undefined> {
     const drafts = this.jobs.list(session.id, 5).filter((j) => j.draft && j.state === 'waiting');
     if (drafts.length === 1) {
-      const yes = yesOrNo(text) ?? (goesOn(text) ? true : undefined);
+      const t = text.trim();
+      const yes = yesOrNo(text) ?? (/^(not now|never ?mind)\b/i.test(t) ? false : goesOn(text) && !/^(thanks|thank you|thx|cool|nice|good)\b/i.test(t) ? true : undefined);
       if (yes) return this.jobs.go(drafts[0]!.id) && { ...this.tell(session.id, ON_IT, goal.id), goal, job: drafts[0]!.no };
       if (yes === false) return this.jobs.stop(drafts[0]!.id) ? { ...this.tell(session.id, 'OK, I left it.', goal.id), goal } : undefined;
     }
@@ -1290,7 +1302,11 @@ export class Jini extends EventEmitter {
   /** The person said something about one job, on its card or on the plan map. */
   tellJob(id: string, text: string): Job | undefined {
     const j = this.jobs.get(id);
-    if (j?.draft) return yesOrNo(text) || goesOn(text) ? this.jobs.go(id) : this.jobs.change(id, text);
+    if (j?.draft) {
+      const no = yesOrNo(text) === false || /^(not now|never ?mind)\b/i.test(text.trim());
+      if (no) return this.jobs.stop(id) ? this.jobs.get(id) : undefined;
+      return yesOrNo(text) || goesOn(text) ? this.jobs.go(id) : this.jobs.change(id, text);
+    }
     if (j?.waits?.includes(NEEDS_SCREEN) && (yesOrNo(text) || goesOn(text))) {
       this.site.goAhead(id);
       return this.jobs.get(id);
@@ -1543,14 +1559,15 @@ export class Jini extends EventEmitter {
     // "/command args" from an installed plugin becomes that command's prompt.
     const said = text;
     const expanded = this.plugins.expand(text);
-    text = expanded.text;
+    const files = (opts.files ?? []).slice(0, 10).map((id) => this.attached.get(id)).filter((f): f is Attached => !!f);
+    text = files.length ? `${expanded.text}\n\n${this.attached.words(files)}` : expanded.text;
     const goal = this.newGoal(said);
     if (expanded.command) goal.decisions.push(`command: ${expanded.command}`);
     goal.decisions.push('mode: agent');
     this.save(goal);
     for (const id of videoIdsIn(`${said}\n${text}`)) this.videos.add(id);
     if (session) {
-      this.sessions.append(session.id, 'user', [{ type: 'text', text: said }], goal.id);
+      this.sessions.append(session.id, 'user', [{ type: 'text', text: said }, ...files.map((f) => ({ type: 'file' as const, ...f }))], goal.id);
       if (session.messageCount === 0) this.sessions.rename(session.id, said.slice(0, 60));
     }
 
@@ -1560,6 +1577,7 @@ export class Jini extends EventEmitter {
     const signal = opts.signal ? AbortSignal.any([ac.signal, opts.signal]) : ac.signal;
     const turn = { ac, goalId: goal.id, text: said, reply: '', steps: goal.plan, parts, startedAt: Date.now() };
     const sessionId = session?.id;
+    if (!sessionId) this.unseen.add(ac);
     if (sessionId) {
       this.turns.set(sessionId, turn);
       this.emitEvent({ type: 'turn.started', goalId: goal.id, sessionId, text: said });
@@ -1573,12 +1591,13 @@ export class Jini extends EventEmitter {
       try {
         // Live control happens right in front of the person, so it is neither planned in the background nor sent there.
         const here = !!session && this.checks.has(session.id);
-        if (this.bg && session && !here && !fromAutomation && !expanded.command) {
+        // A file is looked at in the chat itself. The planner sees words only, and long text is not a big job.
+        if (this.bg && session && !here && !fromAutomation && !expanded.command && !files.length) {
           const taken = await this.takeOn(text, session, model, goal, signal);
           if (taken) return taken;
         }
         const late: { job?: ReturnType<Jobs['adopt']> } = {};
-        const body = this.runTurnBody({ text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation, late });
+        const body = this.runTurnBody({ pictures: files.flatMap((f) => this.attached.picture(f) ?? []), text, said, model, session, history, goal, parts, steps, signal, turn, fromAutomation, late });
         if (!this.bg || !session || fromAutomation || here) return await body;
         // Work that takes long goes on by itself, and the chat is free again.
         const t = { timer: undefined as NodeJS.Timeout | undefined };
@@ -1603,6 +1622,7 @@ export class Jini extends EventEmitter {
         if (parts.some((p) => p.type === 'tool' && ON_SCREEN.has(p.tool))) this.tellPointer({ hide: true });
       }
     } finally {
+      this.unseen.delete(ac);
       if (sessionId) {
         if (this.turns.get(sessionId) === turn) this.turns.delete(sessionId);
         this.emitEvent({ type: 'turn.finished', goalId: goal.id, sessionId });
@@ -1611,6 +1631,7 @@ export class Jini extends EventEmitter {
   }
 
   private async runTurnBody(t: {
+    pictures: { mediaType: string; data: Uint8Array }[];
     text: string;
     said: string;
     model: LanguageModel;
@@ -1657,6 +1678,7 @@ export class Jini extends EventEmitter {
         fallbacks: await this.fallbackModels(),
         registry: this.tools,
         history,
+        pictures: t.pictures,
         // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
         text: `${text}\n\n(Now: ${nowText()})${this.fabric.forMessage(text, page.ids, session?.id)}${this.takeNote(session?.id)}`,
         maxSteps: MAX_STEPS,
@@ -1755,6 +1777,7 @@ export class Jini extends EventEmitter {
       reply = signal.aborted ? `${partial}${outcomes.length ? did : ''}Stopped.` : err instanceof EmptyReply ? 'The language model sent back an empty reply. Try again, or pick another model in Settings.' : `${partial}${did}${did ? 'Then I lost the language model. ' : ''}${whyNot(err, this.setup.services().find((x) => x.now)?.id === 'free' ? 'The free service' : (this.setup.services().find((x) => x.now)?.name ?? 'The language model'))}${did ? ' What is listed above did happen.' : ''}`;
       this.broker.audit('jini', 'llm.request', 'automatic', 'failed', msg.slice(0, 300));
     }
+    for (const p of parts) if (p.type === 'tool' && p.status === 'running') p.status = 'failed';
     goal.activeWorkers = [];
     goal.decisions.push(`tools: ${outcomes.map((o) => `${o.tool}=${o.status}`).join(', ') || 'none'}`);
     this.save(goal);
@@ -2031,6 +2054,9 @@ export class Jini extends EventEmitter {
     this.scheduler.onRemoved = (automation) => !this.undoing && u.add('schedule', `Removed "${automation.name}"`, { automation });
   }
   private undoing = false;
+  /** Turns with no chat (automations), so Stop reaches them too. */
+  private readonly unseen = new Set<AbortController>();
+  private stops = 0;
 
   putBack(id?: number): string {
     this.undoing = true;
@@ -2063,6 +2089,7 @@ export class Jini extends EventEmitter {
   /** The big red button: every answer, job, agent and screen step ends now. Reminders stay. */
   stopEverything(): { turns: number; jobs: number } {
     const turns = this.turns.size;
+    this.stops++;
     this.cancelTurn();
     const jobs = this.stopJobs(this.jobs.open().map((j) => j.id));
     this.coders.stopAll();

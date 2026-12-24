@@ -33,6 +33,8 @@ export interface AgentInput {
   ctx: ToolCtx;
   history: { role: 'user' | 'assistant'; content: string }[];
   text: string;
+  /** Pictures that go with the message. A model that cannot see gets a note instead. */
+  pictures?: { mediaType: string; data: Uint8Array }[];
   system?: string;
   maxSteps?: number;
   hooks?: ToolHooks;
@@ -49,6 +51,8 @@ export interface AgentInput {
   retry?: RetryPolicy;
   stallMs?: number;
 }
+
+export const BLIND = '(Not from the user. The language model in use cannot look at pictures. Say so in one sentence, and that another model can be picked in Settings. Do not guess what is in the picture.)';
 
 export interface AgentResult {
   text: string;
@@ -134,6 +138,8 @@ export async function runAgent(input: AgentInput): Promise<AgentResult> {
         return { ...r, model: modelName(model), attempts };
       } catch (err) {
         lastErr = err;
+        // Most free models take no pictures, and each service says so in its own words. The question itself still gets an answer.
+        if (input.pictures?.length && !progress.touched && !input.ctx.signal.aborted && !isRetryable(err)) return runAgent({ ...input, pictures: undefined, text: `${input.text}\n\n${BLIND}` });
         // A model that went silent gets no second minute when another one is there to ask.
         if ((err as { stalled?: boolean }).stalled && !progress.touched && !input.ctx.signal.aborted && model !== models.at(-1)) break;
         // Once a tool ran or text reached the user, retrying would repeat actions. Stop.
@@ -209,7 +215,7 @@ async function runOnce(input: AgentInput, model: LanguageModel, maxSteps: number
       input.hooks?.onFinish?.(o, id);
     }
   };
-  let messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.text }];
+  let messages: ModelMessage[] = [...input.history.map((m) => ({ role: m.role, content: m.content }) as ModelMessage), { role: 'user', content: input.pictures?.length ? [{ type: 'text', text: input.text }, ...input.pictures.map((p) => ({ type: 'file' as const, data: p.data, mediaType: p.mediaType }))] : input.text }];
   const offered = () => Object.fromEntries(Object.entries(input.registry.toAiTools(input.ctx, hooks)).filter(([n]) => !input.allowTools || input.allowTools(n)));
   let tools = offered();
   let seen = input.registry.version;
@@ -303,7 +309,7 @@ function spoken(steps: { text: string; toolCalls: unknown[] }[], shown: boolean)
   return said.filter((s) => !(shown && s.goesOn && s !== last && s.text.length <= 240 && !s.text.includes('\n'))).map((s) => s.text).join('\n\n');
 }
 
-const CLAIM = /\b(I(?:'ve| have)?|I just|Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed)\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
+const CLAIM = /(\bI(?! (?:think|believe|guess|can|could|would|will)\b)(?:'ve| have)?|\bI just|(?:^|[.!?:\n])\s*(?:Done[,!.]?|Opened|Clicked|Played|Paused|Sent|Typed|Saved|Closed|Started|Scheduled|Created|Deleted|Installed))\b[^.]{0,80}\b(opened|clicked|played|paused|sent|typed|saved|closed|started|scheduled|created|deleted|installed|navigated|launched|done|completed)\b/i;
 
 /** A tool call written out as words. It looks like a result, but nothing ran. */
 const FAKE_CALL = /^\s*(?:\[used [a-z][a-z0-9_]* .*?-> .*\]|- [a-z]+(?:_[a-z0-9]+)+ \{.*\}: (?:ok|failed|denied|not_possible).*)\s*$/gm;

@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+/** The stop signal of whatever tool call is asking. */
+export const asking = new AsyncLocalStorage<AbortSignal>();
 import type { Action, PermissionRequest, RiskLevel, Scope } from './contracts.js';
 import type { Store } from './store.js';
 
@@ -29,7 +33,10 @@ export function wildcard(pattern: string, value: string): boolean {
 export function ruleFor(rules: PermissionRule[], tool: string, params: unknown): PermissionRule | undefined {
   const args = JSON.stringify(params ?? {});
   let hit: PermissionRule | undefined;
-  for (const r of rules) if (!r.scope && wildcard(r.tool, tool) && (!r.match || wildcard(r.match, args))) hit = r;
+  // JSON doubles every backslash, and a "never" should not depend on capitals.
+  const low = [args, args.replace(/\\\\/g, '\\')].map((a) => a.toLowerCase());
+  const fits = (r: PermissionRule) => (r.effect === 'allow' ? wildcard(r.match!, args) : low.some((a) => wildcard(r.match!.toLowerCase(), a)));
+  for (const r of rules) if (!r.scope && wildcard(r.tool, tool) && (!r.match || fits(r))) hit = r;
   return hit;
 }
 
@@ -204,9 +211,13 @@ export class PermissionBroker {
     if (!once && rule?.effect === 'allow' && (!exact || (rule.tool === action.type && !scopes.length))) return this.finish(req, true, 'auto', `allowed by your rule for ${rule.tool}`);
     if (!once && covered(rules, action.type, scopes)) return this.finish(req, true, 'auto', `allowed by your rule for ${words.replace(/[()]/g, '')}`);
     if (risk === 'automatic' && rule?.effect !== 'ask') return this.finish(req, true, 'auto', 'automatic');
+    const signal = asking.getStore();
+    if (signal?.aborted) return this.finish(req, false, 'denied', 'it was stopped');
     // Open before anybody hears of it, and closed before anybody hears the answer.
     const said = new Promise<{ approved: boolean; reason?: string; always?: boolean }>((answer) => this.open.set(req.id, { req, answer }));
     this.onEvent?.({ type: 'permission.requested', request: req });
+    const stopped = () => this.open.get(req.id)?.answer({ approved: false, reason: 'it was stopped' });
+    signal?.addEventListener('abort', stopped, { once: true });
     if (!this.approver) this.open.delete(req.id);
     if (!this.approver) return this.finish(req, false, 'denied', 'no approver available');
     let timer: NodeJS.Timeout | undefined;
@@ -231,6 +242,7 @@ export class PermissionBroker {
       return this.finish(req, false, 'denied', `approver error: ${(e as Error).message}`);
     } finally {
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', stopped);
     }
   }
 

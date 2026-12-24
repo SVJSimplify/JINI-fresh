@@ -2,6 +2,8 @@ export type ConnStatus = "disconnected" | "connecting" | "connected" | "unauthor
 
 export type RpcMethod =
   | "handle"
+  | "files.attach"
+  | "files.detach"
   | "auth"
   | "turn.cancel"
   | "jobs.list"
@@ -81,6 +83,8 @@ export type RpcMethod =
   | "extensions.source"
   | "tools.list"
   | "memory.list"
+  | "memory.change"
+  | "memory.restore"
   | "memory.forget"
   | "memory.forgetOne"
   | "memory.setLearning"
@@ -113,6 +117,7 @@ export interface SessionInfo {
 
 export type MessagePart =
   | { type: "text"; text: string }
+  | { type: "file"; id: string; name: string; kind: "text" | "image" | "other"; size: number }
   | { type: "tool"; callId: string; tool: string; args: unknown; status: string; message?: string; startedAt?: number; ms?: number }
   | Aside;
 
@@ -533,8 +538,8 @@ export class JiniClient {
     });
   }
 
-  handle(text: string, sessionId?: string) {
-    return this.call<HandleResult>("handle", sessionId ? { text, sessionId } : { text }, TURN_MS);
+  handle(text: string, sessionId?: string, files?: string[]) {
+    return this.call<HandleResult>("handle", { text, ...(sessionId ? { sessionId } : {}), ...(files?.length ? { files } : {}) }, TURN_MS);
   }
   sessions() {
     return this.call<{ current: string; sessions: SessionInfo[] }>("sessions.list");

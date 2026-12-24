@@ -90,7 +90,7 @@ export function sift(memory: MemoryGraph): number {
 
 export type Group = 'you' | 'people' | 'work' | 'likes' | 'plans' | 'more';
 
-const KIN = /\b(sister|brother|mother|father|mom|mum|dad|parents?|wife|husband|partner|girlfriend|boyfriend|son|daughter|friend|boss|manager|colleague|cousin|uncle|aunt|grand\w+|roommate|flatmate|landlord|doctor|dentist|teacher|married|spouse|child|children|dog|cat|pet)\b/i;
+const KIN = /\b(sister|brother|siblings?|mother|father|mom|mum|dad|parents?|wife|husband|partner|girlfriend|boyfriend|son|daughter|friend|boss|manager|colleague|cousin|uncle|aunt|grand\w+|roommate|flatmate|landlord|doctor|dentist|teacher|married|spouse|child|children|dog|cat|pet)\b/i;
 const TASTE = /\b(likes?|loves?|enjoys?|dislikes?|hates?|prefers?|preference|favou?rite|avoids?|fan of|fond of|interested in|hobby|hobbies)\b/i;
 const AHEAD = /\b(wants?|plans?|planning|goal|saving|hopes?|aims?|deadline|exam|appointment|trip|due|going to|training for|preparing|wedding|entering|hackathon)\b/i;
 const WORK = /\b(works?|working|job|stud(?:y|ies|ying|ied)|project|building|builds|develop\w*|founder|founded|company|startup|skill|learning|launch\w*|created|made|maintains?|repo|uses|runs|programs?|codes?)\b/i;
@@ -123,6 +123,8 @@ export function sentence(f: Pick<Fact, 'subject' | 'predicate' | 'object'>): { l
   const you = isUser(f.subject);
   const value = you ? f.object.replace(/\btheir\b/gi, 'your') : f.object;
   if (DOES.test(p)) return { lead: `${you ? 'You' : f.subject} ${you ? yours(p) : p}`, value };
+  // "building", "saving for": going on right now.
+  if (/^\w+ing\b/i.test(p) && !/^(birthday|wedding|training|meeting|building name|clothing|morning|evening|sibling|darling|spring|king)\b/i.test(p)) return { lead: `${you ? 'You are' : `${f.subject} is`} ${p}`, value };
   const own = you ? 'Your' : `${f.subject}'${/s$/i.test(f.subject) ? '' : 's'}`;
   return { lead: /\b(is|are|was)( called| named)?$/i.test(p) ? `${own} ${p}` : `${own} ${p} is`, value };
 }

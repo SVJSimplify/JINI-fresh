@@ -281,7 +281,7 @@ export class Worksite implements JobWork {
     if (step.who !== 'Jini') {
       const r = await this.host.helper(step.who, `${brief}\n\nYour part: ${step.text}`, job, step, signal);
       if (r.failed && !r.ok && isAway(r.text)) throw new Error(r.text);
-      const v = verdict(r.text, []);
+      const v = verdict(r.text, r.ok ? [{ tool: 'delegate', status: 'ok', message: '' }] : []);
       return r.failed && !r.ok ? { state: 'failed', text: r.text } : v;
     }
     const allow = (n: string) => !NOT_IN_A_JOB.has(n);

@@ -10,6 +10,7 @@ import type { ToolStatus } from './tools/types.js';
 export type MessagePart =
   | { type: 'text'; text: string }
   | { type: 'tool'; callId: string; tool: string; args: unknown; status: 'running' | ToolStatus; message?: string; startedAt?: number; ms?: number }
+  | { type: 'file'; id: string; name: string; kind: 'text' | 'image' | 'other'; size: number; chars: number }
   | Aside;
 
 export interface ChatMessage {
@@ -30,6 +31,9 @@ export interface SessionInfo {
 }
 
 export class SessionStore {
+  /** What is said about files the user attached, when an old message is read again. */
+  files?: (parts: Extract<MessagePart, { type: 'file' }>[]) => string;
+
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
@@ -167,7 +171,8 @@ export class SessionStore {
     const from = sum ? msgs.findIndex((m) => m.id === sum.upto) + 1 : 0;
     const out: { id: string; role: 'user' | 'assistant'; content: string }[] = [];
     for (const m of msgs.slice(from)) {
-      const text = m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+      const files = m.parts.filter((p) => p.type === 'file');
+      const text = [...m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])), ...(files.length && this.files ? [this.files(files)] : [])].join('\n');
       const log = m.parts.flatMap((p) => (p.type === 'tool' ? [toolLine(p)] : []));
       if (log.length) {
         // Of long work the start and the end are enough.
@@ -203,7 +208,7 @@ export class SessionStore {
 }
 
 /** What a message is found by: its words, and one line for each thing that was done. */
-const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.type === 'tool' && p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
+const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.type === 'file' ? [p.name] : p.type === 'tool' && p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
 
 function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
   const args = JSON.stringify(p.args ?? {});

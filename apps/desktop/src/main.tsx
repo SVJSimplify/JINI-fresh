@@ -11,7 +11,9 @@ import "@astryxdesign/core/astryx.css";
 import "@xyflow/react/dist/style.css";
 import "./app.css";
 import { App, useCoreLink } from "./App";
+import { MotionConfig } from "motion/react";
 import { LiveBar } from "./components/LiveBar";
+import { startMotion, useMoves } from "./motion";
 import { usePlace } from "./nav";
 import { jiniTheme } from "./theme";
 
@@ -28,6 +30,12 @@ if (isBar) {
   document.documentElement.style.background = "transparent";
 }
 
+startMotion();
+
+function Moving({ children }: { children: ReactNode }) {
+  return <MotionConfig reducedMotion={useMoves() ? "never" : "always"}>{children}</MotionConfig>;
+}
+
 function Bar() {
   useCoreLink();
   return <LiveBar />;
@@ -36,9 +44,9 @@ function Bar() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Theme theme={jiniTheme} mode="dark">
-      <Layers>
-        {isBar ? <Bar /> : <App />}
-      </Layers>
+      <Moving>
+        <Layers>{isBar ? <Bar /> : <App />}</Layers>
+      </Moving>
     </Theme>
   </StrictMode>
 );

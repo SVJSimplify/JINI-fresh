@@ -7,6 +7,7 @@ import { client } from "../api";
 import { Brain, modelName, type Service } from "../components/Brain";
 import { Dot, Offline, Page, Rows, RowText, Section } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
+import { setMotion, stillByWindows, useMoves } from "../motion";
 import * as voice from "../voice";
 import { VoiceSetup } from "../components/Voice";
 import { ADVANCED, LOOK_BACK } from "../nav";
@@ -22,6 +23,7 @@ export function Settings() {
           <Thinks />
           <You />
           <Speaks />
+          <Moving />
           <Asking />
           <Allowed />
           <ScreenControl />
@@ -69,6 +71,15 @@ function Asking() {
   return (
     <Section title="Asking first" about="Jini does everyday things by itself. It asks before it runs a command that changes something, sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
       <Switch label="Ask me more often, also before Jini uses an app" value={r.data.more} changeAction={async (more) => void (await act(() => client.call("approvals.style", { more }), more ? "Jini asks more often" : "Jini only asks about the serious things").then(r.reload))} />
+    </Section>
+  );
+}
+
+function Moving() {
+  const on = useMoves();
+  return (
+    <Section title="Animations">
+      <Switch label="Let things move" description={stillByWindows() ? "Windows has animations switched off on this PC, so Jini keeps still too. Switch this on to see them in Jini anyway" : "Soft movement, a light on what you press, and a blur behind an open card"} value={on} onChange={setMotion} />
     </Section>
   );
 }

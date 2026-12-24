@@ -152,7 +152,9 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   };
 
   const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone', ws?: WebSocket) => Promise<unknown> | unknown> = {
-    handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined }),
+    handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined, files: Array.isArray(p.files) ? p.files.map(String) : undefined }),
+    'files.attach': (p) => jini.attached.add(need(p.name, 'name'), Buffer.from(need(p.data, 'data'), 'base64')),
+    'files.detach': (p) => (jini.attached.drop(need(p.id, 'id')), true),
     // Work in the background and its plans.
     'jobs.list': (p) => jini.jobs.list(typeof p.sessionId === 'string' ? p.sessionId : undefined).filter((j) => j.state !== 'stopped' || j.steps.length > 0),
     'jobs.stop': (p) => jini.stopJobs([need(p.id, 'id')]) > 0,
@@ -224,6 +226,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'freefall.pointer': (p) => jini.setPointer(p.on === true),
     'freefall.set': (p) => jini.setScreenControl(p.enabled === true, p.mode === 'look' || p.mode === 'background' || p.mode === 'drive' ? p.mode : undefined),
     'memory.list': () => jini.known(),
+    'memory.restore': (p) => jini.memory.restore(need(p.id, 'id')),
     'memory.change': (p) => jini.changeFact(need(p.id, 'id'), need(p.value, 'value')),
     'memory.forget': (p) => jini.memory.forget(String(p.query ?? '')),
     // The Memory screen. On the PC only: phones are not on the list of methods below.
@@ -231,7 +234,10 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       jini.syncFabric();
       return { ...jini.fabric.map(), counts: jini.fabric.counts(), learning: jini.learningOn() };
     },
-    'fabric.about': (p) => jini.fabric.about(need(p.id, 'id')),
+    'fabric.about': (p) => {
+      const a = jini.fabric.about(need(p.id, 'id'));
+      return a && { ...a, facts: jini.known(a.facts) };
+    },
     'fabric.search': (p) => jini.lookUp(need(p.query, 'query')),
     'fabric.forget': (p) => jini.fabric.forget(need(p.id, 'id')),
     'fabric.setNote': (p) => jini.fabric.setNote(need(p.id, 'id'), String(p.note ?? '')),

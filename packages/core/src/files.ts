@@ -25,6 +25,8 @@ export interface FileNews {
 
 export interface FilesDeps {
   dataDir: string;
+  /** Copies of what the user attached to a chat. They gave it to Jini, so it may read it. */
+  attached?: string;
   broker: Pick<PermissionBroker, 'request'>;
   env: NodeJS.ProcessEnv;
   /** What the user had asked for, word for word, when that is known. */
@@ -54,6 +56,7 @@ export class Files {
     const path = isAbsolute(name) ? resolve(name) : resolve(own, name.replace(/^~[\\/]/, ''));
     // A link inside a folder could point anywhere, so the real place counts.
     const real = realOf(path);
+    if (this.deps.attached && real.startsWith(realOf(this.deps.attached) + sep)) return basename(real) === 'text.txt' ? { path, own: true } : { problem: 'There is no text to read in that file.' };
     if (NEVER.test(relative(this.home, real)) || NEVER.test(real.slice(this.home.length)) || (!real.startsWith(this.home + sep) && NEVER.test(real))) return { problem: 'That place holds settings, keys or programs, so I leave it alone.' };
     // Windows does not tell capital letters apart. The folder itself is Jini's own too.
     const same = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
@@ -91,6 +94,7 @@ export class Files {
           if (!WRITES.has(extname(file).toLowerCase())) return notPossible(`I can write ${[...WRITES].join(', ')} files. For Word, Excel or PDF, write it in the app itself.`);
           let at = this.where(file);
           if ('problem' in at) return notPossible(at.problem);
+          if (this.deps.attached && realOf(at.path).startsWith(realOf(this.deps.attached) + sep)) return notPossible('That is the copy of a file the user attached. Save under a new name.');
           // Models like to make up a full path. When the user named no place, it goes where Jini's files go, without a question.
           const asked = this.deps.asked?.(ctx.actor);
           if (!at.own && asked && !NAMES_A_PLACE.test(asked)) at = { path: join(this.documents(), basename(at.path)), own: true };

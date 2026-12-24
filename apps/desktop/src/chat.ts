@@ -22,11 +22,20 @@ export type Item = ({ kind: "tool" } & ToolRun) | { kind: "think" | "say"; id: s
 const printed = new Map<string, string>();
 export const outputOf = (id: string) => printed.get(id) ?? "";
 
+/** A file the person put into the chat. `id` is there once the core has it. */
+export interface FileRef {
+  id: string;
+  name: string;
+  kind: "text" | "image" | "other";
+  size: number;
+}
+
 export interface Line {
   id: string;
   role: "you" | "jini" | "note";
   text: string;
   items: Item[];
+  files?: FileRef[];
   at?: number;
 }
 
@@ -47,6 +56,7 @@ export interface Chat {
   live?: Live;
   /** Typed while Jini was working. Sent when the current reply ends. */
   queued?: string;
+  queuedFiles?: FileRef[];
   todos: Todo[];
   /** Messages up to this one reach the model as a summary. */
   foldedUpTo?: string;
@@ -99,7 +109,8 @@ function toLines(msgs: ChatMessage[]): Line[] {
     role: m.role === "user" ? "you" : "jini",
     at: m.createdAt,
     text: m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n"),
-    items: toItems(m.parts)
+    items: toItems(m.parts),
+    files: m.parts.flatMap((p) => (p.type === "file" ? [p] : []))
   }));
 }
 
@@ -136,10 +147,10 @@ async function settle(id: string) {
   if (!state.chats[id]) return;
   await reload(id, { live: undefined }).catch(() => patch(id, { live: undefined }));
   void refresh().catch(() => undefined);
-  const next = chat(id).queued;
+  const { queued: next, queuedFiles } = chat(id);
   if (next && !chat(id).live) {
-    patch(id, { queued: undefined });
-    void send(next, id);
+    patch(id, { queued: undefined, queuedFiles: undefined });
+    void send(next, id, queuedFiles);
   }
 }
 
@@ -209,23 +220,23 @@ client.onEvent((e) => {
   else if (e.type === "todos.updated" && state.chats[id]) patch(id, { todos: e.todos as Todo[] });
 });
 
-export async function send(text: string, id = state.current) {
-  const q = text.trim();
+export async function send(text: string, id = state.current, files: FileRef[] = []) {
+  const q = text.trim() || (files.length ? `Have a look at ${files.map((f) => f.name).join(", ")}` : "");
   if (making && id === state.current) id = await making.catch(() => id);
   if (!q || !id) return;
   if (chat(id).live) {
     // A plain yes or no while Jini waits for an OK is the answer to that, not the next message.
-    if (q.length < 30) {
+    if (q.length < 30 && !files.length) {
       const r = await client.call<{ answer: string | null }>("approvals.say", { text: q }).catch(() => null);
       if (r?.answer === "yes" || r?.answer === "no") return;
     }
-    if (!chat(id).live) return send(text, id);
-    patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q }));
+    if (!chat(id).live) return send(text, id, files);
+    patch(id, (c) => ({ queued: c.queued ? `${c.queued}\n${q}` : q, queuedFiles: [...(c.queuedFiles ?? []), ...files] }));
     return;
   }
-  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, items: [], at: Date.now() }], live: { text: "", items: [], startedAt: Date.now() } }));
+  patch(id, (c) => ({ lines: [...c.lines, { id: `local${nid++}`, role: "you", text: q, items: [], files, at: Date.now() }], live: { text: "", items: [], startedAt: Date.now() } }));
   try {
-    await client.handle(q, id);
+    await client.handle(q, id, files.map((f) => f.id));
     await settle(id);
   } catch (e) {
     patch(id, (c) => ({ live: undefined, lines: [...c.lines, { id: `local${nid++}`, role: "note", text: plain(e), items: [] }] }));
@@ -233,11 +244,11 @@ export async function send(text: string, id = state.current) {
 }
 
 export async function stop(id = state.current) {
-  patch(id, { queued: undefined });
+  patch(id, { queued: undefined, queuedFiles: undefined });
   await client.cancelTurn(id);
 }
 
-export const unqueue = (id = state.current) => patch(id, { queued: undefined });
+export const unqueue = (id = state.current) => patch(id, { queued: undefined, queuedFiles: undefined });
 
 export async function open(id: string) {
   set({ current: id });
@@ -250,6 +261,18 @@ export async function open(id: string) {
 const drafts = new Map<string, string>();
 export const draft = (id: string) => drafts.get(id) ?? "";
 export const setDraft = (id: string, text: string) => void (text ? drafts.set(id, text) : drafts.delete(id));
+
+/** Puts words into the message box of the open chat, to change and send. */
+export function write(text: string) {
+  const id = state.current;
+  setDraft(id, text);
+  window.dispatchEvent(new CustomEvent("compose", { detail: { id, text } }));
+}
+
+/** Files wait next to the message, for each chat. */
+const waiting = new Map<string, FileRef[]>();
+export const filesFor = (id: string) => waiting.get(id) ?? [];
+export const setFiles = (id: string, f: FileRef[]) => void (f.length ? waiting.set(id, f) : waiting.delete(id));
 
 /** Set while a new chat is on its way. What is sent meanwhile belongs to it. */
 let making: Promise<string> | undefined;

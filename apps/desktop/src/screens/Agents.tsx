@@ -104,7 +104,7 @@ function Unfold({ open, children }: { open: boolean; children: React.ReactNode }
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div className="unfold-body" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.24, ease }}>
+        <motion.div className="unfold-body" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.41, ease }}>
           <div className="stack">{children}</div>
         </motion.div>
       )}

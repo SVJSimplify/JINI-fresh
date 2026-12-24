@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useMoves } from "./motion";
 import { useToast } from "@astryxdesign/core/Toast";
 import { client, type ConnStatus, type PermissionRequest, type PushEvent } from "./api";
 
@@ -155,13 +156,4 @@ export function saveToken(t: string) {
   } catch {}
 }
 
-export function useReducedMotion(): boolean {
-  return useSyncExternalStore(
-    (f) => {
-      const q = window.matchMedia("(prefers-reduced-motion: reduce)");
-      q.addEventListener("change", f);
-      return () => q.removeEventListener("change", f);
-    },
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
+export const useReducedMotion = (): boolean => !useMoves();

@@ -181,13 +181,13 @@ export function LiveBar() {
     <div className="live" ref={frame} onKeyDown={onKey}>
       <AnimatePresence initial={false} mode="popLayout">
         {setup ? (
-          <motion.div key="setup" className="live-ask" role="alertdialog" aria-label="Set up the voice" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+          <motion.div key="setup" className="live-ask" role="alertdialog" aria-label="Set up the voice" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
             <p>{setup.state === "getting" ? `${setup.what} ${Math.round((setup.progress ?? 0) * 100)}%` : setup.state === "failed" ? setup.error : `Jini can listen by itself after one download of ${setup.megabytes} MB. Everything stays on this PC.`}</p>
             <button className="live-no" onClick={() => voice.askSetup("")}>{setup.state === "getting" ? "Hide" : "Not now"}</button>
             {setup.state !== "getting" && <button className="live-yes" onClick={() => void voice.install()}>Download</button>}
           </motion.div>
         ) : ask ? (
-          <motion.div key={ask.id} className={`live-ask${ask.risk === "critical" ? " crit" : ""}`} role="alertdialog" aria-label="Jini needs your OK" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+          <motion.div key={ask.id} className={`live-ask${ask.risk === "critical" ? " crit" : ""}`} role="alertdialog" aria-label="Jini needs your OK" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
             <p>{sentence(ask.action.description).slice(0, 700)}</p>
             <button className="live-no" onClick={() => answer(false)}>No</button>
             {ask.canRemember !== false && ask.risk !== "critical" && <button className="live-no" title={`Covers ${ask.remember ?? "this"}`} onClick={() => answer(true, true)}>Always</button>}
@@ -195,7 +195,7 @@ export function LiveBar() {
           </motion.div>
         ) : (
           line && (
-            <motion.p key={busy ? "busy" : line} className={`live-say${busy ? " now" : say?.ok === false ? " bad" : ""}`} role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease }}>
+            <motion.p key={busy ? "busy" : line} className={`live-say${busy ? " now" : say?.ok === false ? " bad" : ""}`} role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
               {line}
             </motion.p>
           )

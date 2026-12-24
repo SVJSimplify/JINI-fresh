@@ -97,7 +97,7 @@ export function Rows<T>({ items, id, children }: { items: T[]; id: (x: T) => str
     <ul className="rows">
       <AnimatePresence initial={false}>
         {items.map((x) => (
-          <motion.li key={id(x)} layout="position" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.22, ease }} className="row">
+          <motion.li key={id(x)} layout="position" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.37, ease }} className="row">
             {children(x)}
           </motion.li>
         ))}

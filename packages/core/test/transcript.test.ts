@@ -29,7 +29,7 @@ it('keeps every step with what was thought and said before it, in order, and out
   const r = await j.handle('is there tea?');
   expect(r.reply).toBe('There is tea.');
   const parts = j.sessions.messages(j.currentSession().id).at(-1)!.parts;
-  expect(parts.map((p) => (p.type === 'aside' ? `${p.kind}: ${p.text}` : p.type === 'tool' ? `${p.tool} ${p.status}` : p.text))).toEqual(['think: I should look first.', 'say: Let me look at the folder.', 'run_command ok', 'run_command not_possible', 'There is tea.']);
+  expect(parts.map((p) => (p.type === 'aside' ? `${p.kind}: ${p.text}` : p.type === 'tool' ? `${p.tool} ${p.status}` : p.type === 'text' ? p.text : p.name))).toEqual(['think: I should look first.', 'say: Let me look at the folder.', 'run_command ok', 'run_command not_possible', 'There is tea.']);
   expect(parts.filter((p) => p.type === 'tool').every((p) => p.type === 'tool' && typeof p.ms === 'number' && typeof p.startedAt === 'number')).toBe(true);
   expect(seen.filter((x, i) => x !== seen[i - 1])).toEqual(['think', 'say', 'step.started', 'step.output', 'step.finished', 'step.started', 'step.output', 'step.finished']);
   // The model's own history is not filled with its thoughts.

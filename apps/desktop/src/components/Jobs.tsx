@@ -16,7 +16,7 @@ export function JobCard({ job, folded }: { job: Job; folded?: boolean }) {
   const now = job.steps.find((s) => s.state === "doing");
   const planned = job.steps.length > 1;
   return (
-    <motion.section className={`plan job job-${job.state}`} aria-label={`In the background: ${job.goal}`} layout="position" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.28, ease }}>
+    <motion.section className={`plan job job-${job.state}`} aria-label={`In the background: ${job.goal}`} layout="position" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.48, ease }}>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <ChevronRight size={15} className={open ? "turned" : ""} aria-hidden />
         <span>{job.goal}</span>
