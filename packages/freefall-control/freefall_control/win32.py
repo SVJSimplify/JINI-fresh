@@ -181,7 +181,7 @@ def match(wins: list[Win], app: str) -> list[Win]:
         return []
     tests = (
         lambda w: q in (w.app.lower(), w.exe),
-        lambda w: q in w.app.lower() or q in w.exe or w.app.lower() in q,
+        lambda w: q in w.app.lower() or q in w.exe or bool(w.app) and w.app.lower() in q,
         lambda w: q in w.title.lower(),
         lambda w: all(p in f"{w.app} {w.title}".lower() for p in q.split()),
     )

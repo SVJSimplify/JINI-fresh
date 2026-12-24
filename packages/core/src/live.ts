@@ -48,7 +48,7 @@ const WHERE = 'google maps|google|youtube|github|amazon|maps|wikipedia';
 /** "A repo" or "it" names nothing that could be searched for. */
 const NAMELESS = /^(?:(?:a|an|any|some|the|my|this|that|it|them|one)(?: (?:repo(?:sitory)?|file|page|site|website|video|song|thing|app|one|project|document|folder))?|something|anything)$/i;
 /** "Search for a repo and open it" says what to do, but not with which one. A guess would only be a random click. */
-const WHICH = /^(?:search|look|find)(?: (?:up|for))* (?:me )?(?:an?|some|any) (repo(?:sitory)?|file|page|website|site|video|song|project|document|folder|article)(?: (?:on|in) (?:github|youtube|google|the web|my browser))?(?:,? (?:and|then)\b.*)?$/i;
+const WHICH = /^(?:search|look|find|go to)(?: (?:up|for))* (?:me )?(?:an?|some|any) (?:specific |particular |certain )?(repo(?:sitory)?|file|page|website|site|video|song|project|document|folder|article)(?: (?:on|in) (?:github|youtube|google|the web|my browser))?(?:,? (?:and|then)\b.*)?$/i;
 const POLITE = /^(?:(?:hey |ok |okay )?jini[, ]+)?(?:(?:please|now|then|and|ok|okay|can you|could you|would you)[, ]+)*/i;
 
 const press = (keys: string): Move => ({ tool: 'use_app', args: { steps: [{ do: 'keys', keys }] } });
@@ -88,11 +88,14 @@ export function move(said: string, isApp: (name: string) => boolean): Move | und
   if (m) {
     const what = m[1]!.trim();
     if (SITE.test(what)) return { tool: 'open_url', args: { url: what } };
-    if (isApp(what)) return { tool: 'open_app', args: { app: what } };
     const site = SITES[what.toLowerCase()];
+    // One goes to a site, and opens or starts a program.
+    if (site && /^go to/i.test(t)) return { tool: 'open_url', args: { url: site } };
+    if (isApp(what)) return { tool: 'open_app', args: { app: what } };
     if (site) return { tool: 'open_url', args: { url: site } };
-    // Not an app this PC lists, but it may well be the name of an open window.
-    if (/^(switch|go) to/i.test(t) && what.split(/\s+/).length <= 4) return sw({ app: what });
+    // Not an app this PC lists, but it may well be the name of an open window. "Go to the Jini repo" is not: a window
+    // that only mentions the word came up instead of the page.
+    if (/^switch to/i.test(t) && what.split(/\s+/).length <= 4) return sw({ app: what });
     return undefined;
   }
   m = new RegExp(`^(?:search|google|look up)(?: (${WHERE}))?(?: for)? (.+?)(?: (?:on|in) (?:the )?(?:(${WHERE})|(?:my |the )?(?:browser|edge|chrome)))?$`, 'i').exec(t);

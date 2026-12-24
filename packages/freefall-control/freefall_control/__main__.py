@@ -33,6 +33,10 @@ def main() -> None:
     control = Control(set(args.hide_pid))
     todo: queue.Queue = queue.Queue()
 
+    running: list = [None]
+    dropped: set = set()
+    upto = [0]
+
     def listen() -> None:
         for raw in sys.stdin.buffer:
             try:
@@ -40,8 +44,15 @@ def main() -> None:
             except ValueError:
                 continue
             if req.get("op") == "stop":
-                control.stop.set()  # taken at once, also in the middle of a job
-                control.pointer.hide()
+                target = (req.get("params") or {}).get("target")
+                if target is None:
+                    upto[0] = req.get("id") or 0  # let go of everything asked before this
+                elif target != running[0]:
+                    dropped.add(target)  # still waiting its turn: never start it, leave the job under way alone
+                    say(dict(id=target, ok=False, kind="problem", error="stopped"))
+                if target is None or target == running[0]:
+                    control.stop.set()  # taken at once, also in the middle of a job
+                    control.pointer.hide()
                 say(dict(id=req.get("id"), ok=True, result=dict(stopped=True)))
             else:
                 todo.put(req)
@@ -52,6 +63,18 @@ def main() -> None:
     say(dict(ready=True))
     while (req := todo.get()) is not None:
         rid = req.get("id")
+        if rid in dropped:
+            continue
+        if (rid or 0) < upto[0]:
+            say(dict(id=rid, ok=False, kind="problem", error="stopped"))
+            continue
+        running[0] = rid
+        control.stop.clear()
+        if rid in dropped:
+            continue
+        if (rid or 0) < upto[0]:  # stopped in the moment between the two looks
+            say(dict(id=rid, ok=False, kind="problem", error="stopped"))
+            continue
         try:
             op, p = req.get("op"), req.get("params") or {}
             if op == "windows":

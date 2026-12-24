@@ -36,6 +36,7 @@ describe('plain commands need no model', () => {
     ['open Spotify', { tool: 'open_app', app: 'Spotify' }],
     ['can you open youtube please', { tool: 'open_url', url: 'youtube.com' }],
     ['go to bbc.com', { tool: 'open_url', url: 'bbc.com' }],
+    ['go to github', { tool: 'open_url', url: 'github.com' }],
     ['switch to the Gmail tab', { tool: 'use_browser', do: 'switch_tab', tab: 'Gmail' }],
     ['play Billie Jean by Michael Jackson', { tool: 'play_video', query: 'Billie Jean by Michael Jackson' }]
   ])('%s', (said, want) => expect(step(said)).toEqual(want));

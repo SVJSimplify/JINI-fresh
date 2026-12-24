@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -132,7 +133,11 @@ class Control:
         named = [i for i in items if i.role != "text"]
         if do == "type":
             named = [i for i in named if i.role in ("field", "document")] or named
-        for test in (lambda i: i.name.lower() == q, lambda i: i.name.lower().startswith(q), lambda i: q in i.name.lower()):
+        word = re.compile(rf"(?<!\w){re.escape(q)}(?!\w)")
+        tests = [lambda i: i.name.lower() == q]
+        if not q.isdigit():
+            tests += [lambda i: len(q) >= 4 and i.name.lower().startswith(q), lambda i: bool(word.search(i.name.lower()))]
+        for test in tests:
             hits = [i for i in named if q and test(i)]
             if len(hits) > 1 and len({(i.role, i.name) for i in hits}) > 1:
                 exact = [i for i in hits if "disabled" not in i.flags]
@@ -184,14 +189,16 @@ class Control:
             plan = self._plan(steps, items if items is not None else self._read(wins))
         except Problem:
             plan = self._plan(steps, self._read(wins))  # the last look may be out of date
-        return dict(app=wins[0].app, exe=wins[0].exe, pid=pid, title=wins[0].title,
+        return dict(app=wins[0].app, exe=wins[0].exe, pid=pid, hwnd=wins[0].hwnd, title=wins[0].title,
                     steps=[dict(do=s["do"], name=i.name if i else str(s.get("on") or ""), role=i.role if i else "", text=s.get("text", ""), keys=s.get("keys", "")) for s, i in plan])
 
-    def act(self, pid: int, steps: list[dict], mouse: bool = True, show: bool = True, quick: bool = False) -> dict:
+    def act(self, pid: int, steps: list[dict], mouse: bool = True, show: bool = True, quick: bool = False, hwnd: int = 0) -> dict:
         """`show` lets the person follow: the app comes to the front and Jini's pointer goes to what is used.
         `quick` skips the look afterwards, for plain commands nobody has to think about."""
-        self.stop.clear()
         wins = self._wins(pid=pid)
+        wins.sort(key=lambda w: w.hwnd != hwnd)  # the window the user was asked about comes first
+        if hwnd and wins[0].hwnd == hwnd and mouse and not is_elevated(pid) and any(s.get("do") in ("keys", "type") or s.get("do") in NEEDS_ITEM for s in steps):
+            bring_to_front(hwnd, pid, exact=True)
         self.show = show and mouse and self.pointer.on
         if not self.show:
             return self._act(pid, wins, steps, mouse, quick)

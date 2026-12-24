@@ -49,6 +49,7 @@ export class FreefallBridge {
   private nextId = 0;
   private crashes: number[] = [];
   private restart?: NodeJS.Timeout;
+  private starting?: Promise<FreefallStatus>;
 
   constructor(private readonly opts: FreefallOptions = {}) {}
 
@@ -63,7 +64,8 @@ export class FreefallBridge {
   }
 
   async start(): Promise<FreefallStatus> {
-    if (this.status.state === 'ready' || this.status.state === 'starting') return this.status;
+    if (this.status.state === 'ready') return this.status;
+    if (this.status.state === 'starting') return this.starting ?? this.status;
     clearTimeout(this.restart);
     if ((this.opts.platform ?? process.platform) !== 'win32') return this.set({ state: 'unavailable', reason: 'App control needs Windows 10 or 11.' });
     const exe = this.opts.exe ?? defaultFreefallExe();
@@ -75,7 +77,7 @@ export class FreefallBridge {
     let stderr = '';
     child.stderr!.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-3000)));
     child.stdin!.on('error', () => undefined);
-    return new Promise<FreefallStatus>((resolve) => {
+    return (this.starting = new Promise<FreefallStatus>((resolve) => {
       const timer = setTimeout(() => {
         if (this.child !== child || this.status.state !== 'starting') return;
         this.drop(child, new Error('app control did not start in time'));
@@ -110,7 +112,7 @@ export class FreefallBridge {
       };
       child.once('error', (e) => gone(e.message));
       child.once('exit', (code) => gone(`exit ${String(code)}`));
-    });
+    }));
   }
 
   /** After a crash it starts again by itself, but not for ever. */
@@ -147,7 +149,7 @@ export class FreefallBridge {
       let grace: NodeJS.Timeout | undefined;
       const halt = (why: string) => {
         if (grace) return;
-        this.post('stop', {});
+        this.post('stop', { target: id });
         grace = setTimeout(() => {
           this.drop(child, new Error(why));
           this.set({ state: 'stopped' });
@@ -184,6 +186,7 @@ interface Checked {
   app: string;
   exe: string;
   pid: number;
+  hwnd?: number;
   title: string;
   steps: { do: string; name: string; role: string; text: string; keys: string }[];
 }
@@ -425,7 +428,7 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
         if (!why) yes.set(key, Date.now());
 
         const typed = steps.reduce((n, s) => n + (s.text?.length ?? 0), 0);
-        const r = await plainly(ff.call<{ done: string[]; problem: string; changed: boolean; text: string }>('act', { pid: c.pid, steps, mouse: mode() === 'drive', ...(ctx.quick ? { quick: true } : {}) }, ctx.signal, 45000 + typed * 25));
+        const r = await plainly(ff.call<{ done: string[]; problem: string; changed: boolean; text: string }>('act', { pid: c.pid, hwnd: c.hwnd, steps, mouse: mode() === 'drive', ...(ctx.quick ? { quick: true } : {}) }, ctx.signal, 45000 + typed * 25));
         if (r instanceof AppProblem) return notPossible(r.message);
         const did = r.done.join('; ');
         if (r.problem) return notPossible(`${r.problem}.${did ? ` Before that: ${did}.` : ''}\n${CONTENT}\n${r.text}`);
@@ -436,7 +439,7 @@ export function appTools(ff: Pick<FreefallBridge, 'call'>, broker: Broker, mode:
     defineTool({
       name: 'switch_app',
       summary: 'Switch between open apps, and minimize, maximize, close or arrange their windows.',
-      doc: 'Give the app name, or words from its window title. do "front" brings it up, "back" goes to the app used before, "left", "right", "top", "bottom" and "full" give it that part of the screen, "side_by_side" puts app and other next to each other, "desktop" puts everything away. Leave app out to mean the one in front. If the app is not open, use open_app. You do not need this before use_app, which brings the app up by itself.',
+      doc: 'Give the app name, or words from its window title. do "front" brings it up, "back" goes to the app used before, "left", "right", "top", "bottom" and "full" give it that part of the screen, "side_by_side" puts app and other next to each other, "desktop" puts everything away. Leave app out to mean the one in front. If the app is not open, use open_app. You do not need this before use_app, which brings the app up by itself. Only for windows that are open: for a website, page or repository use open_url or open_search.',
       args: z
         .object({
           app: z.string().max(120).optional(),
