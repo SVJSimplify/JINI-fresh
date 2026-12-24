@@ -6,6 +6,7 @@ import { client } from "../api";
 import { filesFor, setFiles, type FileRef } from "../chat";
 import { plain, useOnline } from "../hooks";
 import { ease } from "./Page";
+import { t } from "../look";
 
 const MOST = 10;
 const MAX = 10 * 1024 * 1024;
@@ -95,7 +96,7 @@ export function FileChips({ files, busy, onDrop }: { files: FileRef[]; busy?: bo
     <ul className="files" aria-label="Files">
       <AnimatePresence initial={false}>
         {files.map((f) => (
-          <motion.li key={f.id} layout="position" initial={{ opacity: 0, y: 8, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ duration: 0.38, ease }}>
+          <motion.li key={f.id} layout="position" initial={{ opacity: 0, y: 8, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ duration: t(0.38), ease }}>
             {f.kind === "image" ? <Image size={16} strokeWidth={1.7} aria-hidden /> : f.kind === "text" ? <FileText size={16} strokeWidth={1.7} aria-hidden /> : <Paperclip size={16} strokeWidth={1.7} aria-hidden />}
             <span title={f.name}>{f.name}</span>
             <small>{f.kind === "other" ? "no text inside" : sizeOf(f.size)}</small>
@@ -120,8 +121,8 @@ export function DropHere({ on }: { on: boolean }) {
   return createPortal(
     <AnimatePresence>
       {on && (
-        <motion.div className="drop-here" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3, ease }}>
-          <motion.div initial={{ scale: 0.96, y: 8 }} animate={{ scale: 1, y: 0 }} transition={{ duration: 0.42, ease }}>
+        <motion.div className="drop-here" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: t(0.3), ease }}>
+          <motion.div initial={{ scale: 0.96, y: 8 }} animate={{ scale: 1, y: 0 }} transition={{ duration: t(0.42), ease }}>
             <FileUp size={26} strokeWidth={1.6} aria-hidden />
             <b>Let go to add it</b>
           </motion.div>

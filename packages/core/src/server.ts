@@ -293,7 +293,18 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       if (!id) throw new Error('no such coding agent');
       return jini.coders.check(id, 'user');
     },
-    'coders.stop': (p) => jini.coders.stop(need(p.runId, 'runId')),
+    'coders.stop': (p) => jini.stopRun(need(p.runId, 'runId')),
+    // Which programs may be started is decided at the PC: phones are not on the list of methods below.
+    'coders.add': (p) => jini.addCoder(need(p.name, 'name'), need(p.line, 'line')),
+    'coders.remove': (p) => jini.removeCoder(need(p.id, 'id')),
+    'agents.board': () => jini.board(),
+    'agents.give': (p) => jini.giveWork(need(p.who, 'who'), need(p.task, 'task'), typeof p.folder === 'string' ? p.folder : undefined),
+    'agents.outside': (p) => {
+      if (typeof p.on === 'boolean') jini.store.setSetting('agents.outside', p.on);
+      return { on: jini.store.getSetting<boolean>('agents.outside') !== false };
+    },
+    'look.get': () => jini.look(),
+    'look.set': (p) => jini.setLook(p.patch),
     'runs.of': (p) => jini.runs.of(need(p.who, 'who'), 20),
     'runs.running': () => jini.runs.running(),
     'automations.list': () => jini.scheduler.list().map((a) => ({ ...a, when: describeSchedule(a.schedule), nextRun: a.enabled ? nextRun(a, Date.now()) : undefined })),

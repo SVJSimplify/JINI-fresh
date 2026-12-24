@@ -10,7 +10,7 @@ import { useAct, useOnline, useRpc } from "../hooks";
 import { setMotion, stillByWindows, useMoves } from "../motion";
 import * as voice from "../voice";
 import { VoiceSetup } from "../components/Voice";
-import { ADVANCED, LOOK_BACK } from "../nav";
+import { ADVANCED, LOOK_BACK, YOURS } from "../nav";
 import { toolWords } from "../words";
 import { Links } from "./Advanced";
 
@@ -32,7 +32,7 @@ export function Settings() {
         <Offline />
       )}
       <Section title="More" flush>
-        <Links of={[...LOOK_BACK, ADVANCED]} />
+        <Links of={[YOURS, ...LOOK_BACK, ADVANCED]} />
       </Section>
     </Page>
   );
@@ -75,7 +75,7 @@ function Asking() {
   );
 }
 
-function Moving() {
+export function Moving() {
   const on = useMoves();
   return (
     <Section title="Animations">

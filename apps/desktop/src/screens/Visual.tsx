@@ -160,7 +160,7 @@ export function Visual() {
             {view === "map" ? (
               <div className="flow">
                 <ReactFlow key={`${job.id}${job.steps.length}`} nodes={flow.nodes} edges={flow.edges} nodeTypes={TYPES} onNodeClick={(_, x) => x.id !== "goal" && setStep(x.id)} fitView fitViewOptions={{ maxZoom: 1, padding: 0.12 }} minZoom={0.3} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false}>
-                  <Background color="#262b29" gap={24} size={1} />
+                  <Background color="var(--color-border-emphasized)" gap={24} size={1} />
                   <Controls showInteractive={false} />
                 </ReactFlow>
               </div>

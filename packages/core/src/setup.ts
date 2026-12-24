@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { generateText, type LanguageModel } from 'ai';
 import { z } from 'zod/v4';
-import type { CoderId, Coders } from './coders.js';
+import { FIRST, type CoderId, type Coders } from './coders.js';
 import { languageModelFor, listModels, type ProviderConfig, type ProviderKind } from './llm.js';
 import { KNOWN } from './connect.js';
 import type { McpManager } from './mcp.js';
@@ -203,7 +203,8 @@ export class Setup {
       { id: 'browser', kind: 'browser', name: "Jini's own browser", about: 'Reads and uses websites in the background, away from your windows', state: own.found ? 'ready' : 'missing', detail: own.found ? `Uses ${own.found}, which is already on this PC` : 'Needs Edge, Chrome or Brave', can: own.found ? 'sign-in' : undefined },
       { id: 'apps', kind: 'apps', name: 'Your apps and browser', about: 'Reads your open windows as text, clicks and types in them', state: !apps.on ? 'off' : apps.state === 'ready' || apps.state === 'starting' ? 'ready' : 'problem', detail: apps.on ? (apps.state === 'ready' || apps.state === 'starting' ? undefined : (apps.reason ?? 'It is not running')) : 'Switched off by you', can: apps.on ? 'turn-off' : 'turn-on' }
     ];
-    for (const k of this.d.coders.list())
+    // The rest is offered on the Agents page. Here it would only be a long list of things that are not there.
+    for (const k of this.d.coders.list().filter((c) => c.installed || FIRST.includes(c.id)))
       out.push({ id: `coder:${k.id}`, kind: 'coder', name: k.name, about: 'Coding agent. Jini gives it work and passes on what it asks', link: k.site, state: !k.installed ? 'missing' : k.signedIn === false ? 'sign-in' : 'ready', detail: !k.installed ? 'Not on this PC' : k.signedIn === false ? 'Needs you to sign in' : k.signedIn ? undefined : 'Found, not tried yet', can: !k.installed ? (GET[k.id] ? 'get' : undefined) : k.signedIn === false ? 'sign-in' : k.signedIn ? undefined : 'check' });
     const health = new Map(await Promise.all(this.d.mcp.list().map(async (m) => [m.id, await this.d.mcp.health(m.id).catch((e: Error) => ({ connected: false, error: e.message, needsSignIn: false }))] as const)));
     for (const p of this.d.plugins.list()) {
@@ -249,7 +250,7 @@ const key = KNOWN.find((k) => k.id === m.id)?.key;
     const path = this.d.coders.path(id);
     if (!k || !path) throw new Error(`${k?.name ?? 'It'} is not on this PC yet`);
     if (!this.windows) throw new Error(k.signInHelp);
-    await terminal(`""%JINI_RUN%" ${SIGN_IN[id]}"`, { ...this.d.env, JINI_RUN: path });
+    await terminal(`""%JINI_RUN%" ${SIGN_IN[id] ?? ''}"`, { ...this.d.env, JINI_RUN: path });
     return `A window is open where ${k.name} asks you to sign in. Say when it is done, and I check it.`;
   }
 

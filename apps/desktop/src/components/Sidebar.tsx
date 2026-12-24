@@ -9,17 +9,18 @@ import { useRemoteExtensions } from "../ext";
 import { toggleFullscreen } from "../fullscreen";
 import { isTauri, useAct, useRpc, useStatus } from "../hooks";
 import { isOpen, useJobs } from "../jobs";
-import { ADVANCED, EVERYDAY, go, LOOK_BACK, SETTINGS, usePlace, type Place } from "../nav";
+import { ADVANCED, ALL, go, LOOK_BACK, SETTINGS, usePlace, YOURS, type Place } from "../nav";
 import { LIVE_KEYS, shell } from "../shell";
 import { useUpdater } from "../update";
 import { useChatDialogs } from "./ChatDialogs";
 import { Dot, ease } from "./Page";
+import { t, useLook } from "../look";
 
 function NavRow({ p, on }: { p: Place; on: boolean }) {
   const I = p.icon;
   return (
     <button className={`nav${on ? " on" : ""}`} onClick={() => go(p.id)} aria-current={on ? "page" : undefined}>
-      {on && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.48, ease }} />}
+      {on && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: t(0.48), ease }} />}
       <I size={18} strokeWidth={1.7} aria-hidden />
       <span>{p.label}</span>
     </button>
@@ -29,7 +30,7 @@ function NavRow({ p, on }: { p: Place; on: boolean }) {
 function ChatRow({ s, on, working, onRename, onDelete }: { s: SessionInfo; on: boolean; working: boolean; onRename: () => void; onDelete: () => void }) {
   const act = useAct();
   return (
-    <motion.div layout="position" className={`chat-row${on ? " on" : ""}`} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.37, ease }}>
+    <motion.div layout="position" className={`chat-row${on ? " on" : ""}`} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: t(0.37), ease }}>
       <button
         className="chat-name"
         onClick={() => {
@@ -78,6 +79,7 @@ function useShut(): [boolean, () => void] {
 }
 
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
+  const side = useLook().side;
   const at = usePlace();
   const status = useStatus();
   const act = useAct();
@@ -108,7 +110,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
               void act(chats.create);
             }}
           >
-            {fresh && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.41, ease }} />}
+            {fresh && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: t(0.41), ease }} />}
             <Plus size={18} strokeWidth={1.8} aria-hidden />
             <span>New</span>
           </button>
@@ -117,7 +119,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             <span>Search</span>
             <kbd>Ctrl K</kbd>
           </button>
-          {EVERYDAY.filter((p) => p.id !== "home").map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}
+          {side.flatMap((id) => ALL.find((p) => p.id === id && p.id !== "home") ?? []).map((p) => <NavRow key={p.id} p={p} on={at === p.id} />)}
           {isTauri() && (
             <button className="nav" onClick={() => void act(() => shell("live_show"))} title={`A small bar over your other windows. Say what to do in the app underneath (${LIVE_KEYS})`}>
               <Zap size={18} strokeWidth={1.7} aria-hidden />
@@ -128,10 +130,10 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         </div>
         {tabs.length > 0 && <h2>My tabs</h2>}
         <div className="side-group">
-          {tabs.map((t) => (
-            <button key={t.id} className={`nav${at === `ext:${t.id}` ? " on" : ""}`} onClick={() => go(`ext:${t.id}`)} title={t.description} aria-current={at === `ext:${t.id}` ? "page" : undefined}>
-              {at === `ext:${t.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: 0.41, ease }} />}
-              <span>{t.title}</span>
+          {tabs.map((tab) => (
+            <button key={tab.id} className={`nav${at === `ext:${tab.id}` ? " on" : ""}`} onClick={() => go(`ext:${tab.id}`)} title={tab.description} aria-current={at === `ext:${tab.id}` ? "page" : undefined}>
+              {at === `ext:${tab.id}` && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: t(0.41), ease }} />}
+              <span>{tab.title}</span>
             </button>
           ))}
         </div>
@@ -145,7 +147,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
         )}
         <AnimatePresence initial={false}>
           {!shut && (
-            <motion.div key="recents" className="side-group side-recents" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.41, ease }}>
+            <motion.div key="recents" className="side-group side-recents" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: t(0.41), ease }}>
               <AnimatePresence initial={false}>
                 {used.map((s) => (
                   <ChatRow key={s.id} s={s} on={at === "home" && s.id === current} working={!!all[s.id]?.live} onRename={() => start("rename", s)} onDelete={() => start("delete", s)} />
@@ -157,13 +159,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </div>
       <AnimatePresence initial={false}>
         {working && (
-          <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.34, ease }}>
+          <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: t(0.34), ease }}>
             <OctagonX size={16} strokeWidth={1.8} aria-hidden />
             Stop everything
           </motion.button>
         )}
         {update.kind !== "idle" && (
-          <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.34, ease }}>
+          <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: t(0.34), ease }}>
             <p>
               {update.kind === "ready" && `Jini ${update.version} is here`}
               {update.kind === "waiting" && "Restarts as soon as the running work is done"}
@@ -176,6 +178,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </AnimatePresence>
       <div className="side-foot">
         <DropdownMenu
+          menuMaxHeight={460}
           renderTrigger={(p) => (
             <button {...p} className="who">
               <span className="who-pic" aria-hidden>{(me || "You").slice(0, 1).toUpperCase()}</span>
@@ -187,6 +190,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           placement="above"
           alignment="start"
           items={[
+            { label: YOURS.label, icon: <YOURS.icon size={17} />, onClick: () => go("yours") },
             { label: "Settings", icon: <SETTINGS.icon size={17} />, onClick: () => go("settings") },
             ...LOOK_BACK.map((p) => ({ label: p.label, icon: <p.icon size={17} />, onClick: () => go(p.id) })),
             { type: "divider" as const },

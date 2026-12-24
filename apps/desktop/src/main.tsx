@@ -14,6 +14,7 @@ import { App, useCoreLink } from "./App";
 import { MotionConfig } from "motion/react";
 import { LiveBar } from "./components/LiveBar";
 import { startMotion, useMoves } from "./motion";
+import { useLight } from "./look";
 import { usePlace } from "./nav";
 import { jiniTheme } from "./theme";
 
@@ -41,12 +42,21 @@ function Bar() {
   return <LiveBar />;
 }
 
+function Paint({ children }: { children: ReactNode }) {
+  // Scroll bars, date fields and the like are drawn by the system, which only needs to know light or dark.
+  return (
+    <Theme theme={jiniTheme} mode={useLight() ? "light" : "dark"}>
+      {children}
+    </Theme>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Theme theme={jiniTheme} mode="dark">
+    <Paint>
       <Moving>
         <Layers>{isBar ? <Bar /> : <App />}</Layers>
       </Moving>
-    </Theme>
+    </Paint>
   </StrictMode>
 );

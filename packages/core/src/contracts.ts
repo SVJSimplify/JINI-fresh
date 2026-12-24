@@ -201,5 +201,6 @@ export type JiniEvent =
   | { type: 'device.revoked'; id: string }
   | { type: 'tunnel.status'; state: 'off' | 'starting' | 'up' | 'unavailable'; url?: string; changed: boolean; error?: string }
   | { type: 'session.updated'; sessionId: string }
+  | { type: 'look.changed'; look: unknown }
   | { type: 'freefall.status'; status: { state: string; reason?: string; error?: string; port?: number } }
   | { type: 'extension.changed'; id: string; action: 'created' | 'updated' | 'rollback' | 'removed' };

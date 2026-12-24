@@ -10,6 +10,7 @@ import * as chats from "../chat";
 import { Focus } from "../components/Focus";
 import { Blank, count, Offline, Page, Rows, Sure, Waiting, when } from "../components/Page";
 import { useAct, useOnline, useRpc } from "../hooks";
+import { useLight } from "../look";
 import { go } from "../nav";
 
 type Kind = "you" | "fact" | "person" | "topic" | "app" | "profile" | "chat" | "reminder" | "agent" | "skill" | "plugin" | "routine" | "job" | "howto" | "file";
@@ -399,6 +400,7 @@ function Sentence({ f, onChanged }: { f: Fact; onChanged: () => void }) {
 
 /** Everything and how it belongs together, with you in the middle. */
 function Woven({ all, pick, onPick }: { all: MapData; pick: string; onPick: (id: string) => void }) {
+  const light = useLight();
   const [hidden, setHidden] = useState<string[]>(TUCKED);
   // Hiding a kind also takes the lines to it away. What only hung on it moves next to you.
   const m = useMemo<MapData>(() => {
@@ -436,8 +438,8 @@ function Woven({ all, pick, onPick }: { all: MapData; pick: string; onPick: (id:
           </button>
         ))}
       </div>
-      <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => onPick(n.id)} onMoveStart={(e) => void (e && (moved.current = true))} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.15, padding: 0.12 }} minZoom={0.15} colorMode="dark" nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }}>
-        <Background color="#262b29" gap={24} size={1} />
+      <ReactFlow onInit={setFlow} nodes={nodes} edges={edges} nodeTypes={NODES} onNodeClick={(_, n) => onPick(n.id)} onMoveStart={(e) => void (e && (moved.current = true))} nodeOrigin={[0.5, 0.5]} fitView fitViewOptions={{ maxZoom: 1.15, padding: 0.12 }} minZoom={0.15} colorMode={light ? "light" : "dark"} nodesConnectable={false} nodesDraggable={false} edgesFocusable={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }}>
+        <Background color="var(--color-border-emphasized)" gap={24} size={1} />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>

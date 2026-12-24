@@ -1,3 +1,4 @@
+import type { Run } from "./runs";
 import { PanelLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
@@ -25,9 +26,10 @@ import { Memory } from "./screens/Memory";
 import { Reach } from "./screens/Reach";
 import { Settings } from "./screens/Settings";
 import { Tasks } from "./screens/Tasks";
+import { Yours } from "./screens/Yours";
 import { Visual } from "./screens/Visual";
 
-const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings };
+const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings, yours: Yours };
 
 /** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
 export function useCoreLink() {
@@ -71,7 +73,14 @@ function useNews() {
       void notify(run.ok ? a.name : `${a.name} didn't work`, run.result);
     } else if (e.type === "permission.requested") void notify("Jini needs your OK", String((e.request as { action?: { description?: string } })?.action?.description ?? "").split("\n")[0]!);
     else if (e.type === "message" && e.news) void notify("Jini", String(e.spoken ?? e.text ?? ""));
-    else if (e.type === "extension.changed") void remoteExtensions.refresh();
+    else if (e.type === "run.updated") {
+      // Work given by hand has nobody waiting for the answer in a chat.
+      const r = e.run as Run;
+      if (!r.byHand || r.status === "running" || r.status === "stopped") return;
+      const ok = r.status === "done";
+      toast({ body: `${r.name} ${ok ? "is done" : "couldn't do it"}: ${r.task.split("\n")[0]!.slice(0, 90)}`, type: ok ? "info" : "error", isAutoHide: true, autoHideDuration: 12000, uniqueID: r.id, endContent: <Button label="See it" size="sm" onClick={() => go("agents")} /> });
+      void notify(ok ? `${r.name} is done` : `${r.name} couldn't do it`, r.task);
+    } else if (e.type === "extension.changed") void remoteExtensions.refresh();
     // "Use a better model" and the like: Jini opens the right screen.
     else if (e.type === "ui.go") go(e.place === "model" ? "settings" : String(e.place));
   });

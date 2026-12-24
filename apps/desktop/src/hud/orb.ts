@@ -1,4 +1,4 @@
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, PerspectiveCamera, Points, Scene, ShaderMaterial, WebGLRenderer } from "three";
+import { AdditiveBlending, NormalBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, PerspectiveCamera, Points, Scene, ShaderMaterial, WebGLRenderer } from "three";
 import { loud } from "../voice";
 
 /**
@@ -39,12 +39,20 @@ const RINGS: Ring[] = [
   { r: 1.32, n: 360, long: 0.02, wide: 0.0235, turn: 0.08, ink: 0.8, sway: 0.25, z: -0.12, gap: (i) => i % 180 > 22 }
 ];
 
-function marks(): BufferGeometry {
+/** Smooth bands instead of marks. */
+const HALO: Ring[] = [
+  { r: 0.98, n: 420, long: 0.022, wide: 0.0162, turn: 0.06, ink: 0.95, sway: 0.9, z: 0 },
+  { r: 0.88, n: 360, long: 0.005, wide: 0.0162, turn: -0.09, ink: 0.5, sway: 0.5, z: 0.08 },
+  { r: 1.1, n: 420, long: 0.004, wide: 0.0172, turn: 0.04, ink: 0.45, sway: 0.7, z: -0.06 },
+  { r: 1.24, n: 420, long: 0.003, wide: 0.0195, turn: -0.03, ink: 0.28, sway: 0.5, z: -0.12 }
+];
+
+function marks(from: Ring[]): BufferGeometry {
   const pos: number[] = [];
   const a: number[] = [];
   const b: number[] = [];
   const idx: number[] = [];
-  for (const g of RINGS)
+  for (const g of from)
     for (let i = 0; i < g.n; i++) {
       if (g.gap?.(i)) continue;
       const at = (i / g.n) * TAU;
@@ -68,7 +76,7 @@ const SHARED = `uniform float uTime, uSpin, uIn, uOut, uWork, uListen, uAlive, u
 
 const MARK_V = `${SHARED}
 attribute vec4 a; attribute vec4 b;
-varying float vInk; varying float vHot;
+varying float vInk; varying float vHot; varying float vSide;
 void main() {
   float at = a.x + uSpin * b.x;
   // Voices run round the ring as waves, the person's one way and Jini's the other.
@@ -84,12 +92,13 @@ void main() {
   // While it works, a light goes round.
   float sweep = fract((at - uTime * 2.6) / 6.2831853);
   vHot = pow(sweep, 9.0) * uWork + push * 1.6;
+  vSide = 0.5 + 0.5 * sin(at + 0.7);
   vInk = b.y * shown * mix(0.28, 1.0, uAlive);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(p, position.z * (1.0 + uWork), 1.0);
 }`;
 const MARK_F = `precision mediump float;
-uniform vec3 uFlame, uPale; varying float vInk; varying float vHot;
-void main() { float h = clamp(vHot, 0.0, 1.0); gl_FragColor = vec4(mix(uFlame, uPale, h), vInk * (0.42 + 0.58 * h)); }`;
+uniform vec3 uFlame, uFlame2, uPale; varying float vInk; varying float vHot; varying float vSide;
+void main() { float h = clamp(vHot, 0.0, 1.0); gl_FragColor = vec4(mix(mix(uFlame, uFlame2, vSide), uPale, h), vInk * (0.42 + 0.58 * h)); }`;
 
 const MOTES = 520;
 function motes(): BufferGeometry {
@@ -102,38 +111,48 @@ function motes(): BufferGeometry {
   return geo;
 }
 const MOTE_V = `${SHARED}
-attribute vec4 s; uniform float uSize; varying float vInk;
+attribute vec4 s; uniform float uSize, uMist; varying float vInk; varying float vSide;
 void main() {
   float life = fract(s.x + uTime * (0.025 + 0.05 * s.y) * (1.0 + uWork * 1.8));
   float r = mix(0.52, 1.5, life) + 0.05 * sin(uTime + s.z * 40.0) + (uIn + uOut) * 0.14 * s.w;
   // Smoke turns as it rises, and turns faster while Jini works.
   float at = s.z * 6.2831853 + uSpin * (0.3 + 0.35 * s.y) + life * (1.6 + uWork * 2.4);
   vec3 p = vec3(cos(at) * r, sin(at) * r, (s.w - 0.5) * 0.7);
-  vInk = sin(life * 3.14159) * (0.2 + 0.7 * s.w * s.w + (uIn + uOut) * 0.4) * uAlive * uIntro;
+  vSide = 0.5 + 0.5 * sin(at + 0.7);
+  vInk = uMist * sin(life * 3.14159) * (0.2 + 0.7 * s.w * s.w + (uIn + uOut) * 0.4) * uAlive * uIntro;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = uSize * (0.5 + s.y) / -mv.z;
 }`;
-const MOTE_F = `precision mediump float; uniform vec3 uFlame; varying float vInk;
-void main() { float d = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uFlame, vInk * smoothstep(0.5, 0.05, d)); }`;
+const MOTE_F = `precision mediump float; uniform vec3 uFlame, uFlame2; varying float vInk; varying float vSide;
+void main() { float d = length(gl_PointCoord - 0.5); gl_FragColor = vec4(mix(uFlame, uFlame2, vSide), vInk * smoothstep(0.5, 0.05, d)); }`;
+
+export interface OrbLook {
+  ring: "dial" | "halo" | "swarm";
+  flame: string;
+  flame2: string;
+  light: boolean;
+}
 
 /** Draws into `canvas` until the returned function is called. Throws when there is no WebGL. */
-export function startOrb(canvas: HTMLCanvasElement, mood: () => OrbMood, still: boolean): () => void {
+export function startOrb(canvas: HTMLCanvasElement, mood: () => OrbMood, still: boolean, l: OrbLook): () => void {
   const gl = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "low-power" });
   gl.setClearColor(0, 0);
   const cam = new PerspectiveCamera(32, 1, 0.1, 20);
   cam.position.z = 5.35;
   const u = {
     uTime: { value: 20 }, uSpin: { value: 0 }, uIn: { value: 0 }, uOut: { value: 0 }, uWork: { value: 0 }, uListen: { value: 0 }, uAlive: { value: 1 }, uIntro: { value: still ? 1 : 0 },
-    uSize: { value: 40 }, uFlame: { value: new Color("#5fe37a") }, uPale: { value: new Color("#e9ffe0") }
+    uSize: { value: 40 }, uFlame: { value: new Color() }, uFlame2: { value: new Color() }, uPale: { value: new Color() }, uMist: { value: l.ring === "swarm" ? 1.9 : 1 }
   };
   // Colours are given as they should look on the screen.
-  u.uFlame.value.setRGB(0x5f / 255, 0xe3 / 255, 0x7a / 255);
-  u.uPale.value.setRGB(0xe9 / 255, 1, 0xe0 / 255);
-  const look = { uniforms: u, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, blending: AdditiveBlending };
+  const raw = (h: string, up = 0) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (l.light ? v * (1 - up) : v + (1 - v) * up)) as [number, number, number];
+  u.uFlame.value.setRGB(...raw(l.flame));
+  u.uFlame2.value.setRGB(...raw(l.flame2));
+  u.uPale.value.setRGB(...raw(l.flame, 0.8));
+  const look = { uniforms: u, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, blending: l.light ? NormalBlending : AdditiveBlending };
   const ring = new ShaderMaterial({ ...look, vertexShader: MARK_V, fragmentShader: MARK_F });
   const dust = new ShaderMaterial({ ...look, vertexShader: MOTE_V, fragmentShader: MOTE_F });
-  const shapes = [marks(), motes()] as const;
+  const shapes = [marks(l.ring === "dial" ? RINGS : l.ring === "halo" ? HALO : []), motes()] as const;
   const group = new Group();
   const all = [new Mesh(shapes[0], ring), new Points(shapes[1], dust)];
   // The shapes are made in the shader, so their real size is not known here.

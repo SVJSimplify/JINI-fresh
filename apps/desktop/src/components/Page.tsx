@@ -7,6 +7,7 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { above, go, usePlace } from "../nav";
 import { useOnline, useStatus, type Loaded } from "../hooks";
 import { Echo } from "./Echo";
+import { t } from "../look";
 
 export const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -97,7 +98,7 @@ export function Rows<T>({ items, id, children }: { items: T[]; id: (x: T) => str
     <ul className="rows">
       <AnimatePresence initial={false}>
         {items.map((x) => (
-          <motion.li key={id(x)} layout="position" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.37, ease }} className="row">
+          <motion.li key={id(x)} layout="position" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: t(0.37), ease }} className="row">
             {children(x)}
           </motion.li>
         ))}

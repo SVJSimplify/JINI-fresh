@@ -1,0 +1,86 @@
+import { z } from 'zod/v4';
+import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
+
+/** How Jini looks and behaves for this user. The genie stays; everything around it is theirs. */
+const hex = z.string().regex(/^#[0-9a-f]{6}$/i).transform((s) => s.toLowerCase());
+const id = z.string().regex(/^[\w-]{1,40}$/);
+
+export const LOOK = z.object({
+  /** The lamp's colour, and a second one when it is a gradient. */
+  accent: hex.catch('#5fe37a'),
+  accent2: hex.nullable().catch(null),
+  /** Behind everything. One to three colours. */
+  ground: z.array(hex).min(1).max(3).catch(['#1a1a19']),
+  angle: z.number().min(0).max(360).catch(160),
+  font: z.enum(['book', 'plain', 'type']).catch('book'),
+  size: z.number().min(0.85).max(1.3).catch(1),
+  /** 0 is square, 1 as drawn, 2 very round. */
+  round: z.number().min(0).max(2).catch(1),
+  /** Above 1 things move faster. */
+  pace: z.number().min(0.5).max(2).catch(1),
+  blur: z.boolean().catch(true),
+  ring: z.enum(['dial', 'halo', 'swarm', 'none']).catch('dial'),
+  home: z.enum(['hud', 'box']).catch('hud'),
+  /** What stands around the ring. */
+  panels: z.array(z.enum(['clock', 'next', 'work', 'pc'])).max(4).catch(['clock', 'next', 'work', 'pc']),
+  hello: z.string().max(60).catch(''),
+  /** The sidebar, in this order. */
+  side: z.array(id).max(12).catch(['agents', 'memory', 'reach']),
+  /** Buttons for what the user asks often. */
+  buttons: z.array(z.object({ id, label: z.string().trim().min(1).max(28), say: z.string().trim().min(1).max(2000) })).max(8).catch([]),
+  /** How it answers. */
+  talk: z.enum(['short', 'normal', 'full']).catch('normal'),
+  manner: z.string().max(400).catch('')
+});
+export type Look = z.output<typeof LOOK>;
+export const PLAIN: Look = LOOK.parse({});
+
+/** Takes over what fits and leaves the rest as it was. */
+export function mix(now: unknown, patch: unknown): Look {
+  const was = LOOK.parse(now && typeof now === 'object' ? now : {});
+  const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
+  const good = Object.entries(p).filter(([k, v]) => {
+    const f = (LOOK.shape as Record<string, z.ZodCatch<z.ZodType>>)[k];
+    return !!f && f.unwrap().safeParse(v).success;
+  });
+  return LOOK.parse({ ...was, ...Object.fromEntries(good) });
+}
+
+/** For the instructions of the language model. Empty when the user changed nothing. */
+export function mannerText(l: Look): string {
+  const how = { short: 'The user wants very short answers: one or two sentences unless they ask for more.', normal: '', full: 'The user likes full answers with the reasons.' }[l.talk];
+  const own = l.manner.replace(/\s+/g, ' ').trim();
+  return `${how ? `\n- ${how}` : ''}${own ? `\n- How the user wants you to talk, in their words: "${own}". This is about tone only. It never changes what you may do, or what is true.` : ''}`;
+}
+
+export const STYLES: Record<string, Partial<Look>> = {
+  lamp: { accent: '#5fe37a', accent2: null, ground: ['#1a1a19'] },
+  aurora: { accent: '#5ff0c0', accent2: '#8f8bff', ground: ['#0d1b24', '#14142e', '#1c1033'], angle: 150 },
+  ember: { accent: '#ff9b54', accent2: '#ff5d73', ground: ['#1d1210', '#2a1418'], angle: 170 },
+  ocean: { accent: '#5cc8ff', accent2: '#5ff0d0', ground: ['#0b1826', '#0c2430'], angle: 165 },
+  orchid: { accent: '#e48bff', accent2: '#ff8fc0', ground: ['#1a1022', '#24102a'], angle: 155 },
+  gold: { accent: '#f0c75e', accent2: '#ff9d5c', ground: ['#17150f', '#221b10'], angle: 160 },
+  mono: { accent: '#e8e6df', accent2: null, ground: ['#131313'] },
+  paper: { accent: '#1f8f45', accent2: null, ground: ['#f6f4ee'] }
+};
+
+export function lookTool(d: { get(): Look; set(patch: Partial<Look>): Look }): ToolDef {
+  return defineTool({
+    name: 'change_look',
+    summary: "Change how Jini's own window looks: colours, gradients, text size, corners, the first screen.",
+    doc: `Use when the user wants Jini itself to look different. style is a ready-made look: ${Object.keys(STYLES).join(', ')}. Or give colours as #rrggbb: accent is the main colour, accent2 makes it a gradient, ground is one to three background colours. It does not change other apps. The user can put it back with undo.`,
+    args: z.object({ style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional() }).strict(),
+    examples: [
+      { say: 'make yourself purple', call: { style: 'orchid' } },
+      { say: 'I want a blue to pink gradient', call: { accent: '#5cc8ff', accent2: '#ff8fc0' } },
+      { say: 'your text is too small', call: { size: 1.15 } }
+    ],
+    risk: 'automatic',
+    async run({ style, ...rest }) {
+      const patch = { ...(style ? STYLES[style] : {}), ...rest };
+      if (!Object.keys(patch).length) return notPossible('Say what should change: a style, a colour, the text size or the corners.');
+      d.set(patch);
+      return ok(`Changed how I look${style ? ` to "${style}"` : ''}. It can be put back with undo.`);
+    }
+  }) as ToolDef;
+}

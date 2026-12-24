@@ -7,6 +7,7 @@ import { client, type PermissionRequest } from "../api";
 import { plain, useOnline } from "../hooks";
 import { scheduleWords, sentence } from "../words";
 import { ease } from "./Page";
+import { t } from "../look";
 
 /** Long enough that a double click on one question cannot answer the next. */
 const ARM_MS = 450;
@@ -70,7 +71,7 @@ function Card({ req, more, drop, docked }: { req: PermissionRequest; more: numbe
       initial={{ opacity: 0, y: docked ? 14 : 0, x: docked ? 0 : 24 }}
       animate={{ opacity: 1, y: 0, x: 0 }}
       exit={{ opacity: 0, y: docked ? 8 : 0, x: docked ? 0 : 24 }}
-      transition={{ duration: 0.41, ease }}
+      transition={{ duration: t(0.41), ease }}
     >
       <header aria-live="polite">
         <small>

@@ -8,7 +8,7 @@ import { defineSyntaxTheme, defineTheme } from "@astryxdesign/core/theme";
  * alive right now. Headings and answers are set in a serif, everything one can press in a sans.
  * Method: unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
  */
-const text = "#f3f2ed";
+const text = "var(--ink)";
 
 export const jiniTheme = defineTheme({
   name: "jini",
@@ -34,43 +34,43 @@ export const jiniTheme = defineTheme({
       attribute: "#e9c46a",
       property: "#a9d8ff",
       punctuation: "#8d958e",
-      background: "#242422"
+      background: "color-mix(in srgb, var(--ink) 4.6%, var(--ground))"
     }
   }),
   components: {
-    "segmented-control-item": { selected: { backgroundColor: "#ffffff1f", color: text } },
+    "segmented-control-item": { selected: { backgroundColor: "color-mix(in srgb, var(--ink) 12.2%, transparent)", color: "var(--ink)" } },
     // Quiet, like the paper around it. Green is left for what is alive.
-    button: { "variant:primary": { backgroundColor: text, color: "#1a1a19", ":hover": { backgroundColor: "#ffffff" } }, "variant:ghost": { color: "var(--color-text-secondary)", ":hover": { color: "var(--color-text-primary)" } } },
-    toast: { base: { border: "1px solid #f5f3ea29" } }
+    button: { "variant:primary": { backgroundColor: "var(--ink)", color: "var(--ground)", ":hover": { backgroundColor: "var(--ink)" } }, "variant:ghost": { color: "var(--color-text-secondary)", ":hover": { color: "var(--color-text-primary)" } } },
+    toast: { base: { border: "1px solid color-mix(in srgb, var(--ink) 16.1%, transparent)" } }
   },
   tokens: {
-    "--color-accent": "#4fcf6b",
-    "--color-accent-muted": "#4ade6a22",
-    "--color-on-accent": "#061005",
-    "--color-text-accent": "#8fe39f",
-    "--color-icon-accent": "#4ade6a",
-    "--color-neutral": "#ffffff0f",
-    "--color-background-body": "#1a1a19",
-    "--color-background-surface": "#20201f",
-    "--color-background-card": "#20201f",
-    "--color-background-popover": "#30302e",
-    "--color-background-muted": "#ffffff0a",
-    "--color-background-inverted": "#363633",
+    "--color-accent": "var(--flame-deep)",
+    "--color-accent-muted": "color-mix(in srgb, var(--flame) 13.3%, transparent)",
+    "--color-on-accent": "var(--on-flame)",
+    "--color-text-accent": "var(--flame-text)",
+    "--color-icon-accent": "var(--flame)",
+    "--color-neutral": "color-mix(in srgb, var(--ink) 5.9%, transparent)",
+    "--color-background-body": "var(--ground)",
+    "--color-background-surface": "color-mix(in srgb, var(--ink) 4%, var(--ground))",
+    "--color-background-card": "color-mix(in srgb, var(--ink) 4%, var(--ground))",
+    "--color-background-popover": "color-mix(in srgb, var(--ink) 10.1%, var(--ground))",
+    "--color-background-muted": "color-mix(in srgb, var(--ink) 3.9%, transparent)",
+    "--color-background-inverted": "var(--note)",
     "--color-background-error-inverted": "#5a2118",
     "--color-overlay": "#0b0b0a9e",
-    "--color-overlay-hover": "#ffffff0f",
-    "--color-overlay-pressed": "#ffffff1c",
-    "--color-text-primary": text,
-    "--color-text-secondary": "#b1afa7",
-    "--color-text-disabled": "#7d7b74",
-    "--color-icon-primary": text,
-    "--color-icon-secondary": "#a3a199",
-    "--color-icon-disabled": "#66645e",
-    "--color-border": "#f5f3ea17",
-    "--color-border-emphasized": "#f5f3ea29",
-    "--color-border-control": "#f5f3ea33",
-    "--color-skeleton": "#272725",
-    "--color-track": "#363633",
+    "--color-overlay-hover": "color-mix(in srgb, var(--ink) 5.9%, transparent)",
+    "--color-overlay-pressed": "color-mix(in srgb, var(--ink) 11%, transparent)",
+    "--color-text-primary": "var(--ink)",
+    "--color-text-secondary": "color-mix(in srgb, var(--ink) 69.6%, var(--ground))",
+    "--color-text-disabled": "color-mix(in srgb, var(--ink) 45.6%, var(--ground))",
+    "--color-icon-primary": "var(--ink)",
+    "--color-icon-secondary": "color-mix(in srgb, var(--ink) 63.1%, var(--ground))",
+    "--color-icon-disabled": "color-mix(in srgb, var(--ink) 35%, var(--ground))",
+    "--color-border": "color-mix(in srgb, var(--ink) 9%, transparent)",
+    "--color-border-emphasized": "color-mix(in srgb, var(--ink) 16.1%, transparent)",
+    "--color-border-control": "color-mix(in srgb, var(--ink) 20%, transparent)",
+    "--color-skeleton": "color-mix(in srgb, var(--ink) 6%, var(--ground))",
+    "--color-track": "color-mix(in srgb, var(--ink) 12.9%, var(--ground))",
     "--color-success": "#4cc38a",
     "--color-success-muted": "#4cc38a26",
     "--color-warning": "#e3b04b",
@@ -78,12 +78,12 @@ export const jiniTheme = defineTheme({
     "--color-error": "#f0705a",
     "--color-error-muted": "#f0705a26",
     "--color-on-error": "#1a0704",
-    "--color-text-green": "#7ddcab",
-    "--color-text-yellow": "#f0cb7a",
-    "--color-text-red": "#ff9e8c",
-    "--radius-inner": "6px",
-    "--radius-element": "8px",
-    "--radius-container": "14px",
-    "--radius-chat": "18px"
+    "--color-text-green": "var(--green-text)",
+    "--color-text-yellow": "var(--amber-text)",
+    "--color-text-red": "var(--red-text)",
+    "--radius-inner": "calc(6px * var(--round))",
+    "--radius-element": "calc(8px * var(--round))",
+    "--radius-container": "calc(14px * var(--round))",
+    "--radius-chat": "calc(18px * var(--round))"
   }
 });

@@ -9,12 +9,13 @@ import type { Run, RunLog } from './runs.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
 /**
- * The coding agents on this PC: Claude Code, Codex, OpenCode and Hermes. Jini hands one a task in a
- * folder, follows it through the Agent Client Protocol, passes its questions to the user and can stop
+ * The agents on this PC that others made: Claude Code, Codex, OpenCode, Hermes and any other that speaks
+ * the Agent Client Protocol, also ones the user adds by hand. Jini hands one a task in a folder, follows it through the Agent Client Protocol, passes its questions to the user and can stop
  * it. Each keeps using its own sign-in, which Jini never reads, copies or asks for.
  */
 
-export type CoderId = 'claude' | 'codex' | 'opencode' | 'hermes';
+/** One of `CODERS`, or the id of one the user added. */
+export type CoderId = string;
 
 interface Known {
   name: string;
@@ -32,14 +33,20 @@ interface Known {
   /** The agent's own question "am I signed in?". Only its yes or no is looked at. */
   signedInArgs?: string[];
   /** Where it keeps its sign-in. Only when the file changed is looked at, never what is in it. */
-  signInFile(home: string, env: NodeJS.ProcessEnv): string;
+  signInFile?(home: string, env: NodeJS.ProcessEnv): string;
   /** What it may do without a question, in words for the approval. Checked against each agent's own documentation. */
   may: string;
+  /** Nobody checked yet whether it asks before it acts. Then the person is told so each time, and there is no "always". */
+  unsure?: boolean;
   /** It asks because of `env` above, also when it names no modes. */
   asksAnyway?: boolean;
   /** For agents whose modes do not cover commands: prints the setting that does, and the values that mean it asks. */
   asksSetting?: { args: string[]; ok: RegExp; fix: string };
 }
+
+const UNSURE = 'I can\'t tell whether it asks before it acts. It may change files and run commands in that folder without asking you.';
+/** Commands as the protocol's own registry lists them (agentclientprotocol.com/get-started/registry). */
+const more = (name: string, command: string, args: string[], site: string, env?: Record<string, string>): Known => ({ name, commands: [command], also: () => [], args, env, asks: ['default', 'ask', 'manual', 'normal', 'agent'], unsure: true, may: UNSURE, signIn: `Open a terminal, run "${command}" and sign in once.`, site });
 
 export const CODERS: Record<CoderId, Known> = {
   claude: {
@@ -95,8 +102,36 @@ export const CODERS: Record<CoderId, Known> = {
     signIn: 'Open a terminal, run "hermes setup" and follow it.',
     signInFile: (h, e) => join(e.HERMES_HOME || join(h, '.hermes'), 'auth.json'),
     site: 'https://hermes-agent.nousresearch.com'
-  }
+  },
+  gemini: more('Gemini CLI', 'gemini', ['--acp'], 'https://geminicli.com'),
+  copilot: more('GitHub Copilot', 'copilot', ['--acp'], 'https://github.com/features/copilot/cli'),
+  cursor: more('Cursor', 'cursor-agent', ['acp'], 'https://cursor.com/docs/cli/acp'),
+  goose: more('goose', 'goose', ['acp'], 'https://block.github.io/goose'),
+  qwen: more('Qwen Code', 'qwen', ['--acp'], 'https://github.com/QwenLM/qwen-code'),
+  cline: more('Cline', 'cline', ['--acp'], 'https://cline.bot/cli'),
+  kilo: more('Kilo', 'kilo', ['acp'], 'https://kilo.ai'),
+  kimi: more('Kimi', 'kimi', ['acp'], 'https://moonshotai.github.io/kimi-cli'),
+  auggie: more('Auggie', 'auggie', ['--acp'], 'https://www.augmentcode.com', { AUGMENT_DISABLE_AUTO_UPDATE: '1' }),
+  junie: more('Junie', 'junie', ['--acp=true'], 'https://junie.jetbrains.com'),
+  vibe: more('Mistral Vibe', 'vibe-acp', [], 'https://mistral.ai/products/vibe')
 };
+/** Shown also when they are not on this PC. */
+export const FIRST = ['claude', 'codex', 'opencode', 'hermes'];
+
+/** An agent the user added: a name, and the command that starts it with the protocol on. */
+export interface OwnCoder {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+}
+
+/** Splits a command line the way people write it: `"C:\\My tools\\x.exe" acp --fast`. No shell ever sees it. */
+export function commandLine(line: string): { command: string; args: string[] } {
+  const all = [...line.trim().matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+  if (!all[0]) throw new Error('Give the command that starts it, for example: myagent acp');
+  return { command: all[0], args: all.slice(1) };
+}
 
 const SIGN_IN = /auth.?required|not (logged|signed) in|please (log|sign|run \/login)|\/login\b|invalid api key|no (provider|credentials)|unauthori[sz]ed|\b401\b/i;
 const LONGEST_MS = 60 * 60000;
@@ -112,6 +147,8 @@ export interface CoderInfo {
   signedIn?: boolean;
   signInHelp: string;
   site: string;
+  /** Added by the user, so it can be removed. */
+  own?: boolean;
   running: number;
   last?: { task: string; status: string; result: string; at: number };
 }
@@ -125,6 +162,8 @@ export interface CodersDeps {
   npmCli?: string;
   getSigned(): Partial<Record<CoderId, boolean>>;
   setSigned(v: Partial<Record<CoderId, boolean>>): void;
+  /** The ones the user added. */
+  own?(): OwnCoder[];
   /** For tests: start this instead of the real thing. */
   spec?: (id: CoderId) => AcpSpec | undefined;
   setting?: (args: string[]) => string | undefined;
@@ -134,6 +173,7 @@ export interface CodersDeps {
 export class CoderProblem extends Error {}
 
 interface Live {
+  id: CoderId;
   client: AcpClient;
   sessionId?: string;
   folder: string;
@@ -150,23 +190,43 @@ export class Coders {
     this.platform = deps.platform ?? process.platform;
   }
 
+  /** What is known about an agent, built in or added by the user. */
+  known(id: CoderId): Known {
+    const own = this.deps.own?.().find((o) => o.id === id);
+    if (own) return { ...more(own.name, own.command, own.args, ''), signIn: `Open a terminal, start ${own.name} and sign in once.` };
+    const k = Object.hasOwn(CODERS, id) ? CODERS[id] : undefined;
+    if (!k) throw new CoderProblem(`I don't know an agent called ${id}.`);
+    return k;
+  }
+
+  ids(): CoderId[] {
+    return [...Object.keys(CODERS), ...(this.deps.own?.() ?? []).map((o) => o.id)];
+  }
+
+  /** The folders Jini's own work goes on in right now. */
+  folders(id: CoderId): string[] {
+    return [...this.live.values()].filter((l) => l.id === id).map((l) => l.folder);
+  }
+
   /** The agent's own program, found on the PATH or where its installer puts it. */
   path(id: CoderId): string | undefined {
     const ext = this.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : [''];
-    const k = CODERS[id];
+    const k = this.known(id);
     const home = this.env.USERPROFILE ?? this.env.HOME ?? homedir();
     const dirs = (this.env.PATH ?? this.env.Path ?? '').split(delimiter).filter((d) => d && isAbsolute(d));
     // Installed with npm but not on the PATH of a program that started earlier.
     if (this.platform === 'win32' && this.env.APPDATA) dirs.push(join(this.env.APPDATA, 'npm'));
     // The same for winget, which is how Jini installs them.
     if (this.platform === 'win32' && this.env.LOCALAPPDATA) dirs.push(join(this.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'));
+    // A full path the user gave.
+    if (k.commands[0] && isAbsolute(k.commands[0])) return [k.commands[0], ...ext.map((e) => k.commands[0] + e)].find(isFile);
     const places = [...dirs.flatMap((d) => k.commands.map((c) => join(d, c))), ...k.also(home, this.env)];
     for (const p of places) for (const e of ext) if (isFile(p + e)) return p + e;
     return undefined;
   }
 
   private adapterFile(id: CoderId): string | undefined {
-    const a = CODERS[id].adapter;
+    const a = this.known(id).adapter;
     if (!a) return undefined;
     const dir = join(this.deps.dataDir, 'coders', id, 'node_modules', ...a.pkg.split('/'));
     try {
@@ -182,18 +242,21 @@ export class Coders {
   list(): CoderInfo[] {
     const signed = this.deps.getSigned();
     const busy = this.deps.runs.running();
-    return (Object.keys(CODERS) as CoderId[]).map((id) => {
+    const own = new Set((this.deps.own?.() ?? []).map((o) => o.id));
+    return this.ids().map((id) => {
+      const k = this.known(id);
       const path = this.path(id);
       const last = this.deps.runs.of(`code:${id}`, 1)[0];
       return {
         id,
-        name: CODERS[id].name,
+        name: k.name,
         installed: !!path,
         path,
-        ready: !!path && (!CODERS[id].adapter || !!this.adapterFile(id)),
+        ready: !!path && (!k.adapter || !!this.adapterFile(id)),
         signedIn: path ? signed[id] : undefined,
-        signInHelp: CODERS[id].signIn,
-        site: CODERS[id].site,
+        signInHelp: k.signIn,
+        site: k.site,
+        ...(own.has(id) ? { own: true } : {}),
         running: busy.filter((r) => r.who === `code:${id}`).length,
         last: last && { task: last.task, status: last.status, result: last.result.slice(0, 600), at: last.startedAt }
       };
@@ -202,18 +265,19 @@ export class Coders {
 
   find(name?: string): CoderId | undefined {
     const n = (name ?? '').toLowerCase().replace(/[^a-z]/g, '');
-    const all = Object.keys(CODERS) as CoderId[];
-    if (n) return all.find((id) => n.includes(id) || CODERS[id].name.toLowerCase().replace(/[^a-z]/g, '').includes(n));
+    const all = this.ids();
+    if (all.includes(name ?? '')) return name;
+    if (n) return all.find((id) => n.includes(id) || this.known(id).name.toLowerCase().replace(/[^a-z]/g, '').includes(n));
     const have = this.list().filter((c) => c.installed);
     return (have.find((c) => c.signedIn) ?? have.find((c) => c.signedIn !== false) ?? have[0])?.id;
   }
 
   /** Fetch the adapter once. It is a program from the internet, so it asks like any install. */
   private async prepare(id: CoderId, actor: string): Promise<void> {
-    const a = CODERS[id].adapter;
+    const a = this.known(id).adapter;
     if (!a || this.adapterFile(id)) return;
-    const d = await this.deps.broker.request({ type: 'capability.install', description: `Install the link to ${CODERS[id].name}\nThe open source package ${a.pkg} ${a.version} from npm. It lets Jini talk to the ${CODERS[id].name} you already have.`, params: { package: a.pkg, version: a.version } }, actor, 'controlled');
-    if (!d.approved) throw new CoderProblem(`The link to ${CODERS[id].name} was not installed: ${d.reason}`);
+    const d = await this.deps.broker.request({ type: 'capability.install', description: `Install the link to ${this.known(id).name}\nThe open source package ${a.pkg} ${a.version} from npm. It lets Jini talk to the ${this.known(id).name} you already have.`, params: { package: a.pkg, version: a.version } }, actor, 'controlled');
+    if (!d.approved) throw new CoderProblem(`The link to ${this.known(id).name} was not installed: ${d.reason}`);
     const dir = join(this.deps.dataDir, 'coders', id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ private: true, dependencies: { [a.pkg]: a.version } }));
@@ -221,11 +285,11 @@ export class Coders {
     if (!cli) throw new CoderProblem('npm was not found next to Jini, so the link could not be installed.');
     // Without the optional part, which would be a second copy of the agent itself. No install scripts run.
     const fail = await run(process.execPath, [cli, 'install', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'], dir, this.env, 300000);
-    if (fail || !this.adapterFile(id)) throw new CoderProblem(`The link to ${CODERS[id].name} could not be installed${fail ? `: ${fail}` : ''}.`);
+    if (fail || !this.adapterFile(id)) throw new CoderProblem(`The link to ${this.known(id).name} could not be installed${fail ? `: ${fail}` : ''}.`);
   }
 
   private spec(id: CoderId, path: string): AcpSpec {
-    const k = CODERS[id];
+    const k = this.known(id);
     const env = this.agentEnv(k);
     if (!k.adapter) return { command: path, args: k.args, env };
     env[k.adapter.uses] = path;
@@ -234,19 +298,19 @@ export class Coders {
 
   /** Give an agent a task and wait for it. The run log is written as it goes, so it can be followed meanwhile. */
   async work(o: { id: CoderId; folder: string; task: string; sessionId?: string; actor?: string; signal?: AbortSignal; onRun?: (r: Run) => void }): Promise<Run> {
-    const k = CODERS[o.id];
+    const k = this.known(o.id);
     const fake = this.deps.spec?.(o.id);
     const path = fake ? 'test' : this.path(o.id);
     if (!path) throw new CoderProblem(`${k.name} is not installed on this PC. It can be found at ${k.site}`);
     if (!isAbsolute(o.folder) || !isDir(o.folder)) throw new CoderProblem(`There is no folder ${o.folder}. Ask the user for the full path of the folder to work in.`);
     const folder = resolve(o.folder);
     const actor = o.actor ?? 'jini';
-    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder }, scopes: [{ key: `${o.id}|${folder.toLowerCase()}`, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
+    const d = await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${o.task.slice(0, 300)}`, params: { agent: k.name, folder }, scopes: k.unsure ? false : [{ key: `${o.id}|${folder.toLowerCase()}`, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
     if (!d.approved) throw new CoderProblem(`${k.name} was not started: ${d.reason}`);
     if (!fake) await this.prepare(o.id, actor);
     await this.asksAboutCommands(k, path, !!fake);
 
-    const log = this.deps.runs.start(`code:${o.id}`, k.name, o.task, o.sessionId);
+    const log = this.deps.runs.start(`code:${o.id}`, k.name, o.task, o.sessionId, folder);
     o.onRun?.(log);
     let said = '';
     let n = 0;
@@ -260,11 +324,11 @@ export class Coders {
           // What it says between steps is not the answer. The last part is.
           if (u.sessionUpdate === 'tool_call' && !said.endsWith(BREAK)) said += BREAK;
           this.deps.runs.step(log.id, c.toolCallId || `t${++n}`, { what: c.title ?? c.kind ?? 'working', tool: c.kind, args: c.rawInput, status: c.status === 'completed' ? 'ok' : c.status === 'failed' ? 'failed' : 'running' });
-        } else if (u.sessionUpdate === 'plan') this.deps.runs.step(log.id, 'plan', { what: `Plan: ${(u.entries ?? []).map((e) => `${e.status === 'completed' ? '✓ ' : ''}${e.content}`).join('; ').slice(0, 600)}`, status: 'ok' });
+        } else if (u.sessionUpdate === 'plan') this.deps.runs.step(log.id, 'plan', { what: `Plan: ${(u.entries ?? []).map((e) => `${e.status === 'completed' ? '✓ ' : ''}${e.content}`).join('; ').slice(0, 600)}`, status: 'ok' }, (u.entries ?? []).slice(0, 40).map((e) => ({ text: String(e.content).slice(0, 200), done: e.status === 'completed', now: e.status === 'in_progress' })));
       },
       permission: (call, options) => this.ask(o.id, folder, log, /^job:/.test(actor) ? `${actor} ${k.name}` : k.name, { ...calls.get(call.toolCallId), ...pick(call) } as AcpToolCall, options)
     });
-    const mine: Live = { client, folder, stopped: false };
+    const mine: Live = { id: o.id, client, folder, stopped: false };
     this.live.set(log.id, mine);
     const stop = () => this.stop(log.id);
     o.signal?.addEventListener('abort', stop, { once: true });
@@ -308,6 +372,8 @@ export class Coders {
       return;
     }
     if (k.asksAnyway && !have.length) return;
+    // The person was told that this one may not ask, and said yes to it.
+    if (k.unsure) return;
     throw new CoderProblem(`I can't tell whether ${k.name} would ask you before it acts${now ? ` (it is in "${now}" mode)` : ''}, so I did not give it the task. Updating ${k.name} or changing its permission mode may help.`);
   }
 
@@ -326,7 +392,7 @@ export class Coders {
   private async ask(id: CoderId, folder: string, log: Run, actor: string, call: AcpToolCall, options: AcpOption[]): Promise<string | undefined> {
     const yes = options.find((x) => x.kind === 'allow_once');
     const no = options.find((x) => x.kind === 'reject_once') ?? options.find((x) => /^reject/.test(x.kind));
-    const name = CODERS[id].name;
+    const name = this.known(id).name;
     const input = (call.rawInput ?? {}) as Record<string, unknown>;
     const detail = [input.command, input.cmd, input.file_path, input.path, input.url].map((v) => (Array.isArray(v) ? v.join(' ') : v)).find((v) => typeof v === 'string' && v) as string | undefined;
     const files = (call.locations ?? []).map((l) => l.path).filter(Boolean);
@@ -348,7 +414,7 @@ export class Coders {
   }
 
   private explain(id: CoderId, e: unknown): string {
-    const k = CODERS[id];
+    const k = this.known(id);
     const m = [(e as Error).message, e instanceof AcpError && e.data ? JSON.stringify(e.data) : ''].join(' ').trim();
     if ((e instanceof AcpError && e.code === -32000) || SIGN_IN.test(m)) {
       this.signed(id, false);
@@ -360,8 +426,8 @@ export class Coders {
   /** Asks each installed agent that can say so whether it is signed in. Only its yes or no is looked at. */
   async refreshSignIns(): Promise<void> {
     if (this.deps.spec) return;
-    for (const id of Object.keys(CODERS) as CoderId[]) {
-      const args = CODERS[id].signedInArgs;
+    for (const id of this.ids()) {
+      const args = this.known(id).signedInArgs;
       const path = args && this.path(id);
       const v = path ? await this.asked(id, path, args) : undefined;
       if (v !== undefined) this.signed(id, v);
@@ -376,12 +442,12 @@ export class Coders {
   }
 
   private signInFile(id: CoderId): string {
-    return CODERS[id].signInFile(this.env.USERPROFILE ?? this.env.HOME ?? homedir(), this.env);
+    return this.known(id).signInFile?.(this.env.USERPROFILE ?? this.env.HOME ?? homedir(), this.env) ?? '';
   }
 
   /** Changes when an agent is installed or removed, or its sign-in is written or taken away. Cheap enough for every few seconds. */
   trace(): string {
-    return (Object.keys(CODERS) as CoderId[]).map((id) => `${this.path(id) ?? ''}|${stamp(this.signInFile(id))}`).join('\n');
+    return this.ids().map((id) => `${this.path(id) ?? ''}|${stamp(this.signInFile(id))}`).join('\n');
   }
 
   /** Somebody is looking at the list: make sure it is true, without keeping them waiting. */
@@ -408,7 +474,7 @@ export class Coders {
 
   /** Start it, shake hands and see whether it is signed in, without giving it work. */
   async check(id: CoderId, actor = 'jini'): Promise<{ ok: boolean; say: string; init?: AcpInit }> {
-    const k = CODERS[id];
+    const k = this.known(id);
     const fake = this.deps.spec?.(id);
     const path = fake ? 'test' : this.path(id);
     if (!path) return { ok: false, say: `${k.name} is not installed on this PC.` };
@@ -521,11 +587,12 @@ export const npmCliNextTo = (node = process.execPath): string | undefined => {
 };
 
 export function coderTools(coders: Coders): ToolDef[] {
-  const agent = z.enum(['claude', 'codex', 'opencode', 'hermes']);
+  const agent = z.string().min(1).max(60).describe('Its name, for example claude, codex, hermes or gemini');
+  const which = (name: string) => coders.find(name);
   return [
     defineTool({
       name: 'coding_agents',
-      summary: 'See which coding agents (Claude Code, Codex, OpenCode, Hermes) are on this PC, whether they are signed in, and what they are doing.',
+      summary: 'See which other agents (Claude Code, Codex, OpenCode, Hermes, Gemini CLI and more) are on this PC, whether they are signed in, and what they are doing.',
       doc: 'Use before giving one work, or when the user asks about them. With check set to an agent, it is started for a moment to see whether it answers and is signed in.',
       args: z.object({ check: agent.optional() }).strict(),
       examples: [
@@ -535,16 +602,19 @@ export function coderTools(coders: Coders): ToolDef[] {
       risk: 'automatic',
       timeoutMs: 330000,
       async run({ check }, ctx) {
-        const said = check ? `${(await coders.check(check, ctx.actor)).say}\n` : '';
+        const id = check ? which(check) : undefined;
+        if (check && !id) return notPossible(`I don't know an agent called "${check}".`);
+        const said = id ? `${(await coders.check(id, ctx.actor)).say}\n` : '';
         return ok(`${said}${coders
           .list()
+          .filter((c) => c.installed || FIRST.includes(c.id))
           .map((c) => `- ${c.name}: ${!c.installed ? `not installed (${c.site})` : c.running ? 'working now' : c.signedIn === false ? `not signed in. ${c.signInHelp}` : c.signedIn ? 'ready' : 'installed, not tried yet'}${c.last ? `. Last: ${c.last.task.slice(0, 80)} (${c.last.status})` : ''}`)
           .join('\n')}`);
       }
     }),
     defineTool({
       name: 'code_task',
-      summary: 'Give a coding job to Claude Code, Codex, OpenCode or Hermes in a folder, and get the result.',
+      summary: 'Give a job to another agent on this PC (Claude Code, Codex, OpenCode, Hermes, Gemini CLI and others) in a folder, and get the result.',
       doc: 'Use for real work on code or project files: building something, fixing a bug, changing or explaining a project. Give the full path of the folder; ask the user if you do not know it. Put everything the agent must know into task, because it does not see this chat. The user is asked before it starts and before it runs commands. Leave agent out to use the one that is ready.',
       args: z.object({ task: z.string().min(8).max(12000), folder: z.string().min(1).max(500), agent: agent.optional() }).strict(),
       examples: [
@@ -554,7 +624,8 @@ export function coderTools(coders: Coders): ToolDef[] {
       risk: 'self',
       timeoutMs: LONGEST_MS + 600000,
       async run({ task, folder, agent: want }, ctx) {
-        const id = want ?? coders.find();
+        const id = want ? which(want) : coders.find();
+        if (want && !id) return notPossible(`I don't know an agent called "${want}". On this PC: ${coders.list().filter((c) => c.installed).map((c) => c.name).join(', ') || 'none'}.`);
         if (!id) return notPossible(`None of the coding agents Jini knows is on this PC: ${Object.values(CODERS).map((c) => c.name).join(', ')}.`);
         try {
           const r = await coders.work({ id, folder, task, sessionId: ctx.sessionId, actor: ctx.actor, signal: ctx.signal });

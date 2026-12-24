@@ -4,6 +4,7 @@ import { AppWindow, Bot, Brain, Check, ChevronRight, Copy, FileText, Globe, List
 import { outputOf, type Item, type ToolRun } from "../chat";
 import { stepName } from "../words";
 import { ease } from "./Page";
+import { t } from "../look";
 
 type Tool = Extract<Item, { kind: "tool" }>;
 type Args = Record<string, unknown>;
@@ -135,7 +136,7 @@ export function Steps({ items, live, since, small }: { items: Item[]; live?: boo
       </button>
       <AnimatePresence initial={false}>
         {open && items.length > 0 && (
-          <motion.div className="steps-body" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.37, ease }}>
+          <motion.div className="steps-body" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: t(0.37), ease }}>
             <ol>
               {items.map((i) => (i.kind === "tool" ? <ToolRow key={i.id} r={i} /> : <AsideRow key={i.id} i={i} />))}
             </ol>
@@ -191,7 +192,7 @@ function ToolRow({ r }: { r: Tool }) {
       {bad && !open && r.message && <p className="sr-why">{why(r.message)}</p>}
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div className="sr-in" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.31, ease }}>
+          <motion.div className="sr-in" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: t(0.31), ease }}>
             <Detail r={r} />
           </motion.div>
         )}

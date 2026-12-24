@@ -7,7 +7,14 @@ export type EchoMood = "idle" | "thinking" | "offline";
 export const SPOUT: [number, number] = [0.678, 0.8];
 
 // The drawing has two hooks, g.genie and g.eyes. Motion lives in app.css.
-const BODY = raw.replace(/<metadata>[\s\S]*?<\/metadata>/, "");
+// It wears the person's colours: the drawing is the same, the paint comes from look.ts.
+const BODY = raw
+  .replace(/<metadata>[\s\S]*?<\/metadata>/, "")
+  .replace(/stop-color="#B8FF9C"/gi, 'style="stop-color:var(--genie2)"')
+  .replace(/stop-color="#(?:5BFF35|39FF14)"/gi, 'style="stop-color:var(--genie)"')
+  .replace(/fill="none" stroke="#39FF14"/gi, 'fill="none" style="stroke:var(--genie)"')
+  .replace(/fill="(#\w+)" stroke="#39FF14"/gi, 'fill="$1" style="stroke:var(--genie)"')
+  .replace(/fill="#39FF14"/gi, 'style="fill:var(--genie)"');
 
 /** Echo, Jini's mascot: a genie rising from the lamp. It breathes and blinks, and reads left to right while Jini works. */
 export function Echo({ size = 96, mood = "idle", label, rise = false, ref }: { size?: number; mood?: EchoMood; label?: string; rise?: boolean; ref?: Ref<HTMLSpanElement> }) {

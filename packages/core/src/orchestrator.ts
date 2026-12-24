@@ -61,7 +61,9 @@ import { OwnBrowser } from './own-browser.js';
 import { Setup, whyNot } from './setup.js';
 import { hashOf, undoFile, UndoLog } from './undo.js';
 import { yesOrNo } from './permissions.js';
-import { Coders, coderTools, npmCliNextTo, type CoderId } from './coders.js';
+import { Coders, coderTools, commandLine, npmCliNextTo, type CoderId, type OwnCoder } from './coders.js';
+import { lookTool, mannerText, mix, type Look } from './look.js';
+import { outside, type Outside } from './outside.js';
 import { Store } from './store.js';
 import { Live, type LiveAnswer, type LiveCheck } from './live.js';
 import { Terminal } from './terminal.js';
@@ -430,6 +432,7 @@ export class Jini extends EventEmitter {
       npmCli: npmCliNextTo(),
       getSigned: () => this.store.getSetting<Partial<Record<CoderId, boolean>>>('coders.signed') ?? {},
       setSigned: (v) => this.store.setSetting('coders.signed', v),
+      own: () => this.store.getSetting<OwnCoder[]>('coders.own') ?? [],
       ...opts.coders
     });
     this.setup = new Setup({
@@ -478,7 +481,7 @@ export class Jini extends EventEmitter {
     this.memoryTimer.unref?.();
     const outputs = new ToolOutputStore(this.store.db);
     this.tools = new ToolRegistry(this.broker, outputs);
-    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory, (id) => this.lastSaid(id)), recallTool(this.fabric), this.skillTool()]);
+    this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory, (id) => this.lastSaid(id)), recallTool(this.fabric), this.skillTool(), lookTool({ get: () => this.look(), set: (p) => this.setLook(p, true) })]);
     // With jobs there is one kind of plan. The to-do list is for when everything happens in the chat itself.
     if (this.bg) this.tools.register(jobTool({ jobs: () => this.jobs, begin: (goal, sid) => this.beginJob(goal, sid), goAhead: (id) => this.site.goAhead(id) }));
     else this.tools.register(todoTool(() => undefined, (sid, todos) => this.saveTodos(sid, todos)));
@@ -1684,7 +1687,7 @@ export class Jini extends EventEmitter {
         maxSteps: MAX_STEPS,
         secondLook: (reply: string, done: ToolOutcome[], round: number) => (round === 0 ? gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))) : undefined) ?? (check ? check(reply, done, round) : undefined),
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
-        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mannerText(this.look())}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onAside: (a) => {
           if (late?.job) return late.job.aside({ ...a, text: a.text.slice(0, 3000) });
@@ -1838,6 +1841,91 @@ export class Jini extends EventEmitter {
     void this.plugins.runHooks('PostToolUse', { tool_name: o.tool, tool_response: { status: o.status, message: o.message }, session_id: sessionId }, o.tool).catch(() => undefined);
   }
 
+  look(): Look {
+    return mix(this.store.getSetting('look'), {});
+  }
+
+  /** `said`: asked for in words, so it can be put back in words too. Moving a slider needs no undo of its own. */
+  setLook(patch: unknown, said = false): Look {
+    const before = this.look();
+    const next = mix(before, patch);
+    if (JSON.stringify(next) === JSON.stringify(before)) return next;
+    if (said) this.undo.add('setting', 'Changed how Jini looks', { key: 'look', before });
+    this.store.setSetting('look', next);
+    this.emitEvent({ type: 'look.changed', look: next });
+    return next;
+  }
+
+  /** Who is working on what right now, whoever gave the work. */
+  board(): { working: Run[]; outside: Outside[]; recent: Run[] } {
+    const show = this.store.getSetting<boolean>('agents.outside') !== false;
+    const home = this.env.USERPROFILE ?? this.env.HOME ?? homedir();
+    const flat = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
+    // What Jini itself handed over is on the list already.
+    const mine = (o: Outside) => this.coders.folders(o.who.slice(5)).some((f) => flat(f) === flat(o.folder));
+    return { working: this.runs.running(), outside: show ? outside(home, this.env).filter((o) => !mine(o)) : [], recent: this.runs.recent(12) };
+  }
+
+  /** Work given on the Agents page. Answers once the agent has begun; how it ends is told by its run. */
+  async giveWork(who: string, task: string, folder?: string): Promise<Run> {
+    const t = task.trim();
+    if (!t) throw new Error('Say what should be done');
+    if (who.startsWith('code:')) {
+      const id = this.coders.find(who.slice(5));
+      if (!id) throw new Error('I do not know that agent');
+      if (!folder?.trim()) throw new Error('Say which folder it should work in');
+      return new Promise<Run>((yes, no) => {
+        this.coders
+          .work({ id, task: t, folder: folder.trim(), actor: 'user', onRun: (r) => (this.runs.byHand(r.id), yes(r)) })
+          .catch(no);
+      });
+    }
+    const e = this.workforce.get(who);
+    const profile = this.helperProfiles().find((p) => p.id === who);
+    if (!e || !profile) throw new Error('That agent is switched off or gone');
+    const model = await this.workModel();
+    if (!model) throw new Error('Choose a language model in Settings first');
+    const before = new Set(this.runs.running().map((r) => r.id));
+    const done = this.runHelper(model, t, profile, 1, { signal: this.closed.signal, actor: `helper:${e.name}`, origin: 'user' });
+    const run = this.runs.running().find((r) => r.who === who && !before.has(r.id));
+    if (!run) throw await done.then(() => new Error('It did not start'), (x: Error) => x);
+    this.runs.byHand(run.id);
+    // How it failed is in its run.
+    done.catch(() => undefined);
+    return run;
+  }
+
+  /** Stops one piece of work, whoever does it. */
+  stopRun(id: string): boolean {
+    if (this.coders.stop(id)) return true;
+    const stop = this.helperStops.get(id);
+    stop?.abort(new CancelledError('stopped by you'));
+    return !!stop;
+  }
+  private readonly helperStops = new Map<string, AbortController>();
+
+  addCoder(name: string, line: string): OwnCoder {
+    const clean = name.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 40);
+    if (!clean) throw new Error('Give it a name');
+    const all = this.store.getSetting<OwnCoder[]>('coders.own') ?? [];
+    if (all.length >= 20) throw new Error('Twenty agents of your own is the most');
+    if (this.coders.list().some((c) => c.name.toLowerCase() === clean.toLowerCase())) throw new Error(`There is already an agent called ${clean}`);
+    const c: OwnCoder = { id: `own-${randomUUID().slice(0, 8)}`, name: clean, ...commandLine(line) };
+    this.store.setSetting('coders.own', [...all, c]);
+    if (!this.coders.path(c.id)) {
+      this.store.setSetting('coders.own', all);
+      throw new Error(`There is no program "${c.command}" on this PC. Give its full path, or check that it starts in a terminal`);
+    }
+    return c;
+  }
+
+  removeCoder(id: string): boolean {
+    const all = this.store.getSetting<OwnCoder[]>('coders.own') ?? [];
+    this.store.setSetting('coders.own', all.filter((c) => c.id !== id));
+    this.runs.removeOf(`code:${id}`);
+    return all.some((c) => c.id === id);
+  }
+
   /** What Jini calls the user. Empty means it does not use a name. */
   callMe(): string {
     return this.store.getSetting<string>('profile.callMe') ?? '';
@@ -1932,6 +2020,10 @@ export class Jini extends EventEmitter {
         const allowed = profile?.tools?.length ? new Set(profile.tools) : undefined;
         const log = this.runs.start(profile?.id ?? 'helper', profile?.name ?? 'Helper', task, ctx.sessionId);
         if (of) this.runsOfJobs.set(log.id, of);
+        // It can be stopped by itself, without the chat or job it belongs to.
+        const own = new AbortController();
+        this.helperStops.set(log.id, own);
+        ctx = { ...ctx, signal: AbortSignal.any([ctx.signal, own.signal]) };
         const work = async (signal: AbortSignal) => {
           const sub = await runAgent({
           model,
@@ -1981,6 +2073,7 @@ export class Jini extends EventEmitter {
           throw e;
         } finally {
           this.runsOfJobs.delete(log.id);
+          this.helperStops.delete(log.id);
         }
   }
 

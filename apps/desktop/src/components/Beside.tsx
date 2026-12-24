@@ -7,6 +7,7 @@ import { isOpen, jobWord, useJobs, wantJob, type Job } from "../jobs";
 import { go } from "../nav";
 import { JobCard } from "./Jobs";
 import { Dot, ease, when } from "./Page";
+import { t } from "../look";
 
 const DAY = 86400000;
 
@@ -78,7 +79,7 @@ export function Done({ j }: { j: Job }) {
         <ChevronRight size={14} className={open ? "turned" : ""} aria-hidden />
       </button>
       {open && (
-        <motion.div className="proof" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.34, ease }}>
+        <motion.div className="proof" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: t(0.34), ease }}>
           <small>
             {jobWord(j)}, {when(j.updatedAt)}
           </small>

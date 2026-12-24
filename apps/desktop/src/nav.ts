@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
+import { AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
@@ -20,6 +20,8 @@ export const EVERYDAY: Place[] = [
 ];
 export const SETTINGS: Place = { id: "settings", label: "Settings", icon: Settings, also: ["model", "api key", "permissions", "name"] };
 
+export const YOURS: Place = { id: "yours", label: "Make it yours", icon: Palette, about: "Colours, gradients, the first screen, your own buttons and how Jini talks", also: ["theme", "colour", "color", "gradient", "customize", "appearance", "font", "sidebar", "dark", "light"] };
+
 export const LOOK_BACK: Place[] = [
   { id: "activity", label: "What Jini did", icon: ScrollText, about: "Every action with the reason, and what can be put back", also: ["activity", "audit", "log", "history", "undo"] },
   { id: "tasks", label: "Reminders and routines", icon: ListChecks, about: "What runs by itself, and what you can run again", also: ["tasks", "goals", "automations", "schedule"] },
@@ -33,17 +35,28 @@ export const DEEPER: Place[] = [
   { id: "desktop", label: "Apps and windows", icon: AppWindow, about: "What is open, and what Jini found on this PC", also: ["desktop", "launch"] },
   { id: "extensions", label: "My tabs", icon: Blocks, about: "Small screens Jini made for you", also: ["extensions", "generate", "custom"] }
 ];
-export const ALL: Place[] = [...EVERYDAY, SETTINGS, ...LOOK_BACK, ADVANCED, ...DEEPER];
+export const ALL: Place[] = [...EVERYDAY, YOURS, SETTINGS, ...LOOK_BACK, ADVANCED, ...DEEPER];
 
 /** The screen one step up, for the way back. What was opened from the chat leads back to the chat. */
-export const above = (id: string): Place | undefined => (id === at && from === "home" && LOOK_BACK.some((p) => p.id === id) ? EVERYDAY[0] : LOOK_BACK.some((p) => p.id === id) || id === ADVANCED.id ? SETTINGS : DEEPER.some((p) => p.id === id) || id.startsWith("ext:") ? ADVANCED : undefined);
+export const above = (id: string): Place | undefined => (id === at && from === "home" && LOOK_BACK.some((p) => p.id === id) ? EVERYDAY[0] : LOOK_BACK.some((p) => p.id === id) || id === ADVANCED.id || id === YOURS.id ? SETTINGS : DEEPER.some((p) => p.id === id) || id.startsWith("ext:") ? ADVANCED : undefined);
+
+/** Where a screen lies: further in, back out, or up and down the sidebar. Pages slide in from there. */
+const ORDER = () => ["home", ...ALL.map((p) => p.id).filter((x) => x !== "home")];
+function way(to: string): string {
+  if (above(to)?.id === at) return "in";
+  if (above(at)?.id === to) return "out";
+  return ORDER().indexOf(to) >= ORDER().indexOf(at) ? "down" : "up";
+}
 
 let at = "home";
 let from = "";
 const subs = new Set<() => void>();
 
 export function go(id: string) {
-  if (id !== at) from = at;
+  if (id !== at) {
+    document.documentElement.dataset.way = way(id);
+    from = at;
+  }
   at = id;
   subs.forEach((f) => f());
 }

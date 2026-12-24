@@ -26,6 +26,7 @@ import { isOpen, useJobs } from "../jobs";
 import { Hud } from "../hud/Hud";
 import { go } from "../nav";
 import * as voice from "../voice";
+import { t, useLook } from "../look";
 
 interface SlashCommand {
   name: string;
@@ -81,9 +82,10 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   const jobs = useJobs() ?? [];
   const asked = queue.length > 0 || jobs.some((j) => j.state === "waiting" && (j.asks || j.draft));
   const box = useTyping(current, hud && !talking);
-  const quiet = hud && !talking && !box.open && !asked && !v.error;
+  const boxed = useLook().home === "box";
+  const quiet = hud && !boxed && !talking && !box.open && !asked && !v.error;
   return (
-    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${side ? " home-side" : ""}`}>
+    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}`}>
       <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
         {!empty && session && (
           <>
@@ -109,13 +111,13 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
       </header>
       <AnimatePresence mode="popLayout" initial={false}>
         {hud ? (
-          <Hud key="hud" chat={chat} typing={box.open} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => setAsChat(true)} />
+          <Hud key="hud" chat={chat} typing={box.open || boxed} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => setAsChat(true)} />
         ) : empty ? (
-          <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.44, ease }}>
+          <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: t(0.44), ease }}>
             <Hero mood={mood} hasModel={hasModel} puff={puff} />
           </motion.div>
         ) : (
-          <motion.div key={current} className="thread" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.37, ease }}>
+          <motion.div key={current} className="thread" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: t(0.37), ease }}>
             <Thread chat={chat} />
           </motion.div>
         )}
@@ -278,7 +280,7 @@ function Thread({ chat }: { chat: Chat }) {
       </div>
       <AnimatePresence>
         {away && (
-          <motion.div className="to-end" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.31, ease }}>
+          <motion.div className="to-end" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: t(0.31), ease }}>
             <IconButton label="Jump to the latest message" icon={<ArrowDown size={16} />} elevation="med" onClick={() => down(true)} />
           </motion.div>
         )}
@@ -320,7 +322,7 @@ function Act({ icon: I, label, onClick, done }: { icon: typeof Copy; label: stri
       }}
     >
       <AnimatePresence mode="wait" initial={false}>
-        <motion.span key={ok ? "ok" : "do"} initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.5, opacity: 0 }} transition={{ duration: 0.2 }}>
+        <motion.span key={ok ? "ok" : "do"} initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.5, opacity: 0 }} transition={{ duration: t(0.2) }}>
           {ok ? <Check size={15} /> : <I size={15} strokeWidth={1.7} />}
         </motion.span>
       </AnimatePresence>
@@ -333,7 +335,7 @@ const copy = (t: string) => void navigator.clipboard?.writeText(t);
 function Message({ l, last, before }: { l: Line; last: boolean; before?: Line }) {
   const id = chats.useChats().current;
   return (
-    <motion.article className={`msg msg-${l.role}${last ? " msg-last" : ""}`} initial={{ opacity: 0, y: l.role === "you" ? 18 : 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.51, ease }}>
+    <motion.article className={`msg msg-${l.role}${last ? " msg-last" : ""}`} initial={{ opacity: 0, y: l.role === "you" ? 18 : 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: t(0.51), ease }}>
       {l.items.length > 0 && <Steps items={l.items} />}
       {l.role === "jini" ? <Words text={l.text} /> : (
         <>
@@ -382,7 +384,7 @@ function Plan({ todos }: { todos: Todo[] }) {
   const over = done === todos.length;
   useEffect(() => setOpen(!over), [over]);
   return (
-    <motion.section className="plan" aria-label="Jini's plan" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.48, ease }}>
+    <motion.section className="plan" aria-label="Jini's plan" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: t(0.48), ease }}>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <ChevronRight size={15} className={open ? "turned" : ""} aria-hidden />
         <span>{over ? "Plan finished" : open || !now ? "Plan" : now.text}</span>
@@ -550,7 +552,7 @@ function Composer({ chat, id, mode, tall }: { chat: Chat; id: string; mode: Mode
       <DropHere on={f.over} />
       <AnimatePresence>
         {chat.queued && (
-          <motion.div className="queued" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.34, ease }}>
+          <motion.div className="queued" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: t(0.34), ease }}>
             <span>Next</span>
             <p>{chat.queued}</p>
             <IconButton label="Don't send it" icon={<X size={14} />} size="sm" variant="ghost" onClick={() => chats.unqueue()} />
@@ -635,9 +637,9 @@ function Composer({ chat, id, mode, tall }: { chat: Chat; id: string; mode: Mode
           {!dictating && !live && <button type="button" className="tool" onPointerEnter={voice.warm} onClick={() => talk("talk")} disabled={!online} title="Talk with Jini" aria-label="Talk with Jini"><AudioLines size={19} strokeWidth={1.8} /></button>}
           <AnimatePresence initial={false} mode="popLayout">
             {live && !ready ? (
-              <motion.button key="stop" type="button" className="go go-stop" onClick={() => void act(() => chats.stop())} title="Stop (Esc)" aria-label="Stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.27, ease }}><Square size={12} fill="currentColor" /></motion.button>
+              <motion.button key="stop" type="button" className="go go-stop" onClick={() => void act(() => chats.stop())} title="Stop (Esc)" aria-label="Stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: t(0.27), ease }}><Square size={12} fill="currentColor" /></motion.button>
             ) : ready ? (
-              <motion.button key="go" type="submit" className="go" disabled={!online || f.busy} title={live ? "Send after this (Enter)" : "Send (Enter)"} aria-label={live ? "Send after this" : "Send"} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.27, ease }}><ArrowUp size={18} strokeWidth={2.3} /></motion.button>
+              <motion.button key="go" type="submit" className="go" disabled={!online || f.busy} title={live ? "Send after this (Enter)" : "Send (Enter)"} aria-label={live ? "Send after this" : "Send"} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: t(0.27), ease }}><ArrowUp size={18} strokeWidth={2.3} /></motion.button>
             ) : null}
           </AnimatePresence>
         </div>

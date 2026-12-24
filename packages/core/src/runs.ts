@@ -9,6 +9,12 @@ export interface Run {
   name: string;
   task: string;
   sessionId?: string;
+  /** The folder it works in, when it has one. */
+  folder?: string;
+  /** Its own plan, when it makes one. */
+  plan?: { text: string; done: boolean; now?: boolean }[];
+  /** Given by hand on the Agents page, so its end is told there. */
+  byHand?: boolean;
   status: 'running' | 'done' | 'failed' | 'stopped';
   steps: RunStep[];
   result: string;
@@ -56,8 +62,8 @@ export class RunLog {
       .run(r.id, r.who, r.sessionId ?? null, r.startedAt, r.status, JSON.stringify(r));
   }
 
-  start(who: string, name: string, task: string, sessionId?: string): Run {
-    const r: Run = { id: randomUUID(), who, name, task, sessionId, status: 'running', steps: [], result: '', startedAt: this.now() };
+  start(who: string, name: string, task: string, sessionId?: string, folder?: string): Run {
+    const r: Run = { id: randomUUID(), who, name, task, sessionId, ...(folder ? { folder } : {}), status: 'running', steps: [], result: '', startedAt: this.now() };
     this.live.set(r.id, r);
     this.write(r);
     const old = this.db.prepare('SELECT id FROM runs WHERE who = ? ORDER BY started DESC LIMIT -1 OFFSET ?').all(who, KEEP_PER_WORKER) as { id: string }[];
@@ -67,9 +73,10 @@ export class RunLog {
   }
 
   /** Add a step, or update the one with the same key. */
-  step(id: string, key: string, s: RunStep): void {
+  step(id: string, key: string, s: RunStep, plan?: Run['plan']): void {
     const r = this.live.get(id);
     if (!r) return;
+    if (plan) r.plan = plan;
     const keyed = r.steps as (RunStep & { key?: string })[];
     const at = keyed.findIndex((x) => x.key === key);
     if (at >= 0) keyed[at] = { ...keyed[at], ...s, key, ...(s.status !== 'running' && keyed[at]!.startedAt ? { ms: this.now() - keyed[at]!.startedAt! } : {}) };
@@ -87,6 +94,20 @@ export class RunLog {
     this.write(r);
     this.onChange?.(structuredClone(r));
     return r;
+  }
+
+  /** Notes that a person gave this work on the Agents page. */
+  byHand(id: string): void {
+    const r = this.live.get(id);
+    if (!r) return;
+    r.byHand = true;
+    this.write(r);
+    this.onChange?.(structuredClone(r));
+  }
+
+  /** The latest work of everybody, newest first. */
+  recent(limit = 12): Run[] {
+    return (this.db.prepare("SELECT data FROM runs WHERE status != 'running' ORDER BY started DESC LIMIT ?").all(limit) as { data: string }[]).map((r) => JSON.parse(r.data) as Run);
   }
 
   get(id: string): Run | undefined {

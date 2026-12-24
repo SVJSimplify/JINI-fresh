@@ -83,6 +83,7 @@ export type RpcMethod =
   | "extensions.source"
   | "tools.list"
   | "memory.list"
+  | "look.get" | "look.set" | "agents.board" | "agents.give" | "agents.outside" | "coders.add" | "coders.remove"
   | "memory.change"
   | "memory.restore"
   | "memory.forget"
