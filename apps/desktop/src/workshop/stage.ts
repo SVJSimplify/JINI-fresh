@@ -78,6 +78,7 @@ export class Stage {
   private zoomTo = 1;
   private apart = 0;
   private apartTo = 0;
+  private told = 0;
   private look: "real" | "holo" = "holo";
   private mix = 0;
   private spinning = true;
@@ -283,10 +284,14 @@ export class Stage {
   }
 
   private watching = false;
+  /** How much is left out for speed, 0 to 3. */
+  private ease = 0;
   /** While hands are watched, being quick counts more than the last bit of polish. */
   watch(on: boolean): void {
     if (on === this.watching) return;
     this.watching = on;
+    this.ease = 0;
+    this.slow = 0;
     this.dress();
     this.resize(this.box.w, this.box.h);
   }
@@ -294,7 +299,10 @@ export class Stage {
   resize(w: number, h: number, foot = this.foot): void {
     this.foot = foot;
     this.box = { w: Math.max(1, w), h: Math.max(1, h) };
-    const px = Math.min(window.devicePixelRatio || 1, this.quality > 1 ? (this.watching ? 1.25 : 2) : this.quality > 0 ? 1.25 : 0.85);
+    const px = Math.min(window.devicePixelRatio || 1, this.quality > 1 ? (this.watching ? [1.25, 1, 0.8, 0.65][this.ease]! : 2) : this.quality > 0 ? (this.watching ? [1, 0.9, 0.75, 0.6][this.ease]! : 1.25) : this.watching ? 0.6 : 0.85);
+    // Smooth edges cost four times the work for each point.
+    const samples = this.watching && this.ease > 0 ? 0 : this.quality > 0 ? 4 : 0;
+    for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) if (t.samples !== samples) (t.samples = samples), t.dispose();
     this.gl.setPixelRatio(px);
     this.gl.setSize(this.box.w, this.box.h, false);
     this.composer.setPixelRatio(px);
@@ -510,6 +518,9 @@ export class Stage {
       if (p.depth) p.depth.visible = light;
       if (p.lines) p.lines.visible = light;
     }
+    // Light throws no shadow, so none is worked out.
+    this.key.castShadow = !light;
+    this.bloom.enabled = !(this.watching && this.ease > 2);
     this.floor.getObjectByName("shade")!.visible = !light;
     this.floor.getObjectByName("spot")!.visible = !light;
     this.bloom.strength = light ? 0.38 : 0.34;
@@ -713,6 +724,17 @@ export class Stage {
   /** A PC that cannot keep up gets fewer things to do, one after the other. */
   private pace(dt: number): void {
     if (!dt || dt > 0.5 || this.time < 1.5) return;
+    if (this.watching) {
+      // A hand feels every picture that is missing, so the model gives way much sooner here.
+      this.slow = this.slow * 0.96 + (dt > 0.023 ? 1 : 0) * 0.04;
+      if (this.slow > 0.6 && this.ease < 3) {
+        this.ease++;
+        this.slow = 0.1;
+        this.dress();
+        this.resize(this.box.w, this.box.h);
+      }
+      return;
+    }
     this.slow = this.slow * 0.97 + (dt > 0.034 ? 1 : 0) * 0.03;
     if (this.slow > 0.75 && this.quality > 0) {
       this.quality--;
@@ -733,7 +755,7 @@ export class Stage {
     this.way.step(dt, this.moves);
     this.zoom = smooth(this.zoom, this.zoomTo, this.moves ? 12 : 60, dt);
     this.apart = smooth(this.apart, this.apartTo, this.moves ? (this.watching ? 14 : 5) : 60, dt);
-    this.on.onApart(this.apartTo);
+    if (this.apartTo !== this.told) this.on.onApart((this.told = this.apartTo));
     this.mix = smooth(this.mix, this.look === "holo" ? 1 : 0, 5, dt);
     this.turn.rotation.set(0, this.way.yaw, 0);
     // The line that draws it runs up, and then out of the way.

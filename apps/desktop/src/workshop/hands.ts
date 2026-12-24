@@ -15,17 +15,28 @@ const why = (e: unknown): string => {
 export interface Seeing {
   hands: HandView[];
   doing: Doing;
-  /** Pictures a second in which hands were looked for, and how old a picture is when its hands are known, in ms. */
-  rate: number;
-  late: number;
-  /** The camera gives few pictures although this window keeps up well. Webcams do that in the dark. */
-  dim: boolean;
+  speed: Speed;
+}
+/** How well it runs on this PC, step by step. */
+export interface Speed {
+  /** Pictures a second: that the camera gives, in which hands were looked for, and that the window draws. */
+  camera: number;
+  found: number;
+  drawn: number;
+  /** To find the hands in one picture, in ms. */
+  finding: number;
+  /** From the camera to the model, in ms. */
+  behind: number;
 }
 export interface Watching {
   stream: MediaStream;
   stop(): void;
 }
-type Answer = { ready?: boolean; error?: string; at?: number; hands?: SeenHand[] };
+type Answer = { ready?: boolean; error?: string; at?: number; ms?: number; gap?: number; hands?: SeenHand[] };
+/** Chromium has it, and Windows' WebView is Chromium. TypeScript does not know it yet. */
+type Processor = new (o: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream };
+
+const clock = () => performance.timeOrigin + performance.now();
 
 /** Starts watching. Says what the hands do with every picture. */
 export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (why: string) => void): Promise<Watching> {
@@ -48,57 +59,32 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
     await video.play();
     const g = new Gestures(to, (video.videoWidth || 4) / (video.videoHeight || 3));
     let live = true;
-    let busy = false;
-    let waits = false;
     let looked = 0;
     let gap = 33;
-    let late = 0;
-    let shotGap = 33;
-    let shotAt = 0;
+    let behind = 60;
     let drawGap = 16;
     let drawn = 0;
-    let dim = false;
-    const beat = (now: number) => {
-      if (!live) return;
-      if (drawn) drawGap += (Math.min(500, now - drawn) - drawGap) * 0.05;
-      drawn = now;
-      requestAnimationFrame(beat);
-    };
+    let stopStream = () => undefined as void;
 
     const stop = () => {
       if (!live) return;
       live = false;
       g.rest();
       worker.terminate();
+      stopStream();
       end();
       video.srcObject = null;
     };
-    const look = async () => {
+    const beat = (now: number) => {
       if (!live) return;
-      // Only ever the newest picture: one that had to queue would show where the hand was.
-      if (busy) return void (waits = true);
-      busy = true;
-      waits = false;
-      try {
-        const picture = await createImageBitmap(video);
-        if (live) worker.postMessage({ picture, at: performance.now() }, [picture]);
-        else picture.close();
-      } catch {
-        busy = false;
-      }
-    };
-    const next = () => {
-      if (!live) return;
-      video.requestVideoFrameCallback((now) => {
-        if (shotAt) shotGap += (Math.min(500, now - shotAt) - shotGap) * 0.1;
-        shotAt = now;
-        next();
-        if (!document.hidden) void look();
-      });
+      if (drawn) drawGap += (Math.min(500, now - drawn) - drawGap) * 0.05;
+      drawn = now;
+      requestAnimationFrame(beat);
     };
     await new Promise<void>((ok, no) => {
       const slow = window.setTimeout(() => no(new Error("The part of Jini that sees hands did not start. Try again.")), 45000);
       worker.onerror = () => no(new Error("The part of Jini that sees hands is missing. Installing Jini again brings it back."));
+      let next = () => undefined as void;
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
         if (data.error) {
           no(new Error(data.error));
@@ -109,20 +95,33 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
           window.clearTimeout(slow);
           return ok();
         }
-        busy = false;
         if (!live) return;
-        const now = performance.now();
+        const now = clock();
         if (looked) gap += (Math.min(500, now - looked) - gap) * 0.1;
         looked = now;
-        const old = now - data.at!;
-        late += (old - late) * 0.1;
+        const shot = data.gap || gap;
         // A webcam's own picture is about one picture old when it arrives.
-        dim = shotGap > (dim ? 42 : 56) && drawGap < 22;
-        tell({ ...g.see(data.hands ?? [], data.at! / 1000, (old + Math.min(33, shotGap)) / 1000), rate: 1000 / gap, late, dim });
-        if (waits) void look();
+        const old = now - data.at! + Math.min(33, shot);
+        behind += (old - behind) * 0.1;
+        tell({ ...g.see(data.hands ?? [], data.at! / 1000, old / 1000), speed: { camera: 1000 / shot, found: 1000 / gap, drawn: 1000 / drawGap, finding: data.ms ?? 0, behind: behind + drawGap } });
+        next();
       };
-      next();
       requestAnimationFrame(beat);
+      const Direct = (window as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
+      if (Direct) {
+        // Straight from the camera to the worker. Through the window, pictures would come only as often as it can draw.
+        const own = stream.getVideoTracks()[0]!.clone();
+        stopStream = () => own.stop();
+        const { readable } = new Direct({ track: own, maxBufferSize: 1 });
+        worker.postMessage({ stream: readable }, [readable as unknown as Transferable]);
+      } else {
+        next = () =>
+          void video.requestVideoFrameCallback(() => {
+            const at = clock();
+            void createImageBitmap(video).then((picture) => (live ? worker.postMessage({ picture, at }, [picture]) : picture.close()), () => next());
+          });
+        next();
+      }
     });
     // Pulled out, or taken by another program.
     stream.getVideoTracks()[0]?.addEventListener("ended", () => live && (stop(), gone("The camera went away.")));

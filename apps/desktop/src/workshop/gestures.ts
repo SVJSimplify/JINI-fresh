@@ -41,26 +41,38 @@ export interface HandView {
 export class Calm {
   x?: number;
   dx = 0;
+  /** How fast it went between the last two pictures, unsmoothed. */
+  private step = 0;
+  private raw = 0;
   private t = 0;
   constructor(
-    private readonly rest = 1.8,
-    private readonly quick = 26
+    private readonly rest = 0.9,
+    private readonly quick = 24
   ) {}
   next(v: number, t: number): number {
-    if (this.x === undefined) return (this.t = t), (this.x = v);
+    if (this.x === undefined) return (this.t = t), (this.raw = v), (this.x = v);
     const dt = Math.min(0.2, Math.max(1e-3, t - this.t));
     this.t = t;
     const a = (cut: number) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
-    this.dx += a(4) * ((v - this.x) / dt - this.dx);
-    return (this.x += a(this.rest + this.quick * Math.abs(this.dx)) * (v - this.x));
+    this.step = (v - this.raw) / dt;
+    this.raw = v;
+    this.dx += a(5) * (this.step - this.dx);
+    // Trembling is slower than any movement that is meant.
+    return (this.x += a(this.rest + this.quick * Math.max(0, Math.abs(this.dx) - 0.04)) * (v - this.x));
   }
-  /** Where it is by now, when the picture is that old. */
+  /**
+   * Where it is by now, when the picture is that old. A guess, so only for a hand that really moves, and no more than
+   * its last step says: one that slows down is about to stop.
+   */
   ahead(by: number): number {
-    return (this.x ?? 0) + this.dx * by;
+    const same = Math.sign(this.step) === Math.sign(this.dx);
+    const speed = same ? Math.min(Math.abs(this.dx), Math.abs(this.step)) : 0;
+    const sure = Math.min(1, Math.max(0, (speed - 0.15) / 0.35));
+    return (this.x ?? 0) + Math.sign(this.dx) * speed * by * sure;
   }
   from(v: number): void {
-    this.x = v;
-    this.dx = 0;
+    this.x = this.raw = v;
+    this.dx = this.step = 0;
   }
 }
 
@@ -140,7 +152,7 @@ export class Gestures {
     if (!was) this.hands.push(k);
 
     // Closing takes a firmer pinch than staying closed, and one odd picture does not change it.
-    const closed = k.held ? flat < 0.44 && cm < 8 : flat < 0.25 && cm < 6;
+    const closed = k.held ? flat < 0.5 && cm < 8 : flat < 0.29 && cm < 6;
     if (closed === k.held) k.doubt = undefined;
     else {
       k.doubt ??= t;
@@ -150,7 +162,7 @@ export class Gestures {
         if (!closed) k.spent = false;
       }
     }
-    if (!k.held && !closed && long >= 4 && flat > 0.5) k.openAt = t;
+    if (!k.held && !closed && long >= 3 && flat > 0.45) k.openAt = t;
     k.open = !k.held && !closed && t - k.openAt < 0.22;
 
     // No palm is that quick, not even in a hurry: it was found again somewhere else.

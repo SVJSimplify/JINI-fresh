@@ -9,7 +9,8 @@ import { useAct, useOnline, useReducedMotion, useRpc } from "../hooks";
 import { blend, paint, t, useLight, useLook } from "../look";
 import { stepWords } from "../words";
 import type { Doing } from "../workshop/gestures";
-import { HandLight, watchHands, type Watching } from "../workshop/hands";
+import { HandLight, watchHands, type Speed, type Watching } from "../workshop/hands";
+import { numbers, verdict } from "../workshop/speed";
 import { Labels } from "../workshop/labels";
 import { done, keepThumb, thumb, useWanted } from "../workshop/now";
 import type { Model } from "../workshop/shape";
@@ -368,7 +369,8 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
   const watching = useRef<Watching>(undefined);
   const video = useRef<HTMLVideoElement>(null);
   const alive = useRef(true);
-  const [dark, setDark] = useState(false);
+  const [speed, setSpeed] = useState<Speed>();
+  const told = useRef(0);
   const [light] = useState(() => new HandLight(() => over.current));
   light.colour = flame;
   const stop = useCallback(() => {
@@ -379,7 +381,7 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
     over.current?.parentElement?.classList.remove("shop-watched");
     setOn("off");
     setSeen(false);
-    setDark(false);
+    setSpeed(undefined);
   }, [light, stage, over]);
   useEffect(() => {
     alive.current = true;
@@ -397,9 +399,10 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
     try {
       const w = await watchHands(
         stage.current,
-        ({ hands, doing, dim }) => {
+        ({ hands, doing, speed }) => {
           light.put(hands);
-          setDark(dim);
+          // Numbers that change thirty times a second say nothing, and drawing them costs time.
+          if (performance.now() - told.current > 700) (told.current = performance.now()), setSpeed(speed);
           setDoing(doing);
           setSeen(hands.length > 0);
         },
@@ -433,7 +436,8 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
                 <li key={id} className={doing === id ? "on" : ""}><b>{what}</b> {does}</li>
               ))}
             </ul>
-            <p>{!seen ? "Hold a hand up to the camera" : dark ? "Your camera is slow in this light. More light makes your hands quicker" : "The picture stays on this PC"}</p>
+            {!seen || !speed ? <p>Hold a hand up to the camera</p> : <p className={verdict(speed).ok ? "" : "warn"}>{verdict(speed).says}</p>}
+            {speed && <small>{numbers(speed)}</small>}
           </motion.div>
         ) : (
           <motion.button key="off" className="shop-btn shop-hand" onClick={() => void start()} disabled={on === "starting"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>

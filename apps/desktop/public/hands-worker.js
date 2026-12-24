@@ -21,42 +21,92 @@ const make = (delegate) =>
   );
 const find = (f, picture) => f.detectForVideo(picture, (last = Math.max(last + 1, performance.now())));
 
-/** Quick enough for sixty pictures a second, and the graphics chip has the model to draw. */
-const QUICK = 14;
-/** Where the processor is too slow for that, the graphics chip gets a try, once. The better one stays. */
-async function tryGraphics(picture) {
-  let f;
+/** So long the processor may take to look for hands, in ms. Then it is used, and the graphics chip has the model to draw. */
+const QUICK = 10;
+const timed = (f, picture) => {
+  // The first ones are slow anywhere.
+  for (let i = 0; i < 2; i++) find(f, picture);
+  const t = performance.now();
+  for (let i = 0; i < 3; i++) find(f, picture);
+  return (performance.now() - t) / 3;
+};
+const drawnByProcessor = () => {
+  const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  return !gl || /swiftshader|basic render|llvmpipe|software/i.test(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "");
+};
+/** Decided once, before anybody uses their hands: in the middle it would stand still for a moment. */
+async function begin(picture) {
+  let cpu;
   try {
-    f = await make("GPU");
-    // The first few are slow anywhere.
-    for (let i = 0; i < 3; i++) find(f, picture);
-    const t = performance.now();
-    for (let i = 0; i < 4; i++) find(f, picture);
-    if ((performance.now() - t) / 4 < ms * 0.8) [finder, f] = [f, finder];
+    cpu = await make("CPU");
   } catch {
-    /* then it stays as it is */
+    return make("GPU");
   }
-  f?.close();
+  const slow = timed(cpu, picture);
+  if (slow < QUICK || drawnByProcessor()) return cpu;
+  let gpu;
+  try {
+    gpu = await make("GPU");
+    // It has to be clearly quicker, because it has the drawing to do as well.
+    if (timed(gpu, picture) < slow * 0.6) return cpu.close(), gpu;
+  } catch {
+    /* then the processor it is */
+  }
+  gpu?.close();
+  return cpu;
+}
+
+// Clocks of the window and of this worker start at different times, so times are said since 1970.
+const clock = () => performance.timeOrigin + performance.now();
+
+async function look(picture, at) {
+  if (!finder) {
+    finder = await begin(picture);
+    self.postMessage({ ready: true });
+  }
+  const t = performance.now();
+  const r = find(finder, picture);
+  const took = performance.now() - t;
+  // Only pictures with a hand in them say how long it takes, and not the very first.
+  if (r.landmarks.length && ++seen > 4) ms += (took - ms) / Math.min(12, seen - 4);
+  self.postMessage({ at, ms, gap, hands: r.landmarks.map((points, i) => ({ points, world: r.worldLandmarks[i], side: r.handedness[i]?.[0]?.categoryName ?? "Right" })) });
+}
+
+/** Between two pictures of the camera, in ms. */
+let gap = 0;
+/** Pictures straight from the camera. While one is looked at, only the newest waits, so nothing piles up. */
+async function watch(stream) {
+  const reader = stream.getReader();
+  let before = 0;
+  let quickest = Infinity;
+  for (;;) {
+    const { value: picture, done } = await reader.read();
+    if (done) return;
+    try {
+      const taken = picture.timestamp / 1000;
+      const step = taken - before;
+      // Left-out pictures make long steps. The camera's own rhythm is in the short ones.
+      if (before && step > 5 && step < 400) gap = !gap || step < gap * 1.5 ? (gap ? gap + (step - gap) * 0.1 : step) : gap + (step - gap) * 0.01;
+      before = taken;
+      // How long it has waited, against the one that waited least.
+      const lag = performance.now() - taken;
+      quickest = Math.min(quickest + 0.01, lag);
+      await look(picture, clock() - Math.min(200, lag - quickest));
+    } finally {
+      picture.close();
+    }
+  }
 }
 
 self.onmessage = async ({ data }) => {
-  const { picture, at } = data;
   try {
-    if (!finder) {
-      finder = await make("CPU").catch(() => make("GPU"));
-      self.postMessage({ ready: true });
-    }
-    const t = performance.now();
-    const r = find(finder, picture);
-    const took = performance.now() - t;
-    self.postMessage({ at, hands: r.landmarks.map((points, i) => ({ points, world: r.worldLandmarks[i], side: r.handedness[i]?.[0]?.categoryName ?? "Right" })) });
-    // Only pictures with a hand in them say how long it takes, and not the very first.
-    if (r.landmarks.length && ++seen > 4) ms += (took - ms) / Math.min(12, seen - 4);
-    if (seen === 24 && ms > QUICK) await tryGraphics(picture);
+    if (data.stream) return await watch(data.stream);
+    await look(data.picture, data.at);
   } catch (e) {
     self.postMessage({ error: String(e?.message ?? e) });
   } finally {
-    picture.close();
+    data.picture?.close();
   }
 };
 })();

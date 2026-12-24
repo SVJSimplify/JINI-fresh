@@ -3,7 +3,7 @@ import type { Tag } from "./stage";
 /** Names beside a thing that is apart, each with a thin line to its part. Moved with every picture, so React stays out of it. */
 export class Labels {
   private readonly lines: SVGSVGElement;
-  private readonly all = new Map<string, { el: HTMLElement; line: SVGPolylineElement; dot: SVGCircleElement; left: boolean; y: number; on: boolean }>();
+  private readonly all = new Map<string, { el: HTMLElement; line: SVGPolylineElement; dot: SVGCircleElement; left: boolean; y: number; on: boolean; wide: number }>();
   constructor(private readonly box: HTMLElement) {
     this.lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     box.append(this.lines);
@@ -33,7 +33,7 @@ export class Labels {
         dot.setAttribute("r", "2.5");
         this.lines.append(line, dot);
         this.box.append(el);
-        l = { el, line, dot, left: x.x < mid, y: x.y, on: false };
+        l = { el, line, dot, left: x.x < mid, y: x.y, on: false, wide: el.offsetWidth };
         this.all.set(x.name, l);
       }
       // A part near the middle does not jump from one side to the other.
@@ -58,7 +58,8 @@ export class Labels {
       col.forEach((x, i) => {
         const l = this.all.get(x.name)!;
         l.y += (ys[i]! - l.y) * 0.18;
-        const wide = l.el.offsetWidth;
+        // Measured once: asking for it in every picture makes the window lay itself out anew each time.
+        const wide = (l.wide ||= l.el.offsetWidth);
         l.el.style.transform = `translate(${Math.round(left ? edge : edge - wide)}px, ${Math.round(l.y - 13)}px)`;
         const from = left ? edge + wide + 7 : edge - wide - 7;
         const knee = from + (left ? 18 : -18);

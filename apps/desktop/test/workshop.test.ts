@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Gestures, type Hands3D, type SeenHand } from "../src/workshop/gestures";
+import { verdict } from "../src/workshop/speed";
 import { Turn } from "../src/workshop/turn";
 import { shapeOf, type Part } from "../src/workshop/shape";
 import { STARTERS } from "../../../packages/core/src/workshop-starters";
@@ -271,4 +272,12 @@ describe("shapes", () => {
   it("draws every part of the models that come with Jini", async () => {
     for (const s of STARTERS) for (const p of s.model.parts) await ok(p as Part);
   }, 60000);
+});
+
+it("says which part is the slow one: the camera, the PC, or none", () => {
+  const good = { camera: 30, found: 29, drawn: 60, finding: 18, behind: 80 };
+  expect(verdict(good).ok).toBe(true);
+  expect(verdict({ ...good, camera: 12, found: 12 }).says).toContain("camera is the slow part: 12");
+  expect(verdict({ ...good, found: 9, finding: 104 }).says).toContain("Finding hands is the slow part");
+  expect(verdict({ ...good, drawn: 14 }).says).toContain("Drawing is the slow part");
 });
