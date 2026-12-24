@@ -20,6 +20,8 @@ export class Labels {
         l.dot.classList.remove("on");
       }
     if (!tags.length || !w) return;
+    // The camera's picture stands at the right edge.
+    const right = w - (this.box.parentElement?.classList.contains("shop-watched") ? 264 : 28);
     const mid = tags.reduce((s, x) => s + x.x, 0) / tags.length;
     for (const x of tags) {
       let l = this.all.get(x.name);
@@ -52,7 +54,7 @@ export class Labels {
       for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i]!, ys[i - 1]! + step);
       const past = (ys.at(-1) ?? 0) - end;
       if (past > 0) for (let i = ys.length - 1, lim = end; i >= 0; i--, lim -= step) ys[i] = Math.min(ys[i]!, lim);
-      const edge = left ? Math.max(28, Math.min(...col.map((x) => x.x)) - 170) : Math.min(w - 28, Math.max(...col.map((x) => x.x)) + 170);
+      const edge = left ? Math.max(28, Math.min(...col.map((x) => x.x)) - 170) : Math.min(right, Math.max(...col.map((x) => x.x)) + 170);
       col.forEach((x, i) => {
         const l = this.all.get(x.name)!;
         l.y += (ys[i]! - l.y) * 0.18;

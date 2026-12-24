@@ -9,7 +9,7 @@ import { useAct, useOnline, useReducedMotion, useRpc } from "../hooks";
 import { blend, paint, t, useLight, useLook } from "../look";
 import { stepWords } from "../words";
 import type { Doing } from "../workshop/gestures";
-import { drawHands, watchHands, type Watching } from "../workshop/hands";
+import { HandLight, watchHands, type Watching } from "../workshop/hands";
 import { Labels } from "../workshop/labels";
 import { done, keepThumb, thumb, useWanted } from "../workshop/now";
 import type { Model } from "../workshop/shape";
@@ -368,20 +368,26 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
   const watching = useRef<Watching>(undefined);
   const video = useRef<HTMLVideoElement>(null);
   const alive = useRef(true);
-  const clear = useCallback(() => over.current && drawHands(over.current, [], "#fff"), [over]);
+  const [dark, setDark] = useState(false);
+  const [light] = useState(() => new HandLight(() => over.current));
+  light.colour = flame;
   const stop = useCallback(() => {
     watching.current?.stop();
     watching.current = undefined;
-    clear();
+    light.stop();
+    stage.current?.watch(false);
+    over.current?.parentElement?.classList.remove("shop-watched");
     setOn("off");
     setSeen(false);
-  }, [clear]);
+    setDark(false);
+  }, [light, stage, over]);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
       watching.current?.stop();
       watching.current = undefined;
+      light.stop();
     };
   }, []);
   const start = async () => {
@@ -391,8 +397,9 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
     try {
       const w = await watchHands(
         stage.current,
-        ({ hands, doing }) => {
-          if (over.current) drawHands(over.current, hands, flame);
+        ({ hands, doing, dim }) => {
+          light.put(hands);
+          setDark(dim);
           setDoing(doing);
           setSeen(hands.length > 0);
         },
@@ -401,6 +408,8 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
       // Gone to another screen while the camera was starting.
       if (!alive.current) return w.stop();
       watching.current = w;
+      stage.current?.watch(true);
+      over.current?.parentElement?.classList.add("shop-watched");
       setOn("on");
     } catch (e) {
       if (alive.current) (setWrong((e as Error).message), setOn("off"));
@@ -424,11 +433,11 @@ function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<S
                 <li key={id} className={doing === id ? "on" : ""}><b>{what}</b> {does}</li>
               ))}
             </ul>
-            <p>{seen ? "The picture stays on this PC" : "Hold a hand up to the camera"}</p>
+            <p>{!seen ? "Hold a hand up to the camera" : dark ? "Your camera is slow in this light. More light makes your hands quicker" : "The picture stays on this PC"}</p>
           </motion.div>
         ) : (
           <motion.button key="off" className="shop-btn shop-hand" onClick={() => void start()} disabled={on === "starting"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Hand size={16} aria-hidden /> {on === "starting" ? "Starting the camera" : "Use your hands"}
+            <Hand size={16} aria-hidden /> {on === "starting" ? "Getting ready" : "Use your hands"}
           </motion.button>
         )}
       </AnimatePresence>

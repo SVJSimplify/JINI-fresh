@@ -953,8 +953,9 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .stack > .stack, .stack > .cloud-key { width: 100%; }
 
 /* ---------- the workshop ---------- */
-/* Light needs the dark to be seen, so this room is dark in every look. */
-.shop { --ink: #f3f2ed; --quiet: #a9a8a2; --color-text-primary: #f3f2ed; --color-text-secondary: #bdbcb5; --glass: #17191ab8; --edge: #ffffff1c; position: relative; height: 100%; overflow: hidden; background: #131415; color: #f3f2ed; }
+/* Light needs the dark to be seen, so this room is dark in every look. Nothing here is blurred through: the model
+   behind it moves all the time, and blurring it anew for each picture costs as much as drawing it. */
+.shop { --ink: #f3f2ed; --quiet: #a9a8a2; --color-text-primary: #f3f2ed; --color-text-secondary: #bdbcb5; --glass: #17191ae6; --edge: #ffffff1c; position: relative; height: 100%; overflow: hidden; background: #131415; color: #f3f2ed; }
 .shop-canvas, .shop-hands, .shop-marks, .shop-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .shop-canvas { display: block; touch-action: none; outline: none; cursor: grab; }
 .shop-canvas[data-over="part"] { cursor: pointer; }
@@ -972,7 +973,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-head h1 { font: 500 30px/1.15 var(--serif); letter-spacing: -0.015em; text-wrap: balance; }
 .shop-head p { max-width: 42ch; margin-top: 6px; color: var(--color-text-secondary); font-size: 13.5px; line-height: 19px; text-wrap: pretty; }
 .shop-acts { flex: none; display: flex; gap: 8px; }
-.shop-btn, .shop-two { border: 1px solid var(--edge); border-radius: calc(11px * var(--round)); background: var(--glass); backdrop-filter: var(--mist); }
+.shop-btn, .shop-two { border: 1px solid var(--edge); border-radius: calc(11px * var(--round)); background: var(--glass); }
 .shop-btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; color: #f3f2ed; font: inherit; font-size: 13.5px; cursor: pointer; transition: border-color var(--quick) var(--ease), background-color var(--quick) var(--ease), transform var(--quick) var(--ease); }
 .shop-btn:hover { border-color: #ffffff3d; background: #24272ad9; }
 .shop-btn:active { transform: scale(0.97); }
@@ -996,7 +997,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-apart input::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--flame) var(--at), #ffffff2e var(--at)); }
 .shop-apart input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #f3f2ed; box-shadow: 0 1px 6px #0009; transition: transform var(--quick) var(--ease); }
 .shop-apart input:active::-webkit-slider-thumb { transform: scale(1.2); }
-.shop-ask form { display: flex; align-items: center; gap: 6px; min-height: 50px; padding: 0 7px 0 16px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: #1b1d1ed1; box-shadow: 0 10px 40px #0006; backdrop-filter: var(--mist); transition: border-color var(--quick) var(--ease); }
+.shop-ask form { display: flex; align-items: center; gap: 6px; min-height: 50px; padding: 0 7px 0 16px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: #1b1d1eee; box-shadow: 0 10px 40px #0006; transition: border-color var(--quick) var(--ease); }
 .shop-ask form:focus-within { border-color: #ffffff47; }
 .shop-ask input { flex: 1; min-width: 0; height: 48px; padding: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 15px; }
 .shop-ask input::placeholder { color: #a9a8a2; }
@@ -1010,7 +1011,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-watch { position: absolute; right: 24px; bottom: 30px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: 224px; pointer-events: none; }
 .shop-watch > * { pointer-events: auto; }
 .shop-wrong { padding: 9px 12px; border-radius: calc(10px * var(--round)); background: #2c1713e6; color: #ffb3a3; font-size: 13px; line-height: 18px; }
-.shop-cam { width: 100%; padding: 6px 6px 10px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: var(--glass); backdrop-filter: var(--mist); }
+.shop-cam { width: 100%; padding: 6px 6px 10px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: var(--glass); }
 .shop-eye { position: relative; overflow: hidden; border-radius: calc(11px * var(--round)); aspect-ratio: 4 / 3; background: #000; }
 .shop-eye video { display: block; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 .shop-eye span { position: absolute; left: 8px; bottom: 7px; display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 7px; border-radius: 99px; background: #000a; font-size: 11.5px; }
@@ -1082,3 +1083,6 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-key div { display: flex; justify-content: flex-end; gap: 8px; }
 .shop-key button[type="submit"] { border-color: transparent; background: #f3f2ed; color: #17181a; }
 .shop-key button:disabled { opacity: 0.45; cursor: default; }
+
+.update-row { display: flex; align-items: center; gap: 16px; }
+.update-row > .row-text { flex: 1; min-width: 0; }

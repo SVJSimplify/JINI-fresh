@@ -7,11 +7,14 @@ export interface Spot {
 export interface SeenHand {
   /** The 21 points of a hand, from 0 to 1 over the picture, as the camera sees them. */
   points: Spot[];
+  /** The same points in metres, around the middle of the hand. */
+  world?: Spot[];
   side: "Left" | "Right";
 }
 /** What hands can do to a model. The stage does it. */
 export interface Hands3D {
   readonly amount: number;
+  hold(on: boolean): void;
   rotate(dx: number, dy: number): void;
   scale(k: number): void;
   tilt(a: number): void;
@@ -24,6 +27,7 @@ export interface Hands3D {
 }
 export type Doing = "" | "turn" | "zoom" | "take" | "pull" | "point";
 export interface HandView {
+  id: number;
   /** Mirrored and spread over the whole window, 0 to 1. */
   points: Spot[];
   x: number;
@@ -33,37 +37,53 @@ export interface HandView {
   held: boolean;
 }
 
-/** Calm when a hand rests, quick when it moves (the One Euro filter). */
+/** Calm when a hand rests, quick when it moves (the One Euro filter). It also knows how fast it goes. */
 export class Calm {
-  private x?: number;
-  private dx = 0;
+  x?: number;
+  dx = 0;
   private t = 0;
   constructor(
-    private readonly rest = 1.4,
-    private readonly quick = 0.9
+    private readonly rest = 1.8,
+    private readonly quick = 26
   ) {}
   next(v: number, t: number): number {
     if (this.x === undefined) return (this.t = t), (this.x = v);
-    const dt = Math.max(1e-3, t - this.t);
+    const dt = Math.min(0.2, Math.max(1e-3, t - this.t));
     this.t = t;
     const a = (cut: number) => 1 / (1 + 1 / (2 * Math.PI * cut * dt));
-    this.dx += a(1) * ((v - this.x) / dt - this.dx);
-    // Speeds here are parts of the picture in a second, so they are small numbers.
-    return (this.x += a(this.rest + this.quick * Math.abs(this.dx) * 10) * (v - this.x));
+    this.dx += a(4) * ((v - this.x) / dt - this.dx);
+    return (this.x += a(this.rest + this.quick * Math.abs(this.dx)) * (v - this.x));
+  }
+  /** Where it is by now, when the picture is that old. */
+  ahead(by: number): number {
+    return (this.x ?? 0) + this.dx * by;
+  }
+  from(v: number): void {
+    this.x = v;
+    this.dx = 0;
   }
 }
 
 const MARGIN = 0.12;
 const spread = (v: number) => (v - MARGIN) / (1 - MARGIN * 2);
 const far = (a: Spot, b: Spot, wide: number) => Math.hypot((a.x - b.x) * wide, a.y - b.y);
+const deep = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+/** A hand that is gone for less than this was only missed. */
+const MISSED = 0.35;
 
 interface Kept {
-  calm: Calm[];
+  id: number;
+  calm: [Calm, Calm, Calm, Calm];
   held: boolean;
   open: boolean;
+  /** Since when the fingers say something else than `held`. */
+  doubt?: number;
+  /** Two hands did something together. What is left of that does nothing more. */
+  spent: boolean;
   /** The palm. Fingers that close move, the palm does not, so turning goes by it. */
   palm: Spot;
-  /** Where it was in the last picture. */
+  raw: Spot;
+  /** Where the palm was when it last did something. */
   x: number;
   y: number;
   seen: number;
@@ -71,8 +91,10 @@ interface Kept {
 }
 
 export class Gestures {
-  private readonly hands = new Map<string, Kept>();
+  private hands: Kept[] = [];
+  private count = 0;
   private doing: Doing = "";
+  private pair = "";
   private since = 0;
   private from = { far: 0, angle: 0, amount: 0 };
 
@@ -82,89 +104,125 @@ export class Gestures {
     private readonly wide = 4 / 3
   ) {}
 
-  /** One picture. `t` in seconds. */
-  see(found: SeenHand[], t: number): { hands: HandView[]; doing: Doing } {
-    const names = new Set<string>();
-    for (const h of found) {
-      if (h.points.length < 21) continue;
-      // Two hands that are both called "Left" are still two.
-      const id = names.has(h.side) ? `${h.side}2` : h.side;
-      names.add(id);
-      this.read(id, h.points, t);
-    }
-    // A hand may be missed for a picture or two without letting go.
-    for (const [id, k] of this.hands) if (t - k.seen > 0.25) this.hands.delete(id);
-    const all = [...this.hands.values()];
-    this.act(all, t);
-    return { hands: all.map((k) => k.view), doing: this.doing };
+  /** One picture, taken at `t` in seconds. `late` is how old it is by now. */
+  see(found: SeenHand[], t: number, late = 0): { hands: HandView[]; doing: Doing } {
+    const free = new Set(this.hands);
+    const good = found.filter((h) => h.points.length >= 21).slice(0, 2);
+    // Which is which goes by where they were. What the camera calls left and right changes its mind at times.
+    const pairs = good.flatMap((h, i) => this.hands.map((k) => ({ i, k, d: far(palmOf(h.points), k.raw, this.wide) }))).sort((a, b) => a.d - b.d);
+    const who = new Map<number, Kept>();
+    for (const { i, k, d } of pairs) if (!who.has(i) && free.has(k) && d < 0.45) (who.set(i, k), free.delete(k));
+    good.forEach((h, i) => this.read(who.get(i), h, t, late));
+    this.hands = this.hands.filter((k) => t - k.seen <= MISSED);
+    this.act(this.hands.filter((k) => k.seen === t), t);
+    return { hands: this.hands.map((k) => k.view), doing: this.doing };
   }
 
-  private read(id: string, p: Spot[], t: number): void {
-    let k = this.hands.get(id);
+  private read(was: Kept | undefined, h: SeenHand, t: number, late: number): void {
+    const p = h.points;
+    const w = h.world?.length === p.length ? h.world : undefined;
     const size = Math.max(0.02, far(p[0]!, p[9]!, this.wide), far(p[5]!, p[17]!, this.wide) * 1.5);
-    const gap = far(p[4]!, p[8]!, this.wide) / size;
-    const long = [8, 12, 16, 20].filter((i) => far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12).length;
-    if (!k) {
-      k = { calm: [new Calm(), new Calm(), new Calm(), new Calm()], palm: { x: 0, y: 0 }, held: false, open: false, x: 0, y: 0, seen: t, view: { points: [], x: 0, y: 0, pinch: 0, held: false } };
-      this.hands.set(id, k);
+    const flat = far(p[4]!, p[8]!, this.wide) / size;
+    // Fingers that point at the camera look close together and are not. Depth tells, roughly: fingers that touch
+    // are said to be up to five centimetres apart.
+    const cm = w ? deep(w[4]!, w[8]!) * 100 : 0;
+    const long = [8, 12, 16, 20].filter((i) => (w ? deep(w[i]!, w[0]!) > deep(w[i - 2]!, w[0]!) * 1.1 : far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12)).length;
+    const raw = palmOf(p);
+    const k: Kept = was ?? { id: ++this.count, calm: [new Calm(), new Calm(), new Calm(), new Calm()], held: false, open: false, spent: false, palm: raw, raw, x: 0, y: 0, seen: t, view: { id: 0, points: [], x: 0, y: 0, pinch: 0, held: false } };
+    if (!was) this.hands.push(k);
+
+    // Closing takes a firmer pinch than staying closed, and one odd picture does not change it.
+    const closed = k.held ? flat < 0.44 && cm < 8 : flat < 0.25 && cm < 6;
+    if (closed === k.held) k.doubt = undefined;
+    else {
+      k.doubt ??= t;
+      if (t - k.doubt >= (k.held ? 0.07 : 0.03)) {
+        k.held = closed;
+        k.doubt = undefined;
+        if (!closed) k.spent = false;
+      }
     }
-    // Closing takes a firmer pinch than staying closed, so it does not flicker.
-    k.held = gap < (k.held ? 0.46 : 0.27);
-    k.open = !k.held && long >= 4 && gap > 0.55;
-    const mid = { x: (p[4]!.x + p[8]!.x) / 2, y: (p[4]!.y + p[8]!.y) / 2 };
-    const x = k.calm[0]!.next(spread(1 - mid.x), t);
-    const y = k.calm[1]!.next(spread(mid.y), t);
-    k.palm = { x: k.calm[2]!.next(spread(1 - (p[5]!.x + p[17]!.x + p[0]!.x) / 3), t), y: k.calm[3]!.next(spread((p[5]!.y + p[17]!.y + p[0]!.y) / 3), t) };
+    k.open = !k.held && !closed && long >= 4 && flat > 0.5;
+
+    // A palm does not cross half the picture between two pictures. It was found again somewhere else.
+    if (was && far(raw, k.raw, this.wide) > 0.28 && t - k.seen < 0.2) {
+      const now = [spread(1 - (p[4]!.x + p[8]!.x) / 2), spread((p[4]!.y + p[8]!.y) / 2), spread(1 - raw.x), spread(raw.y)];
+      k.calm.forEach((c, i) => c.from(now[i]!));
+      [k.x, k.y] = [now[2]!, now[3]!];
+    }
+    k.raw = raw;
+    const by = Math.min(0.07, Math.max(0, late)) * 0.7;
+    const at = (i: 0 | 1 | 2 | 3, v: number) => (k.calm[i].next(v, t), k.calm[i].ahead(by));
+    const x = at(0, spread(1 - (p[4]!.x + p[8]!.x) / 2));
+    const y = at(1, spread((p[4]!.y + p[8]!.y) / 2));
+    k.palm = { x: at(2, spread(1 - raw.x)), y: at(3, spread(raw.y)) };
     k.seen = t;
-    k.view = { points: p.map((q) => ({ x: spread(1 - q.x), y: spread(q.y), z: q.z })), x, y, pinch: Math.min(1, Math.max(0, (0.75 - gap) / 0.5)), held: k.held };
+    // The drawn hand goes the same way ahead as what it holds.
+    const [mx, my] = [k.palm.x - spread(1 - raw.x), k.palm.y - spread(raw.y)];
+    k.view = { id: k.id, points: p.map((q) => ({ x: spread(1 - q.x) + mx, y: spread(q.y) + my, z: q.z })), x, y, pinch: Math.min(1, Math.max(0, (0.75 - flat) / 0.55)), held: k.held };
   }
 
   private act(all: Kept[], t: number): void {
+    // Missed in this picture: whatever goes on, waits.
+    if (all.length < this.hands.length && this.doing && this.doing !== "point") return;
     const [a, b] = all;
-    const held = all.filter((k) => k.held);
-    const now: Doing = held.length > 1 ? "zoom" : held.length === 1 ? (this.doing === "take" ? "take" : "turn") : all.length > 1 && all.every((k) => k.open) ? "pull" : all.length === 1 && !a!.open ? "point" : "";
-    if (now !== this.doing) {
-      if (this.doing === "take") this.to.drop();
-      if (this.doing === "point") this.to.unhover();
+    const held = all.filter((k) => k.held && !k.spent);
+    const now: Doing = held.length > 1 ? "zoom" : held.length === 1 && !all.some((k) => k.spent) ? (this.doing === "take" ? "take" : "turn") : all.length > 1 && all.every((k) => k.open) ? "pull" : all.length === 1 && !a!.open && !a!.held && a!.doubt === undefined ? "point" : "";
+    const pair = now === "point" || now === "" ? "" : (held.length ? held : all).map((k) => k.id).sort().join();
+    const mark = () => all.forEach((k) => ([k.x, k.y] = [k.palm.x, k.palm.y]));
+    if (now !== this.doing || pair !== this.pair) {
+      this.leave(now);
+      if (this.doing === "zoom") for (const k of all) k.spent = k.held;
+      const next = this.doing === "zoom" && now === "turn" ? "" : now;
       this.since = t;
-      this.doing = now;
-      if (now === "turn") {
+      this.doing = next;
+      this.pair = pair;
+      if (next === "turn") {
         // Apart, a pinch on a part takes that part out.
         const h = held[0]!;
         if (this.to.amount > 0.12 && this.to.grab(h.view.x, h.view.y)) this.doing = "take";
       }
-      if (now === "zoom" || now === "pull") this.from = { far: far(a!.palm, b!.palm, this.wide), angle: Math.atan2(b!.palm.y - a!.palm.y, (b!.palm.x - a!.palm.x) * this.wide), amount: this.to.amount };
-      for (const k of all) [k.x, k.y] = [k.palm.x, k.palm.y];
-      return;
+      if (this.doing === "turn" || this.doing === "zoom") this.to.hold(true);
+      if (next === "zoom" || next === "pull") this.from = { ...this.between(a!, b!), amount: this.to.amount };
+      return mark();
     }
-    if (now === "turn" || now === "take") {
+    if (now === "take") this.to.drag(held[0]!.view.x, held[0]!.view.y);
+    else if (now === "turn") {
       const h = held[0]!;
-      if (now === "take") this.to.drag(h.view.x, h.view.y);
-      else this.to.rotate((h.palm.x - h.x) * 5.2, (h.palm.y - h.y) * 3.4);
+      this.to.rotate((h.palm.x - h.x) * 5.2, (h.palm.y - h.y) * 3.4);
     } else if (now === "zoom") {
-      const d = far(a!.palm, b!.palm, this.wide);
-      const at = Math.atan2(b!.palm.y - a!.palm.y, (b!.palm.x - a!.palm.x) * this.wide);
+      const { far: d, angle } = this.between(a!, b!);
       if (d > 0.05 && this.from.far > 0.05) this.to.scale((d / this.from.far) ** 1.2);
-      let turn = at - this.from.angle;
-      if (turn > Math.PI) turn -= Math.PI * 2;
-      if (turn < -Math.PI) turn += Math.PI * 2;
-      this.to.tilt(turn);
+      this.to.tilt(((angle - this.from.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       this.to.rotate(((a!.palm.x + b!.palm.x - a!.x - b!.x) / 2) * 3, ((a!.palm.y + b!.palm.y - a!.y - b!.y) / 2) * 2);
-      this.from = { ...this.from, far: d, angle: at };
+      this.from = { ...this.from, far: d, angle };
     } else if (now === "pull") {
-      const d = far(a!.palm, b!.palm, this.wide);
+      const { far: d } = this.between(a!, b!);
+      const gone = d - this.from.far;
       // Hands that just come into the picture have not decided anything yet.
-      if (t - this.since < 0.3) this.from = { ...this.from, far: d, amount: this.to.amount };
-      else if (Math.abs(d - this.from.far) > 0.04) this.to.explode(this.from.amount + (d - this.from.far - Math.sign(d - this.from.far) * 0.04) * 1.9);
+      if (t - this.since < 0.25) this.from = { ...this.from, far: d, amount: this.to.amount };
+      else if (Math.abs(gone) > 0.04) this.to.explode(this.from.amount + (gone - Math.sign(gone) * 0.04) * 1.9);
     } else if (now === "point") this.to.hover(a!.view.x, a!.view.y);
-    for (const k of all) [k.x, k.y] = [k.palm.x, k.palm.y];
+    mark();
   }
 
-  /** The camera is off: whatever was held is let go. */
-  rest(): void {
+  private between(a: Kept, b: Kept): { far: number; angle: number } {
+    // Always the same way round, or the angle would turn over when the two change places in the list.
+    const [l, r] = a.id < b.id ? [a, b] : [b, a];
+    return { far: far(l.palm, r.palm, this.wide), angle: Math.atan2(r.palm.y - l.palm.y, (r.palm.x - l.palm.x) * this.wide) };
+  }
+
+  private leave(next: Doing): void {
     if (this.doing === "take") this.to.drop();
-    if (this.doing === "point") this.to.unhover();
-    this.hands.clear();
-    this.doing = "";
+    if (this.doing === "point" && next !== "point") this.to.unhover();
+    if (this.doing === "turn" || this.doing === "zoom") this.to.hold(false);
+  }
+
+  /** The hands are gone, or the camera is off: whatever was held is let go. */
+  rest(): void {
+    this.leave("");
+    this.hands = [];
+    this.doing = this.pair = "";
   }
 }
+const palmOf = (p: Spot[]): Spot => ({ x: (p[5]!.x + p[17]!.x + p[0]!.x) / 3, y: (p[5]!.y + p[17]!.y + p[0]!.y) / 3 });

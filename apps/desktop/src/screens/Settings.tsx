@@ -6,12 +6,13 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { client } from "../api";
 import { Brain, modelName, type Service } from "../components/Brain";
-import { Dot, Offline, Page, Rows, RowText, Section } from "../components/Page";
-import { useAct, useOnline, useRpc } from "../hooks";
+import { Dot, Offline, Page, Rows, RowText, Section, when } from "../components/Page";
+import { isTauri, useAct, useOnline, useRpc } from "../hooks";
 import { setMotion, stillByWindows, useMoves } from "../motion";
 import * as voice from "../voice";
 import { CloudKey, VoiceSetup } from "../components/Voice";
 import { ADVANCED, LOOK_BACK, YOURS } from "../nav";
+import { lookForUpdate, restartToUpdate, useUpdates } from "../update";
 import { toolWords } from "../words";
 import { Links } from "./Advanced";
 
@@ -33,10 +34,34 @@ export function Settings() {
       ) : (
         <Offline />
       )}
+      <Updates />
       <Section title="More" flush>
         <Links of={[YOURS, ...LOOK_BACK, ADVANCED]} />
       </Section>
     </Page>
+  );
+}
+
+/** Which Jini this is, and whether there is a newer one. It looks by itself; this shows it, and looks at once. */
+function Updates() {
+  const { state: s, version, lookedAt } = useUpdates();
+  if (!isTauri()) return null;
+  const says =
+    s.kind === "looking" ? "Looking for a newer one"
+    : s.kind === "fetching" ? `Fetching ${s.version}${s.part ? `, ${Math.round(s.part * 100)}%` : ""}`
+    : s.kind === "ready" ? `${s.version} is here and goes in with a restart`
+    : s.kind === "waiting" ? `${s.version} goes in as soon as the running work is done`
+    : s.kind === "installing" ? "Updating. Jini opens again by itself"
+    : s.kind === "error" ? s.message
+    : lookedAt ? `This is the newest one. Checked ${when(lookedAt)}` : "Jini looks for a newer one by itself";
+  const has = s.kind === "ready" || (s.kind === "error" && !!s.version);
+  return (
+    <Section title="Updates" about="Jini looks every hour, fetches a new version quietly, and puts it in when you restart it">
+      <div className="update-row">
+        <RowText title={version ? `Jini ${version}` : "Jini"} meta={says} />
+        {has ? <Button label={s.kind === "error" ? "Try again" : "Restart to update"} size="sm" variant="primary" onClick={restartToUpdate} /> : <Button label="Check now" size="sm" onClick={() => void lookForUpdate()} isLoading={s.kind === "looking" || s.kind === "fetching"} isDisabled={s.kind === "waiting" || s.kind === "installing"} />}
+      </div>
+    </Section>
   );
 }
 

@@ -20,7 +20,7 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Supertonic 3](https://github.com/supertone-inc/supertonic) by Supertone, converted by sherpa-onnx | Speaking voice model. Downloaded when the user sets up the voice, not part of the installer | Code MIT, Copyright (c) 2025 Supertone Inc.; model under its own OpenRAIL-M licence |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Tells speech from noise. Downloaded with the voice | MIT |
 | [Zipformer keyword spotting model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) (GigaSpeech, 3.3M) from the sherpa-onnx project | Listens for "Hey Jini". Downloaded when the user switches it on, not part of the installer | Published with sherpa-onnx (Apache-2.0); trained on GigaSpeech |
-| [MediaPipe Hands](https://github.com/google-ai-edge/mediapipe) (`@mediapipe/hands`) by Google | Finds hands in the webcam picture, on the PC | Apache-2.0 |
+| [MediaPipe](https://github.com/google-ai-edge/mediapipe) by Google (`@mediapipe/tasks-vision` 0.10.21, and its hand landmarker model in `apps/desktop/models`) | Finds hands in the webcam picture, on the PC | Apache-2.0 |
 | [xterm.js](https://github.com/xtermjs/xterm.js) (`@xterm/xterm`, `@xterm/headless`, `@xterm/addon-fit`) | Draws the terminal, and reads its screen for Jini | MIT |
 | [node-pty](https://github.com/microsoft/node-pty), prebuilt by [lydell](https://github.com/lydell/node-pty) (`@lydell/node-pty`) | Runs the shells in the terminal | MIT, Copyright (c) Microsoft Corporation and others |
 | [unpdf](https://github.com/unjs/unpdf), with a build of Mozilla's [PDF.js](https://github.com/mozilla/pdf.js) | Reads the text of attached PDFs (`attach.ts`) | MIT; Apache-2.0 |

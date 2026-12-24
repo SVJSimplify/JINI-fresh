@@ -7,6 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { shapeOf, type Model, type Part } from "./shape";
+import { follow, Turn } from "./turn";
 import { holo, holoLine, shared, stuff } from "./stuff";
 
 /** The room a model stands in: light, floor, camera, and everything one can do to it with a mouse or a hand. */
@@ -47,7 +48,7 @@ interface Piece {
 
 const FOV = 34;
 const TAU = Math.PI * 2;
-const smooth = (now: number, to: number, speed: number, dt: number) => MathUtils.damp(now, to, speed, dt);
+const smooth = follow;
 
 export class Stage {
   private readonly gl: WebGLRenderer;
@@ -67,15 +68,11 @@ export class Stage {
   private raf = 0;
   private last = 0;
   private time = 0;
-  private yaw = 0.6;
-  private pitch = 0.24;
-  private yawTo = 0.6;
-  private pitchTo = 0.24;
+  /** How it is turned, and how it swings. */
+  private readonly way = new Turn();
   private high = 0.24;
   /** How much room it takes when it is apart. */
   private open = { size: new Vector3(1, 1, 1), middle: new Vector3() };
-  private vy = 0;
-  private vp = 0;
   private roll = 0;
   private zoom = 1;
   private zoomTo = 1;
@@ -285,10 +282,19 @@ export class Stage {
     this.rims[1]!.color.set("#ffffff").lerp(this.flame2, 0.3);
   }
 
+  private watching = false;
+  /** While hands are watched, being quick counts more than the last bit of polish. */
+  watch(on: boolean): void {
+    if (on === this.watching) return;
+    this.watching = on;
+    this.dress();
+    this.resize(this.box.w, this.box.h);
+  }
+
   resize(w: number, h: number, foot = this.foot): void {
     this.foot = foot;
     this.box = { w: Math.max(1, w), h: Math.max(1, h) };
-    const px = Math.min(window.devicePixelRatio || 1, this.quality > 1 ? 2 : this.quality > 0 ? 1.25 : 0.85);
+    const px = Math.min(window.devicePixelRatio || 1, this.quality > 1 ? (this.watching ? 1.25 : 2) : this.quality > 0 ? 1.25 : 0.85);
     this.gl.setPixelRatio(px);
     this.gl.setSize(this.box.w, this.box.h, false);
     this.composer.setPixelRatio(px);
@@ -430,12 +436,12 @@ export class Stage {
     this.roll = 0;
     this.zoom = this.moves ? 1.25 : 1;
     this.zoomTo = 1;
-    this.yaw = this.moves ? -0.5 : 0.6;
-    this.yawTo = 0.6;
+    this.way.yaw = this.moves ? -0.5 : 0.6;
+    this.way.yawTo = 0.6;
     // What lies flat is seen from further up.
     this.high = MathUtils.lerp(0.62, 0.24, Math.min(1, size.y / (Math.max(size.x, size.z) * 0.4)));
-    this.pitch = this.pitchTo = this.high;
-    this.vy = this.vp = 0;
+    this.way.pitch = this.way.pitchTo = this.high;
+    this.way.stop();
     this.touched = 0;
     // It is drawn from the ground up.
     this.s.uCut.value = this.moves ? -size.y * 0.05 : size.y * 9;
@@ -509,7 +515,7 @@ export class Stage {
     this.bloom.strength = light ? 0.38 : 0.34;
     this.bloom.threshold = light ? 0.5 : 1.35;
     this.bloom.radius = light ? 0.62 : 0.7;
-    if (this.ao) this.ao.enabled = !light && this.quality > 1;
+    if (this.ao) this.ao.enabled = !light && this.quality > 1 && !this.watching;
   }
 
   /** `turn` also brings it to where one sees along its length. */
@@ -517,8 +523,8 @@ export class Stage {
     const o = this.open.size;
     if (turn && v > 0.5 && this.apartTo < 0.2 && Math.max(o.x, o.z) > o.y * 1.3) {
       const to = o.z > o.x ? 1.05 : 0.45;
-      this.yawTo = to + Math.round((this.yaw - to) / TAU) * TAU;
-      this.vy = 0;
+      this.way.yawTo = to + Math.round((this.way.yaw - to) / TAU) * TAU;
+      this.way.stop();
     }
     this.apartTo = Math.min(1, Math.max(0, v));
     if (now) this.apart = this.apartTo;
@@ -533,11 +539,11 @@ export class Stage {
   }
   reset(): void {
     this.explode(0);
-    this.yawTo = Math.round((this.yaw - 0.6) / TAU) * TAU + 0.6;
-    this.pitchTo = this.high;
+    this.way.yawTo = Math.round((this.way.yaw - 0.6) / TAU) * TAU + 0.6;
+    this.way.pitchTo = this.high;
     this.zoomTo = 1;
     this.roll = 0;
-    this.vy = this.vp = 0;
+    this.way.stop();
   }
   /** Lights up a part, and brings it where one can see it. */
   point(name: string): void {
@@ -546,8 +552,8 @@ export class Stage {
     this.lit = p;
     this.litUntil = this.time + 9;
     this.on.onPoint({ name: p.name, note: p.note });
-    this.yawTo = Math.atan2(-(p.middle.x + this.model.position.x), p.middle.z + this.model.position.z) + Math.round(this.yaw / TAU) * TAU + 0.25;
-    this.vy = 0;
+    this.way.yawTo = Math.atan2(-(p.middle.x + this.model.position.x), p.middle.z + this.model.position.z) + Math.round(this.way.yaw / TAU) * TAU + 0.25;
+    this.way.stop();
     this.touched = this.time + 6;
     if (this.apartTo < 0.2) this.explode(0.35);
     this.touched = this.time + 6;
@@ -555,11 +561,13 @@ export class Stage {
 
   // ---------------------------------------------------------------- hands and mouse
 
+  /** Taken in the hand, or let go. */
+  hold(on: boolean): void {
+    this.way.hold(on, performance.now() / 1000);
+    this.touched = this.time;
+  }
   rotate(dx: number, dy: number): void {
-    this.yawTo += dx;
-    this.pitchTo = Math.min(1.45, Math.max(-0.55, this.pitchTo + dy));
-    this.vy = dx * 60;
-    this.vp = dy * 60;
+    this.way.by(dx, dy, performance.now() / 1000);
     this.touched = this.time;
   }
   scale(k: number): void {
@@ -578,7 +586,12 @@ export class Stage {
     const hit = this.ray.intersectObjects(this.pieces.map((p) => p.meshes[0]!), false).find((h) => h.point.y < this.s.uCut.value);
     return hit && this.pieces.find((p) => p.meshes[0] === hit.object);
   }
-  hover(x: number, y: number): Piece | undefined {
+  private hoverAt = 0;
+  /** Looking for the part goes through all its triangles, so not more often than anybody can see. */
+  hover(x: number, y: number, now = false): Piece | undefined {
+    const t = performance.now();
+    if (!now && t - this.hoverAt < 70) return this.hot;
+    this.hoverAt = t;
     const p = this.at(x, y);
     if (p !== this.hot) {
       this.hot = p;
@@ -595,7 +608,7 @@ export class Stage {
   private grip?: { p: Piece; plane: Plane; from: Vector3; was: Vector3 };
   /** Takes hold of a part. False when there is none there. */
   grab(x: number, y: number): boolean {
-    const p = this.hover(x, y);
+    const p = this.hover(x, y, true);
     if (!p) return false;
     const c = p.meshes[0]!.getWorldPosition(new Vector3()).add(p.middle.clone().applyQuaternion(this.turn.quaternion));
     const plane = new Plane().setFromNormalAndCoplanarPoint(this.cam.getWorldDirection(new Vector3()), c);
@@ -642,9 +655,10 @@ export class Stage {
       this.canvas.setPointerCapture(e.pointerId);
       down.set(e.pointerId, { x: e.clientX, y: e.clientY });
       wide = spread();
-      this.vy = this.vp = 0;
+      this.way.stop();
       // Together it is one thing and turns. Apart, each part can be taken.
       part = down.size === 1 && (this.apartTo > 0.12 || e.altKey) && this.grab(...at(e));
+      if (!part) this.hold(true);
       this.canvas.dataset.grab = part ? "part" : "all";
     });
     listen("pointermove", (e) => {
@@ -667,6 +681,7 @@ export class Stage {
       wide = spread();
       if (part) this.drop();
       part = false;
+      if (!down.size) this.hold(false);
       delete this.canvas.dataset.grab;
     };
     listen("pointerup", up);
@@ -688,7 +703,7 @@ export class Stage {
     this.raf = requestAnimationFrame((t) => this.frame(t));
     if (document.hidden) return void (this.last = now);
     const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
-    this.watch((now - (this.last || now)) / 1000);
+    this.pace((now - (this.last || now)) / 1000);
     this.last = now;
     this.step(dt);
     this.composer.render(dt);
@@ -696,7 +711,7 @@ export class Stage {
   }
 
   /** A PC that cannot keep up gets fewer things to do, one after the other. */
-  private watch(dt: number): void {
+  private pace(dt: number): void {
     if (!dt || dt > 0.5 || this.time < 1.5) return;
     this.slow = this.slow * 0.97 + (dt > 0.034 ? 1 : 0) * 0.03;
     if (this.slow > 0.75 && this.quality > 0) {
@@ -713,28 +728,20 @@ export class Stage {
   private step(dt: number): void {
     this.time += dt;
     const t = (this.s.uTime.value = this.time);
-    const idle = this.time - this.touched > 2.5 && !this.grip;
-    if (this.spinning && this.moves && idle) this.yawTo += dt * 0.16 * (1 - this.apart * 0.6);
-    else if (!this.grip) {
-      // Let go, it turns on for a moment.
-      this.yawTo += this.vy * dt;
-      this.pitchTo = Math.min(1.45, Math.max(-0.55, this.pitchTo + this.vp * dt));
-    }
-    this.vy = smooth(this.vy, 0, 3.2, dt);
-    this.vp = smooth(this.vp, 0, 4.5, dt);
-    this.yaw = smooth(this.yaw, this.yawTo, this.moves ? 9 : 60, dt);
-    this.pitch = smooth(this.pitch, this.pitchTo, this.moves ? 9 : 60, dt);
-    this.zoom = smooth(this.zoom, this.zoomTo, this.moves ? 6 : 60, dt);
-    this.apart = smooth(this.apart, this.apartTo, this.moves ? 5 : 60, dt);
+    const idle = this.time - this.touched > 2.5 && !this.grip && !this.way.held;
+    if (this.spinning && this.moves && idle) this.way.yawTo += dt * 0.16 * (1 - this.apart * 0.6);
+    this.way.step(dt, this.moves);
+    this.zoom = smooth(this.zoom, this.zoomTo, this.moves ? 12 : 60, dt);
+    this.apart = smooth(this.apart, this.apartTo, this.moves ? (this.watching ? 14 : 5) : 60, dt);
     this.on.onApart(this.apartTo);
     this.mix = smooth(this.mix, this.look === "holo" ? 1 : 0, 5, dt);
-    this.turn.rotation.set(0, this.yaw, 0);
+    this.turn.rotation.set(0, this.way.yaw, 0);
     // The line that draws it runs up, and then out of the way.
     if (this.s.uCut.value < this.height * 1.25) this.s.uCut.value += dt * (this.height * 0.62 + 0.02) * (0.5 + Math.min(1, Math.max(0, this.s.uCut.value) / this.height + 0.25));
     else if (this.s.uCut.value < 1e5) this.s.uCut.value = 1e6;
 
     for (const p of this.pieces) {
-      p.held.lerp(p.heldTo, 1 - Math.exp(-14 * dt));
+      p.held.lerp(p.heldTo, 1 - Math.exp(-(p === this.grip?.p ? 32 : 14) * dt));
       p.root.position.copy(p.pull).multiplyScalar(this.apart).add(p.held);
       const a = p.part;
       if (a && (a.spin || a.swing) && this.moves) {
@@ -768,7 +775,7 @@ export class Stage {
     ((this.floor.getObjectByName("beam") as Mesh).material as ShaderMaterial).uniforms.uOn!.value = this.mix;
     (this.motes.material as ShaderMaterial).uniforms.uOn!.value = this.mix;
     (this.back.material as ShaderMaterial).uniforms.uHolo!.value = this.mix;
-    this.aim(this.yaw);
+    this.aim(this.way.yaw);
   }
 
   private aim(yaw: number): void {
@@ -784,7 +791,7 @@ export class Stage {
     const far = MathUtils.lerp((tall * k) / (1 - this.foot / this.box.h) + this.size * 0.32, (tallOpen * k) / (1 - this.foot / this.box.h) + deep * 0.36, this.apart) / this.zoom;
     const look = this.v.copy(this.open.middle).applyAxisAngle(this.up, yaw).setZ(0);
     look.set(look.x * this.apart, MathUtils.lerp(this.height * 0.5, look.y, this.apart), 0);
-    this.cam.position.set(look.x, look.y + Math.sin(this.pitch) * far, Math.cos(this.pitch) * far);
+    this.cam.position.set(look.x, look.y + Math.sin(this.way.pitch) * far, Math.cos(this.way.pitch) * far);
     // Under the floor there is nothing to see.
     this.cam.position.y = Math.max(this.cam.position.y, this.size * 0.02);
     this.cam.lookAt(look);
@@ -811,7 +818,7 @@ export class Stage {
     c.width = side * 2;
     c.height = side;
     const g = c.getContext("2d")!;
-    const keep = { yaw: this.yaw, pitch: this.pitch, zoom: this.zoom, cut: this.s.uCut.value, look: this.look, foot: this.foot, box: { ...this.box }, mix: this.mix, moves: this.moves };
+    const keep = { yaw: this.way.yaw, yawTo: this.way.yawTo, pitch: this.way.pitch, zoom: this.zoom, cut: this.s.uCut.value, look: this.look, foot: this.foot, box: { ...this.box }, mix: this.mix, moves: this.moves };
     try {
       this.moves = false;
       this.look = "real";
@@ -819,10 +826,10 @@ export class Stage {
       this.dress();
       this.s.uCut.value = 1e6;
       this.zoom = 1;
-      this.pitch = 0.3;
+      this.way.pitch = 0.3;
       this.resize(side, side, 0);
       for (const [i, yaw] of [0.55, 2.5].entries()) {
-        this.yaw = this.yawTo = yaw;
+        this.way.yaw = this.way.yawTo = yaw;
         this.projector.visible = false;
         this.aim(yaw);
         this.scene.updateMatrixWorld(true);
@@ -833,7 +840,8 @@ export class Stage {
     } catch {
       return undefined;
     } finally {
-      Object.assign(this, { yaw: keep.yaw, yawTo: 0.6, pitch: keep.pitch, zoom: keep.zoom, look: keep.look, mix: keep.mix, moves: keep.moves });
+      Object.assign(this.way, { yaw: keep.yaw, yawTo: keep.yawTo, pitch: keep.pitch });
+      Object.assign(this, { zoom: keep.zoom, look: keep.look, mix: keep.mix, moves: keep.moves });
       this.s.uCut.value = keep.cut;
       this.dress();
       this.resize(keep.box.w, keep.box.h, keep.foot);

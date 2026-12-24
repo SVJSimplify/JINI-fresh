@@ -164,7 +164,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             Stop everything
           </motion.button>
         )}
-        {update.kind !== "idle" && (
+        {(update.kind === "ready" || update.kind === "waiting" || update.kind === "installing" || (update.kind === "error" && update.version)) && (
           <motion.div key="update" className="side-update" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: t(0.34), ease }}>
             <p>
               {update.kind === "ready" && `Jini ${update.version} is here`}

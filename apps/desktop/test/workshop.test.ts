@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Gestures, type Hands3D, type SeenHand } from "../src/workshop/gestures";
+import { Turn } from "../src/workshop/turn";
 import { shapeOf, type Part } from "../src/workshop/shape";
 import { STARTERS } from "../../../packages/core/src/workshop-starters";
 
@@ -24,6 +25,7 @@ function stage(at = 0, part = false) {
   const did: [string, ...number[]][] = [];
   const s = {
     amount: at,
+    hold: (on: boolean) => void did.push([on ? "hold" : "free"]),
     rotate: (a: number, b: number) => void did.push(["rotate", a, b]),
     scale: (k: number) => void did.push(["scale", k]),
     tilt: (a: number) => void did.push(["tilt", a]),
@@ -41,8 +43,9 @@ function stage(at = 0, part = false) {
     for (let i = 0; i < n; i++) last = g.see(f(n > 1 ? i / (n - 1) : 1), (t += 1 / 30));
     return last!;
   };
+  const say = () => did.map((d) => d[0]).filter((d, i, a) => d !== a[i - 1]);
   const sum = (what: string, i = 1) => did.filter((d) => d[0] === what).reduce((a, d) => a + (d[i] as number), 0);
-  return { did, film, sum, g, s };
+  return { did, film, sum, say, g, s };
 }
 
 describe("hands", () => {
@@ -81,7 +84,7 @@ describe("hands", () => {
     const { film, did } = stage(1, true);
     film(5, () => [hand("Right", 0.5, 0.5)]);
     expect(film(20, (k) => [hand("Right", 0.5 - k * 0.2, 0.5, true)]).doing).toBe("take");
-    film(3, () => [hand("Right", 0.3, 0.5)]);
+    film(5, () => [hand("Right", 0.3, 0.5)]);
     expect(did.map((d) => d[0]).filter((d, i, a) => d !== a[i - 1])).toEqual(["grab", "drag", "drop"]);
   });
   it("a hand that is missed for one picture does not let go, one that is gone does", () => {
@@ -90,9 +93,93 @@ describe("hands", () => {
     film(2, () => []);
     film(3, () => [hand("Right", 0.5, 0.5, true)]);
     expect(did.some((d) => d[0] === "drop")).toBe(false);
-    film(12, () => []);
+    film(14, () => []);
     expect(did.filter((d) => d[0] === "drop")).toHaveLength(1);
     g.rest();
+  });
+  it("fingers that only look closed, because they point at the camera, are not a pinch", () => {
+    const { film, did } = stage();
+    const h = hand("Right", 0.5, 0.5, true);
+    // Flat they lie on each other. In depth there are seven centimetres between them.
+    h.world = h.points.map((p) => ({ x: (p.x - 0.5) * 0.5, y: (p.y - 0.5) * 0.5, z: 0 }));
+    h.world[4] = { ...h.world[4]!, z: 0.07 };
+    film(20, () => [h]);
+    expect(did.some((d) => d[0] === "hold")).toBe(false);
+  });
+  it("one odd picture neither lets go nor takes hold", () => {
+    const { film, say } = stage();
+    film(10, () => [hand("Right", 0.5, 0.5, true)]);
+    film(1, () => [hand("Right", 0.5, 0.5)]);
+    film(10, () => [hand("Right", 0.5, 0.5, true)]);
+    expect(say().filter((d) => d !== "rotate")).toEqual(["hold"]);
+  });
+  it("two hands stay who they are when the camera mixes up left and right", () => {
+    const { film, sum, did } = stage();
+    film(10, () => [hand("Right", 0.3, 0.5, true), hand("Left", 0.7, 0.5, true)]);
+    film(10, (k) => (Math.round(k * 9) % 2 ? [hand("Right", 0.7, 0.5, true), hand("Left", 0.3, 0.5, true)] : [hand("Right", 0.3, 0.5, true), hand("Left", 0.7, 0.5, true)]));
+    expect(Math.abs(sum("tilt"))).toBeLessThan(0.02);
+    expect(did.filter((d) => d[0] === "scale").every((d) => Math.abs((d[1] as number) - 1) < 0.02)).toBe(true);
+  });
+  it("after two hands, the one that is left does not go on turning it", () => {
+    const { film, did } = stage();
+    film(10, () => [hand("Right", 0.3, 0.5, true), hand("Left", 0.7, 0.5, true)]);
+    film(6, () => [hand("Right", 0.3, 0.5, true), hand("Left", 0.7, 0.5)]);
+    const n = did.length;
+    film(20, (k) => [hand("Right", 0.3 + k * 0.3, 0.5, true), hand("Left", 0.8, 0.5)]);
+    expect(did.slice(n).some((d) => d[0] === "rotate")).toBe(false);
+  });
+  it("a hand that trembles holds it still, and one that moves is followed closely", () => {
+    let seed = 5;
+    const tremble = () => (((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5) * 0.006;
+    const still = stage();
+    still.film(60, () => [hand("Right", 0.5 + tremble(), 0.5 + tremble(), true)]);
+    const steps = still.did.filter((d) => d[0] === "rotate").map((d) => d[1] as number);
+    let at = 0;
+    const way = steps.map((v) => (at += v));
+    expect(Math.max(...way.slice(10)) - Math.min(...way.slice(10))).toBeLessThan(0.05);
+    // Half the picture in half a second: at the end most of it has arrived.
+    const quick = stage();
+    quick.film(6, () => [hand("Right", 0.7, 0.5, true)]);
+    quick.film(15, (k) => [hand("Right", 0.7 - k * 0.4, 0.5, true)]);
+    expect(quick.sum("rotate")).toBeGreaterThan((0.4 / 0.76) * 5.2 * 0.86);
+  });
+});
+
+describe("turning", () => {
+  /** A hand that turns it by one radian in a second, seen so many times a second, drawn 60 times a second. */
+  const hold = (seen: number) => {
+    const w = new Turn();
+    let most = 0;
+    w.hold(true, 0);
+    for (let f = 0; f <= 60; f++) {
+      const t = f / 60;
+      if (f && f % Math.round(60 / seen) === 0) w.by(1 / seen, 0, t);
+      w.step(1 / 60, true);
+      most = Math.max(most, w.yaw - 0.6 - t);
+    }
+    return { w, most };
+  };
+  it.each([60, 30, 12])("goes exactly as far as the hand, seen %i times a second", (seen) => {
+    const { w, most } = hold(seen);
+    for (let i = 0; i < 30; i++) w.step(1 / 60, true);
+    expect(w.yaw).toBeCloseTo(1.6, 2);
+    expect(most).toBeLessThan(0.02);
+  });
+  it("swings on when it is let go in motion, the same for a slow and a quick camera", () => {
+    const far = [60, 30, 12].map((seen) => {
+      const { w } = hold(seen);
+      w.hold(false, 1.01);
+      for (let i = 0; i < 240; i++) w.step(1 / 60, true);
+      return w.yaw - 1.6;
+    });
+    for (const f of far) expect(f).toBeGreaterThan(0.15), expect(f).toBeLessThan(0.4);
+    expect(Math.max(...far) - Math.min(...far)).toBeLessThan(0.08);
+  });
+  it("stays where it is when the hand rested before letting go", () => {
+    const { w } = hold(30);
+    w.hold(false, 1.4);
+    for (let i = 0; i < 120; i++) w.step(1 / 60, true);
+    expect(w.yaw).toBeCloseTo(1.6, 2);
   });
 });
 
