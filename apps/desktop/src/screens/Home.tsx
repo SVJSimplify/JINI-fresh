@@ -5,7 +5,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
-import { ArrowDown, ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, Copy, Ellipsis, FolderClock, ListChecks, Mic, Minus, Paperclip, PanelRight, Pencil, Plus, RotateCcw, Search, Slash, Sparkles, Square, Trash2, Volume2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ListChecks, Mic, Minus, Paperclip, PanelRight, Pencil, Plus, RotateCcw, Slash, Sparkles, Square, Trash2, Volume2, X } from "lucide-react";
 import { client, type PermissionRequest } from "../api";
 import * as chats from "../chat";
 import type { Chat, Line, Live, Mode, Todo } from "../chat";
@@ -15,7 +15,6 @@ import { Brain, modelName } from "../components/Brain";
 import { useChatDialogs } from "../components/ChatDialogs";
 import { Echo, SPOUT, type EchoMood } from "../components/Echo";
 import { DropHere, FileChips, useFiles } from "../components/Files";
-import { Lamp } from "../components/Lamp";
 import { ease, when } from "../components/Page";
 import { JobCard } from "../components/Jobs";
 import { Smoke } from "../components/Smoke";
@@ -24,6 +23,7 @@ import { Dictating, VoiceBar, VoiceSetup, VoiceTrouble } from "../components/Voi
 import { useGlowIn, useSteady } from "../flow";
 import { isTauri, plain, useAct, useCoreEvent, useOnline, useRpc, useStatus } from "../hooks";
 import { isOpen, useJobs } from "../jobs";
+import { Hud } from "../hud/Hud";
 import { go } from "../nav";
 import * as voice from "../voice";
 
@@ -32,13 +32,6 @@ interface SlashCommand {
   description: string;
   source: string;
 }
-
-// Things Jini's own tools can do today.
-const STARTERS = [
-  { icon: Search, tint: "blue", title: "Compare for me", say: "Compare three good phones under 20,000 rupees" },
-  { icon: AudioLines, tint: "plum", title: "Play something", say: "Play some lo-fi beats on YouTube" },
-  { icon: FolderClock, tint: "moss", title: "Never forget", say: "Remind me every Friday at 5 to send the report" }
-];
 
 /** The panel on the right can be put away. */
 const kept = () => {
@@ -77,9 +70,20 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   }, [!!live]);
   const { start, dialogs } = useChatDialogs();
   const session = sessions.find((s) => s.id === current);
-  const calm = empty && !fresh;
+  const v = voice.useVoice();
+  const talking = v.state !== "off" && v.mode === "talk";
+  // By voice one looks at Jini, not at a list of messages. The chat is one press away.
+  const [asChat, setAsChat] = useState(false);
+  useEffect(() => {
+    if (!talking) setAsChat(false);
+  }, [talking]);
+  const hud = !fresh && (empty || (talking && !asChat));
+  const jobs = useJobs() ?? [];
+  const asked = queue.length > 0 || jobs.some((j) => j.state === "waiting" && (j.asks || j.draft));
+  const box = useTyping(current, hud && !talking);
+  const quiet = hud && !talking && !box.open && !asked && !v.error;
   return (
-    <div className={`home${empty ? " home-empty" : ""}${calm ? " home-new" : ""}${side ? " home-side" : ""}`}>
+    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${side ? " home-side" : ""}`}>
       <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
         {!empty && session && (
           <>
@@ -104,8 +108,8 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
         )}
       </header>
       <AnimatePresence mode="popLayout" initial={false}>
-        {calm ? (
-          <Hello key="hello" />
+        {hud ? (
+          <Hud key="hud" chat={chat} typing={box.open} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => setAsChat(true)} />
         ) : empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: 0.44, ease }}>
             <Hero mood={mood} hasModel={hasModel} puff={puff} />
@@ -117,10 +121,9 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
         )}
       </AnimatePresence>
       {/* One box for both: with the first message it glides from the middle of the room to its place at the bottom. */}
-      <motion.div layout="position" className="dock-slot" transition={{ type: "spring", stiffness: 320, damping: 36, mass: 0.9 }}>
+      <motion.div layout="position" className={`dock-slot${quiet ? " dock-away" : ""}`} inert={quiet} transition={{ type: "spring", stiffness: 320, damping: 36, mass: 0.9 }}>
         <Dock key={current} current={current} chat={chat} mode={mode} empty={empty} queue={queue} drop={drop} />
       </motion.div>
-      <AnimatePresence mode="popLayout" initial={false}>{calm && <Starters key="try" />}</AnimatePresence>
       {side && <Beside {...beside} />}
       {dialogs}
       <VoiceSetup onReady={(m) => window.dispatchEvent(new CustomEvent("voice-ready", { detail: m }))} />
@@ -128,39 +131,53 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   );
 }
 
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 5 ? "Still up" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : h < 22 ? "Good evening" : "Up late";
-}
-
-/** A new chat: a hello, the message box in the middle of the room, and a few things to try. */
-function Hello() {
-  const me = useRpc(() => client.call<{ callMe: string }>("profile.get"), [], ["world.changed", "changed:settings"]).data?.callMe;
-  return (
-    <motion.h1 className="hello" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} transition={{ duration: 0.6, ease }}>
-      <Lamp size={52} />
-      {me ? `${greeting()}, ${me}` : greeting() === "Still up" || greeting() === "Up late" ? `${greeting()}?` : greeting()}
-    </motion.h1>
-  );
-}
-
-function Starters() {
-  return (
-    <motion.section className="try" aria-label="Things to try" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.6, delay: 0.1, ease } }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.31, ease }}>
-      <h2>Things to try</h2>
-      <ul>
-        {STARTERS.map(({ icon: I, tint, title, say }) => (
-          <li key={say}>
-            <button onClick={() => void chats.send(say)}>
-              <span className={`tile tile-${tint}`} aria-hidden><I size={26} strokeWidth={1.5} /></span>
-              <strong>{title}</strong>
-              <small>{say}</small>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </motion.section>
-  );
+/**
+ * On the first screen the message box stays out of sight until somebody wants to write: a key, a file, words put
+ * there from elsewhere, or the button. It goes away again when it is left empty.
+ */
+function useTyping(id: string, on: boolean) {
+  const [open, setOpen] = useState(() => !!chats.draft(id) || chats.filesFor(id).length > 0);
+  const show = () => {
+    setOpen(true);
+    // The box can take the keyboard once it is no longer inert.
+    window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus(), 0);
+  };
+  useEffect(() => setOpen(!!chats.draft(id) || chats.filesFor(id).length > 0), [id]);
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open], .focus") || document.querySelector(".stage-in[hidden]")) return;
+      if (e.key === "Escape" && at.closest?.(".composer") && !chats.draft(id)) return at.blur();
+      if (e.key.length !== 1 || at.matches?.("input, textarea, [contenteditable]") || (e.key === " " && at.matches?.("button, a"))) return;
+      const el = document.querySelector<HTMLTextAreaElement>(".composer textarea");
+      const slot = el?.closest<HTMLElement>(".dock-slot");
+      if (!el || !slot) return;
+      // Right away, so the letter that was pressed lands in it.
+      slot.inert = false;
+      el.focus();
+      setOpen(true);
+    };
+    const onOut = (e: FocusEvent) => {
+      const slot = (e.target as HTMLElement).closest?.(".dock-slot");
+      if (!slot || slot.contains(e.relatedTarget as Node | null)) return;
+      // A menu of the box, or the window for choosing files, is still part of writing.
+      window.setTimeout(() => {
+        if (document.hasFocus() && !slot.contains(document.activeElement) && document.activeElement === document.body && !chats.draft(id) && !chats.filesFor(id).length) setOpen(false);
+      }, 160);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("focusout", onOut);
+    window.addEventListener("compose", show);
+    window.addEventListener("files-coming", show);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("focusout", onOut);
+      window.removeEventListener("compose", show);
+      window.removeEventListener("files-coming", show);
+    };
+  }, [id, on]);
+  return { open, show };
 }
 
 /** Before Jini can answer: no model yet, or its core is not running. */
@@ -596,7 +613,7 @@ function Composer({ chat, id, mode, tall }: { chat: Chat; id: string; mode: Mode
           aria-controls={menu.length ? "slash-menu" : undefined}
           aria-activedescendant={menu.length ? `slash-${pick}` : undefined}
           disabled={!online}
-          autoFocus={chats.hasModel() !== false}
+          autoFocus={chats.hasModel() !== false && !tall}
         />
         <div className="composer-bar">
           <DropdownMenu

@@ -33,6 +33,7 @@ export function useFiles(id: string, say: (problem: string) => void) {
     put(f);
   };
   const add = async (list: Iterable<File>) => {
+    window.dispatchEvent(new Event("files-coming"));
     for (const f of list) {
       if (now.current.length >= MOST) return say(`${MOST} files fit in one message`);
       if (f.size > MAX) {

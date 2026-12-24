@@ -11,6 +11,7 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Claude Code plugin format](https://code.claude.com/docs/en/plugins) | Plugin layout read by `plugins.ts` (plugin.json, skills, commands, agents, hooks, .mcp.json) so existing plugins work as they are | Format compatibility only, no code copied |
 | [unslop](https://heydamir.design/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | Design method behind the UI pass; its direction is recorded in `apps/desktop/src/app.css` | CC BY 4.0 |
 | [Astryx](https://github.com/facebook/astryx) (`@astryxdesign/core`) with [StyleX](https://github.com/facebook/stylex) | Desktop interface components, themed in `apps/desktop/src/theme.ts` | MIT, Copyright (c) Meta Platforms, Inc. and affiliates |
+| [three.js](https://github.com/mrdoob/three.js) | Draws the ring on the first screen (`apps/desktop/src/hud/orb.ts`) | MIT |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | Typeface for headings and answers | SIL Open Font License 1.1 |
