@@ -11,7 +11,7 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Claude Code plugin format](https://code.claude.com/docs/en/plugins) | Plugin layout read by `plugins.ts` (plugin.json, skills, commands, agents, hooks, .mcp.json) so existing plugins work as they are | Format compatibility only, no code copied |
 | [unslop](https://heydamir.design/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | Design method behind the UI pass; its direction is recorded in `apps/desktop/src/app.css` | CC BY 4.0 |
 | [Astryx](https://github.com/facebook/astryx) (`@astryxdesign/core`) with [StyleX](https://github.com/facebook/stylex) | Desktop interface components, themed in `apps/desktop/src/theme.ts` | MIT, Copyright (c) Meta Platforms, Inc. and affiliates |
-| [three.js](https://github.com/mrdoob/three.js) | Draws the ring on the first screen (`apps/desktop/src/hud/orb.ts`) | MIT |
+| [three.js](https://github.com/mrdoob/three.js) | Draws the ring on the first screen (`apps/desktop/src/hud/orb.ts`) and the workshop (`apps/desktop/src/workshop`) | MIT |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | Typeface for headings and answers | SIL Open Font License 1.1 |
@@ -19,6 +19,10 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) by NVIDIA, converted by sherpa-onnx | Speech recognition model. Downloaded when the user sets up the voice, not part of the installer | CC BY 4.0 |
 | [Supertonic 3](https://github.com/supertone-inc/supertonic) by Supertone, converted by sherpa-onnx | Speaking voice model. Downloaded when the user sets up the voice, not part of the installer | Code MIT, Copyright (c) 2025 Supertone Inc.; model under its own OpenRAIL-M licence |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Tells speech from noise. Downloaded with the voice | MIT |
+| [Zipformer keyword spotting model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models) (GigaSpeech, 3.3M) from the sherpa-onnx project | Listens for "Hey Jini". Downloaded when the user switches it on, not part of the installer | Published with sherpa-onnx (Apache-2.0); trained on GigaSpeech |
+| [MediaPipe Hands](https://github.com/google-ai-edge/mediapipe) (`@mediapipe/hands`) by Google | Finds hands in the webcam picture, on the PC | Apache-2.0 |
+| [xterm.js](https://github.com/xtermjs/xterm.js) (`@xterm/xterm`, `@xterm/headless`, `@xterm/addon-fit`) | Draws the terminal, and reads its screen for Jini | MIT |
+| [node-pty](https://github.com/microsoft/node-pty), prebuilt by [lydell](https://github.com/lydell/node-pty) (`@lydell/node-pty`) | Runs the shells in the terminal | MIT, Copyright (c) Microsoft Corporation and others |
 | [unpdf](https://github.com/unjs/unpdf), with a build of Mozilla's [PDF.js](https://github.com/mozilla/pdf.js) | Reads the text of attached PDFs (`attach.ts`) | MIT; Apache-2.0 |
 | [fflate](https://github.com/101arrowz/fflate) | Opens attached Word, Excel and PowerPoint files (`attach.ts`) | MIT |
 | [Zod](https://github.com/colinhacks/zod) | Tool argument schemas and validation | MIT |

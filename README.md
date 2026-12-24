@@ -9,7 +9,7 @@ A personal AI operator you can chat with. Jini turns plain-language goals into p
 
 New versions are fetched quietly. Restart to update appears in the menu once one is ready, and waits for work that is still running.
 
-Everyday screens are Chat, Agents, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
+Everyday screens are Chat, Agents, Workshop, Terminal, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
 
 ## What it did, step by step
 
@@ -23,9 +23,25 @@ Looking around happens at once. Commands that change something, sending, deletin
 
 Press the wave button next to the message box and talk. Jini hears soft speech, waits while you think, answers out loud while it is still writing, and stops the moment you talk over it. The microphone button next to it only writes down what you say. Bigger work goes on in the background while you keep talking.
 
-The first time you choose where that happens. **Online service:** paste a [Deepgram](https://console.deepgram.com/) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key. Nothing is downloaded, and the sound of what you say goes to that service. **On this PC:** it downloads two open models (about 612 MB), and no sound leaves your PC. What you said goes to your language model as text, like a typed message. Choose the voice and its speed in Settings.
+The first time you choose where that happens. **Online service:** paste a [Deepgram](https://console.deepgram.com/) or [ElevenLabs](https://elevenlabs.io/app/settings/api-keys) key. Nothing is downloaded, and the sound of what you say goes to that service. Or give the address of any service that speaks and listens the way OpenAI's does, your own included. **On this PC:** it downloads two open models (about 612 MB), and no sound leaves your PC. What you said goes to your language model as text, like a typed message. Choose the voice and its speed in Settings.
+
+Switch on **Hey Jini** in Settings and it listens for its name, so nothing has to be pressed. The microphone then stays open while Jini runs. A tiny model on this PC (17 MB) knows only that name, and nothing is kept or sent before you say it.
 
 In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
+
+## The workshop
+
+Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named parts, looks at a picture of the result when its language model can see, and puts right what it got wrong. Look at it as a real thing or as a hologram, turn it, take it apart, and ask for changes. Six models come with it.
+
+**Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. A sign shows while the camera is on.
+
+What is built from parts costs nothing beyond your language model. For animals, faces and other soft shapes you can connect [Tripo](https://developers.tripo3d.com/en/keys) with your own key under Models. Each one uses credits there, so Jini asks first. `.glb` files open too.
+
+## One terminal for both
+
+Terminal is a real one: PowerShell, Command Prompt or Git Bash. Jini sees what is on it, so you can ask about an error or let it type. It asks before a command that changes something.
+
+In Settings you can name folders of single projects where Jini, Claude Code and Codex may change files and run commands without asking. Publishing, deleting a lot and anything that reaches outside the folder is still asked about.
 
 ## Live control
 
@@ -98,12 +114,15 @@ Implemented:
 - Phone pairing: QR pairing, X25519 key exchange, end-to-end encrypted frames; the desktop itself acts as the relay room on a local port that is exposed through a Cloudflare quick tunnel (no account or login)
 - UI extensions: generated sandboxed tabs with versioning and rollback
 - Desktop app on Astryx (Meta's open-source design system) with its own theme in `apps/desktop/src/theme.ts`; fonts are bundled locally
+- Workshop: 3D models from parts (`workshop.ts`, drawn in `apps/desktop/src/workshop`), hand control through MediaPipe, Tripo as an extra (`sculpt.ts`)
+- Shared terminals (`shells.ts`), trusted folders (`trust.ts`), editing and searching files, sound, clipboard and looking at pictures
 - Reminders and schedules: once, every N minutes, daily, or on chosen weekdays, shown in the app and as system notifications
 - Desktop self-update: checks GitHub Releases on startup and offers a signed installer in the HUD
 - Android app: HUD, Agents, Tasks, Visual, Settings, relay pairing with encrypted transport
 - CI for core, extension, desktop web, Windows installer and Android
 
 Not verified:
+- Hand control was tried with a drawn hand in front of a pretend camera, Hey Jini with recorded voices, Tripo and the voice services with stand-ins. Not yet with a real webcam, microphone or account
 - Android has not been exercised on a real device from CI; it is compiled and unit-tested only. App control is tested in CI on Windows against Notepad, a form, a browser page and a picture-only window
 - Android release signing and store distribution
 
