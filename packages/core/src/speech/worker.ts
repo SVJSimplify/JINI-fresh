@@ -8,6 +8,8 @@ import { Turn, level, tidy, type Heard } from './turn.js';
  */
 export type ToWorker =
   | { t: 'load'; ears?: string; vad?: string; mouth?: string; threads: number }
+  /** Only wait for the name. */
+  | { t: 'spot'; dir: string }
   | { t: 'listen'; mode: 'dictate' | 'talk' }
   | { t: 'pcm'; pcm: Uint8Array }
   | { t: 'commit' }
@@ -21,6 +23,7 @@ export type FromWorker =
   | { t: 'ready'; ears: boolean; mouth: boolean; rate: number }
   | { t: 'level'; v: number; speech: boolean }
   | { t: 'started' }
+  | { t: 'woke' }
   | { t: 'partial'; text: string }
   | { t: 'final'; text: string; ms: number }
   | { t: 'audio'; id: number; pcm: Uint8Array; rate: number }
@@ -32,6 +35,17 @@ interface Sherpa {
   OfflineRecognizer: { createAsync(c: unknown): Promise<Recognizer> };
   OfflineTts: { createAsync(c: unknown): Promise<Tts> };
   GenerationConfig: new (o: unknown) => unknown;
+  KeywordSpotter: new (o: unknown) => Spotter;
+}
+interface SpotStream {
+  acceptWaveform(o: { samples: Float32Array; sampleRate: number }): void;
+}
+interface Spotter {
+  createStream(): SpotStream;
+  isReady(s: SpotStream): boolean;
+  decode(s: SpotStream): void;
+  getResult(s: SpotStream): { keyword: string };
+  reset(s: SpotStream): void;
 }
 interface Recognizer {
   createStream(): { acceptWaveform(o: { samples: Float32Array; sampleRate: number }): void };
@@ -108,7 +122,38 @@ function listen(mode: 'dictate' | 'talk'): void {
   });
 }
 
+let spotter: { on: Spotter; stream: SpotStream } | undefined;
+function spot(dir: string): void {
+  sherpa ??= createRequire(import.meta.url)('sherpa-onnx-node') as Sherpa;
+  const part = (n: string) => join(dir, `${n}-epoch-12-avg-2-chunk-16-left-64.int8.onnx`);
+  const on = new sherpa.KeywordSpotter({
+    featConfig: { sampleRate: RATE, featureDim: 80 },
+    modelConfig: { transducer: { encoder: part('encoder'), decoder: part('decoder'), joiner: part('joiner') }, tokens: join(dir, 'tokens.txt'), numThreads: 1, provider: 'cpu' },
+    keywordsFile: join(dir, 'jini.txt'),
+    maxActivePaths: 4,
+    numTrailingBlanks: 1,
+    keywordsScore: 1,
+    keywordsThreshold: 0.23
+  });
+  spotter = { on, stream: on.createStream() };
+}
+function waitForName(raw: Uint8Array): void {
+  const n = raw.byteLength >> 1;
+  const view = new DataView(raw.buffer, raw.byteOffset, n * 2);
+  const samples = new Float32Array(n);
+  for (let i = 0; i < n; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+  const { on, stream } = spotter!;
+  stream.acceptWaveform({ samples, sampleRate: RATE });
+  while (on.isReady(stream)) {
+    on.decode(stream);
+    if (!on.getResult(stream).keyword) continue;
+    on.reset(stream);
+    send({ t: 'woke' });
+  }
+}
+
 function pcm(raw: Uint8Array): void {
+  if (spotter) return waitForName(raw);
   if (!turn || !vad) return;
   const n = raw.byteLength >> 1;
   const view = new DataView(raw.buffer, raw.byteOffset, n * 2);
@@ -161,6 +206,7 @@ async function speak(): Promise<void> {
 process.on('message', (m: ToWorker) => {
   try {
     if (m.t === 'load') void load(m).catch((e: Error) => send({ t: 'error', message: e.message }));
+    else if (m.t === 'spot') spot(m.dir);
     else if (m.t === 'listen') listen(m.mode);
     else if (m.t === 'pcm') pcm(m.pcm);
     else if (m.t === 'commit') turn?.commit();

@@ -151,6 +151,24 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     jini.talk.stop();
     mic = undefined;
   };
+  // The window whose microphone waits for "Hey Jini". The last half second is kept, so that what was said in one
+  // breath with the name is not lost. It never leaves this process unless the name was heard.
+  let waiting: WebSocket | undefined;
+  let recent: Buffer[] = [];
+  jini.onWoke = () => {
+    if (!waiting || jini.talk.on()) return;
+    const ready = jini.speech.installed();
+    send(waiting, { event: { type: 'voice.woke', ready } });
+    if (!ready) return;
+    mic = waiting;
+    void jini.talk.start('talk', jini.currentSession().id, { before: recent.splice(0) }).catch((e: Error) => mic && send(mic, { event: { type: 'voice.error', message: e.message } }));
+  };
+  const waitOff = (ws?: WebSocket) => {
+    if (ws && ws !== waiting) return;
+    waiting = undefined;
+    recent = [];
+    jini.wake.rest();
+  };
 
   const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone', ws?: WebSocket) => Promise<unknown> | unknown> = {
     handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined, files: Array.isArray(p.files) ? p.files.map(String) : undefined }),
@@ -177,7 +195,15 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'commands.stop': (p) => jini.terminal.kill(need(p.id, 'id')),
     'live.stop': () => (jini.liveStop(), true),
     // Jini's own ears and voice.
-    'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle(), cloud: jini.speech.state() }),
+    'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle(), cloud: jini.speech.state(), wake: jini.wake.status() }),
+    'voice.wake': (p) => jini.wake.turn(p.on === true),
+    'voice.wait': (p, from, ws) => {
+      if (from === 'phone' || !ws) throw new Error('The microphone of the PC is used on the PC.');
+      if (p.on !== true) return waitOff(ws), false;
+      if (!jini.wake.status().on || !jini.wake.listen()) return false;
+      waiting = ws;
+      return true;
+    },
     // A service on the internet instead of the models on this PC. Keys only travel inwards.
     'voice.connect': (p) => jini.speech.connect(p.service, String(p.key ?? ''), p.custom),
     'voice.here': () => jini.speech.useHere(),
@@ -504,7 +530,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     ws.on('error', () => ws.terminate());
     ws.on('message', async (raw, binary) => {
       // Sound from the microphone.
-      if (binary) return void (authed && ws === mic && jini.talk.pcm(raw as Buffer));
+      if (binary) {
+        if (!authed) return;
+        if (ws === mic && jini.talk.on()) return jini.talk.pcm(raw as Buffer);
+        if (ws !== waiting) return;
+        recent = [...recent.slice(-14), Buffer.from(raw as Buffer)];
+        return jini.wake.pcm(raw as Buffer);
+      }
       let msg: Rpc;
       try {
         msg = JSON.parse(raw.toString()) as Rpc;
@@ -540,6 +572,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       clearTimeout(authTimer);
       clients.delete(ws);
       micOff(ws);
+      waitOff(ws);
       jini.browser.handleClose(ws);
     });
   });

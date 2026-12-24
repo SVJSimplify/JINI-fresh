@@ -40,6 +40,7 @@ export interface SpeechStatus {
   /** On this PC, or with a service on the internet, which then has a name. */
   where?: 'here' | 'cloud';
   service?: string;
+  wake?: import('./wake.js').WakeStatus;
 }
 
 export interface SpeechDeps {
@@ -255,7 +256,7 @@ async function sha(file: string): Promise<string> {
 }
 
 /** Not every Windows has a tar that knows this format, so Jini's own helper goes first. */
-function unpack(file: string, into: string, signal: AbortSignal, helper: string | undefined, say: (part: number) => void): Promise<void> {
+export function unpack(file: string, into: string, signal: AbortSignal, helper: string | undefined, say: (part: number) => void): Promise<void> {
   const own = helper && existsSync(helper);
   return new Promise((ok, no) => {
     const c = spawn(own ? helper : 'tar', own ? ['--unpack', file, into] : ['-xjf', file, '-C', into], { windowsHide: true, signal, stdio: ['ignore', 'pipe', 'pipe'] });

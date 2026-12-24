@@ -15,10 +15,12 @@ export interface TalkDeps {
   busy?(on: boolean): void;
   /** A yes or no to an open question. Undefined when there is none. */
   answer(text: string): 'yes' | 'no' | 'on screen' | 'which' | undefined;
-  emit(e: { type: 'voice.state'; state: TalkState; mode?: Mode } | { type: 'voice.heard'; text: string; final: boolean } | { type: 'voice.level'; v: number } | { type: 'voice.hush' } | { type: 'voice.duck'; on: boolean } | { type: 'voice.error'; message: string } | { type: 'voice.saying'; id: number; text: string }): void;
+  emit(e: { type: 'voice.state'; state: TalkState; mode?: Mode } | { type: 'voice.heard'; text: string; final: boolean } | { type: 'voice.level'; v: number } | { type: 'voice.hush' } | { type: 'voice.duck'; on: boolean } | { type: 'voice.error'; message: string } | { type: 'voice.woke'; ready: boolean } | { type: 'voice.saying'; id: number; text: string }): void;
   play(id: number, pcm: Uint8Array, rate: number): void;
   voice(): { sid: number; speed: number };
   fillerMs?: number;
+  /** Called by its name, it goes back to waiting after this long without a word. */
+  quietMs?: number;
 }
 export type Mode = 'dictate' | 'talk';
 export type TalkState = 'off' | 'waking' | 'listening' | 'hearing' | 'thinking' | 'speaking';
@@ -29,6 +31,7 @@ export const SPOKEN_NOTE =
 const STOP = /^(?:(?:jini|hey|ok|okay|no|please)[, ]*)*(?:stop|stop it|stop talking|be quiet|quiet|shut up|cancel|cancel that|never ?mind|enough|wait|hold on)[.! ]*$/i;
 /** Said in the middle of work, this changes the work instead of adding to it. */
 const TURNS_ROUND = /^(?:no\b|not\b|wait\b|stop\b|actually\b|instead\b|sorry\b|i meant\b|i mean\b|forget\b)/i;
+const NAME_ONLY = /^(?:(?:hey|hi|hello|ok|okay|yo)[, ]+)?jini[.!?, ]*$/i;
 /** Longer answers stay in the chat. */
 const MOST = 900;
 const FILLERS = ['One moment.', 'Let me have a look.', 'On it.'];
@@ -116,6 +119,8 @@ export class Talk {
   private asked = false;
   private goal = '';
   private early: Uint8Array[] = [];
+  private called = false;
+  private quiet?: NodeJS.Timeout;
 
   constructor(private readonly d: TalkDeps) {}
 
@@ -129,10 +134,12 @@ export class Talk {
     return this.session;
   }
 
-  async start(mode: Mode, sessionId = ''): Promise<void> {
+  /** `called`: by its name. `before` is what was said right after it, while it was still waking up. */
+  async start(mode: Mode, sessionId = '', called?: { before: Uint8Array[] }): Promise<void> {
     this.mode = mode;
     this.session = sessionId;
-    this.early = [];
+    this.called = !!called;
+    this.early = [...(called?.before ?? [])];
     this.set('waking');
     try {
       await this.d.speech.wake();
@@ -151,6 +158,7 @@ export class Talk {
   stop(): void {
     this.hush();
     clearTimeout(this.filler);
+    clearTimeout(this.quiet);
     this.d.speech.post({ t: 'deaf' });
     this.d.speech.use(false);
     this.playing = false;
@@ -218,6 +226,11 @@ export class Talk {
     if (this.ducked) this.d.emit({ type: 'voice.duck', on: (this.ducked = false) });
     if (this.mode === 'dictate') return this.set('listening');
     if (!text) return this.set(this.playing ? 'speaking' : this.open ? 'thinking' : 'listening');
+    // Only its name: it is listening.
+    if (NAME_ONLY.test(text)) {
+      this.say('Yes?');
+      return this.set(this.open ? 'thinking' : 'listening');
+    }
     const yes = this.d.answer(text);
     if (yes) {
       this.asked = false;
@@ -327,6 +340,9 @@ export class Talk {
 
   private set(state: TalkState): void {
     if (state === this.state) return;
+    clearTimeout(this.quiet);
+    // Nobody pressed a button to begin, so nobody has to press one to end.
+    if (this.called && state === 'listening') this.quiet = setTimeout(() => this.state === 'listening' && !this.playing && !this.made.size && this.stop(), this.d.quietMs ?? 9000);
     if (state === 'hearing' || this.state === 'hearing') this.d.busy?.(state === 'hearing');
     this.state = state;
     this.d.emit({ type: 'voice.state', state, mode: this.mode });

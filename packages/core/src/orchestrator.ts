@@ -53,6 +53,7 @@ import { ModelGate } from './gate.js';
 import { goesOn, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
 import { VoiceBox } from './speech/box.js';
+import { Wake } from './speech/wake.js';
 import { Talk, type TalkDeps } from './speech/talk.js';
 import { spoken } from './voice.js';
 import { corrects, Experience, preferenceIn, preferenceText, PREFERS, record, repeats, sameScope } from './experience.js';
@@ -248,6 +249,9 @@ export class Jini extends EventEmitter {
   /** Commands on this PC. */
   readonly terminal: Terminal;
   readonly speech: VoiceBox;
+  readonly wake: Wake;
+  /** Set by whoever holds the microphone. */
+  onWoke?: () => void;
   private readonly outputs: ToolOutputStore;
   /** Terminals the user and Jini share. */
   readonly shells: Shells;
@@ -401,6 +405,15 @@ export class Jini extends EventEmitter {
       this.fileMade(n.path, sid, actor);
     } });
     this.speech = new VoiceBox({ store: this.store, onSwitch: () => this.talk.on() && this.talk.stop(), dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, helper: defaultFreefallExe(this.env), onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => this.talk.heard(m) });
+    this.wake = new Wake({
+      dataDir: this.dataDir,
+      worker: this.env.JINI_SPEECH_WORKER,
+      helper: defaultFreefallExe(this.env),
+      isOn: () => this.store.getSetting<boolean>('voice.wake') === true,
+      setOn: (on) => this.store.setSetting('voice.wake', on),
+      onStatus: () => this.emitEvent({ type: 'voice.status', status: { ...this.speech.status(), wake: this.wake.status() } }),
+      heard: () => this.onWoke?.()
+    });
     this.talk = new Talk({
       speech: this.speech,
       handle: (text, sessionId, note) => {
@@ -972,6 +985,7 @@ export class Jini extends EventEmitter {
     this.terminal.stopAll();
     this.shells.closeAll();
     this.speech.close();
+    this.wake.rest();
     this.own.close();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
