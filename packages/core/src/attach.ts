@@ -88,7 +88,8 @@ export class Attachments {
   }
 }
 
-async function wordsIn(ext: string, data: Uint8Array): Promise<string> {
+/** The words in a file, whatever kind it is. Empty when there are none. */
+export async function wordsIn(ext: string, data: Uint8Array): Promise<string> {
   if (ext === '.pdf') {
     const { extractText, getDocumentProxy } = await import('unpdf');
     const { text } = await extractText(await getDocumentProxy(new Uint8Array(data)), { mergePages: false });

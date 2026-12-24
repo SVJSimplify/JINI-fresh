@@ -107,7 +107,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     // Answered, timed out or withdrawn: it can no longer be answered.
     if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
-    pairing?.broadcast({ event: e });
+    // What stands in a terminal of the PC stays on the PC.
+    if (!e.type.startsWith('shell')) pairing?.broadcast({ event: e });
   });
 
   const bridgePort = (): number => {
@@ -178,7 +179,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     // Jini's own ears and voice.
     'voice.status': () => ({ ...jini.speech.status(), style: jini.voiceStyle(), cloud: jini.speech.state() }),
     // A service on the internet instead of the models on this PC. Keys only travel inwards.
-    'voice.connect': (p) => jini.speech.connect(p.service, String(p.key ?? '')),
+    'voice.connect': (p) => jini.speech.connect(p.service, String(p.key ?? ''), p.custom),
     'voice.here': () => jini.speech.useHere(),
     'voice.forgetKey': (p) => jini.speech.forget(p.service),
     'voice.choose': (p) => jini.speech.choose(p),
@@ -303,8 +304,19 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     // Which programs may be started is decided at the PC: phones are not on the list of methods below.
     'coders.add': (p) => jini.addCoder(need(p.name, 'name'), need(p.line, 'line')),
     'coders.remove': (p) => jini.removeCoder(need(p.id, 'id')),
+    // Terminals the user shares with Jini. On the PC only.
+    'shells.list': () => jini.shells.list(),
+    'shells.open': (p) => jini.shells.open({ folder: typeof p.folder === 'string' ? p.folder : undefined, shell: p.shell === 'cmd' || p.shell === 'bash' || p.shell === 'powershell' ? p.shell : undefined, by: 'you', cols: Number(p.cols), rows: Number(p.rows) }),
+    'shells.past': (p) => jini.shells.past(need(p.id, 'id')),
+    'shells.write': (p) => jini.shells.write(need(p.id, 'id'), String(p.data ?? '')),
+    'shells.size': (p) => (jini.shells.resize(need(p.id, 'id'), Number(p.cols), Number(p.rows)), true),
+    'shells.name': (p) => (jini.shells.rename(need(p.id, 'id'), need(p.name, 'name')), true),
+    'shells.close': (p) => jini.shells.close(need(p.id, 'id')),
+    'trust.list': () => jini.trust.folders(),
+    'trust.add': (p) => jini.trust.add(need(p.folder, 'folder')),
+    'trust.remove': (p) => jini.trust.remove(need(p.folder, 'folder')),
     'agents.board': () => jini.board(),
-    'agents.give': (p) => jini.giveWork(need(p.who, 'who'), need(p.task, 'task'), typeof p.folder === 'string' ? p.folder : undefined),
+    'agents.give': (p) => jini.giveWork(need(p.who, 'who'), need(p.task, 'task'), typeof p.folder === 'string' ? p.folder : undefined, p.again === true),
     'agents.outside': (p) => {
       if (typeof p.on === 'boolean') jini.store.setSetting('agents.outside', p.on);
       return { on: jini.store.getSetting<boolean>('agents.outside') !== false };

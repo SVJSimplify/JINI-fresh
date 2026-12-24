@@ -83,12 +83,17 @@ jobs:
           # Jini's ears and voice: the engine as a native module, next to the process that uses it.
           Copy-Item packages/core/dist-bundle/speech-worker.mjs "$res/speech-worker.mjs"
           foreach ($m in 'sherpa-onnx-node', 'sherpa-onnx-win-x64') { Copy-Item "node_modules/$m" "$res/node_modules/$m" -Recurse -Force }
+          # The terminals the user and Jini share.
+          New-Item -ItemType Directory -Force "$res/node_modules/@lydell" | Out-Null
+          foreach ($m in 'node-pty', 'node-pty-win32-x64') { Copy-Item "node_modules/@lydell/$m" "$res/node_modules/@lydell/$m" -Recurse -Force }
           Copy-Item apps/browser-extension "$res/browser-extension" -Recurse -Force
           if (-not (Test-Path "$res/browser-extension/manifest.json")) { throw 'browser extension not staged' }
           & "$res/node.exe" --version
           Push-Location $res
           & ./node.exe -e "const s=require('sherpa-onnx-node'); if(!s.OfflineRecognizer||!s.Vad) process.exit(1); console.log('speech engine loads')"
           if ($LASTEXITCODE -ne 0) { throw 'the speech engine does not load' }
+          & ./node.exe -e "const p=require('@lydell/node-pty').spawn('powershell.exe',['-NoLogo','-NoProfile'],{cols:100,rows:30}); let o=''; p.onData(d=>{o+=d; if(/jini-42/.test(o)){console.log('terminal works'); p.kill(); process.exit(0)}}); setTimeout(()=>p.write('echo (\u0022jini-\u0022 + (40+2))\r'),2500); setTimeout(()=>{console.log(o.slice(-800)); process.exit(1)},25000)"
+          if ($LASTEXITCODE -ne 0) { throw 'the terminal does not work' }
           Pop-Location
       - uses: actions/setup-python@v5
         with:
@@ -115,6 +120,9 @@ jobs:
           npm run build -w @jini/core
           $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\resources\freefall\freefall-control.exe"
           node packages/core/test/windows/apps.mjs
+      - name: Terminal, sound, clipboard and a picture of the screen, on real Windows
+        shell: pwsh
+        run: node packages/core/test/windows/hands.mjs
       - name: Fetch pinned cloudflared and verify checksum
         shell: pwsh
         env:

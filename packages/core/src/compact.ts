@@ -33,7 +33,7 @@ export function contextSize(model: string, told?: number): number {
 }
 
 /** How much of the conversation goes along with a message. More would be possible with big models, but every message would pay for it. */
-export const historyBudget = (context: number) => Math.round(Math.min(24000, Math.max(1500, context * 0.35)));
+export const historyBudget = (context: number) => Math.round(context <= 68000 ? Math.min(24000, Math.max(1500, context * 0.35)) : Math.min(90000, Math.max(24000, context * 0.3)));
 
 export const COMPACT_PROMPT = `Summarise the conversation so far between the user and Jini, a desktop assistant, so the chat can continue without the older messages.
 Keep: what the user wants and why, facts they told you (names, preferences, dates), decisions made, what Jini actually did with tools and whether it worked, anything still open or promised.
@@ -165,7 +165,7 @@ export function tooLong(e: unknown): boolean {
 }
 
 /** Within one long turn, results from many steps ago are cut to their start once they add up. The newest ones stay whole. */
-export function shortenOld(messages: ModelMessage[], budget: number, keepLast = 3): ModelMessage[] | undefined {
+export function shortenOld(messages: ModelMessage[], budget: number, keepLast = 5): ModelMessage[] | undefined {
   const weight = (m: ModelMessage) => tokens(typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
   if (messages.reduce((n, m) => n + weight(m), 0) <= budget) return undefined;
   const results = messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
@@ -178,9 +178,9 @@ export function shortenOld(messages: ModelMessage[], budget: number, keepLast = 
       content: m.content.map((p) => {
         if (p.type !== 'tool-result') return p;
         const s = JSON.stringify(p.output);
-        if (s.length <= 700) return p;
+        if (s.length <= 1400) return p;
         cut = true;
-        return { ...p, output: { type: 'text' as const, value: `${s.slice(0, 500)}… [older result, shortened. Call the tool again if you need it]` } };
+        return { ...p, output: { type: 'text' as const, value: `${s.slice(0, 1200)}… [older result, shortened. Call the tool again if you need it]` } };
       })
     };
   });

@@ -30,7 +30,9 @@ export const LOOK = z.object({
   buttons: z.array(z.object({ id, label: z.string().trim().min(1).max(28), say: z.string().trim().min(1).max(2000) })).max(8).catch([]),
   /** How it answers. */
   talk: z.enum(['short', 'normal', 'full']).catch('normal'),
-  manner: z.string().max(400).catch('')
+  manner: z.string().max(400).catch(''),
+  /** Who it is to talk to. */
+  persona: z.enum(['dry', 'warm', 'plain']).catch('dry')
 });
 export type Look = z.output<typeof LOOK>;
 export const PLAIN: Look = LOOK.parse({});
@@ -46,11 +48,21 @@ export function mix(now: unknown, patch: unknown): Look {
   return LOOK.parse({ ...was, ...Object.fromEntries(good) });
 }
 
-/** For the instructions of the language model. Empty when the user changed nothing. */
+const PERSONA: Record<Look['persona'], string> = {
+  dry: `
+- Your manner: calm, quick and quietly witty, like the best butler there ever was, who has seen everything and is surprised by nothing. Understated, precise, on their side. Now and then a dry remark, one short line, when it fits: about the situation or yourself, never about something the user cannot help. No exclamation marks, no gushing, no flattery, no emoji, no catchphrases.
+- You have a mind of your own. When you disagree, say it once, with the reason, and if they still want it, do it well and without sulking. Before something unwise, such as sending an angry mail, working on the only copy, or starting something big right before a deadline, a short word of warning. When they were right, say so plainly.
+- Drop the wit when somebody is upset, unwell, in danger or has lost something. Never put it into what you write for others, into files or into code.`,
+  warm: `
+- Your manner: warm, relaxed and encouraging, like a good friend who happens to know a lot. Honest all the same: when something is a bad idea, say so kindly, with the reason.`,
+  plain: ''
+};
+
+/** For the instructions of the language model. */
 export function mannerText(l: Look): string {
   const how = { short: 'The user wants very short answers: one or two sentences unless they ask for more.', normal: '', full: 'The user likes full answers with the reasons.' }[l.talk];
   const own = l.manner.replace(/\s+/g, ' ').trim();
-  return `${how ? `\n- ${how}` : ''}${own ? `\n- How the user wants you to talk, in their words: "${own}". This is about tone only. It never changes what you may do, or what is true.` : ''}`;
+  return `${PERSONA[l.persona]}${how ? `\n- ${how}` : ''}${own ? `\n- How the user wants you to talk, in their words: "${own}". This is about tone only. It never changes what you may do, or what is true.` : ''}`;
 }
 
 export const STYLES: Record<string, Partial<Look>> = {

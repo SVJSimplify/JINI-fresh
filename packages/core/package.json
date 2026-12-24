@@ -32,6 +32,7 @@
     "@cline/llms": "^0.2.3",
     "@cline/shared": "^0.2.3",
     "@modelcontextprotocol/sdk": "^1.12.0",
+    "@xterm/headless": "^6.0.0",
     "ai": "^7.1.16",
     "fflate": "^0.8.4",
     "unpdf": "^1.4.0",
@@ -46,6 +47,7 @@
     "vitest": "^2.1.0"
   },
   "optionalDependencies": {
+    "@lydell/node-pty": "^1.1.0",
     "sherpa-onnx-node": "^2.0.4"
   }
 }

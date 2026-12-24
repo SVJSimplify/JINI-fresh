@@ -67,7 +67,7 @@ export function mayNeedPlan(text: string): boolean {
   return words >= 30 && verbs >= 2;
 }
 
-const PROMPT = `You break a request into a short plan for a personal assistant that runs on the user's computer. The assistant can search and read the web, open and use apps, play videos, set reminders, remember things, and give work to others.
+const PROMPT = `You break a request into a short plan for a personal assistant that runs on the user's computer. The assistant can search and read the web, open and use apps, run commands, use a terminal, read, search and change files, look at the screen, play videos, set reminders, remember things, build 3D models, and give work to others.
 
 Answer with one JSON object and nothing else:
 {"simple": false, "goal": "what the user wants, one plain sentence", "steps": [{"do": "one clear action with a result", "who": "Jini", "why": "", "after": []}], "check": "how to see that the goal is met"}
@@ -92,6 +92,8 @@ export interface PlanContext {
   /** Jobs that already run, so a remark about one is not taken for a new job. */
   running?: string;
   signal?: AbortSignal;
+  /** Part of a plan that is already under way, where a single step can be all that is missing. */
+  rest?: boolean;
 }
 
 export async function makePlan(model: LanguageModel, request: string, c: PlanContext): Promise<Draft | null> {
@@ -99,20 +101,20 @@ export async function makePlan(model: LanguageModel, request: string, c: PlanCon
     generateText({
       model,
       system: PROMPT,
-      prompt: `Workers:\n- Jini: does everything the others are not better at\n${c.workers.map((w) => `- ${w.name}: ${w.job}`).join('\n')}\n${c.now ? `\nNow: ${c.now}` : ''}${c.notes ? `\n${c.notes.trim()}` : ''}${c.running ? `\n\nAlready under way:\n${c.running}\nIf the request only changes, answers or asks about one of these, answer {"simple": true}.` : ''}\n\nRequest:\n${request.slice(0, 4000)}${extra}`,
+      prompt: `Workers:\n- Jini: does everything the others are not better at\n${c.workers.map((w) => `- ${w.name}: ${w.job}`).join('\n')}\n${c.now ? `\nNow: ${c.now}` : ''}${c.notes ? `\n${c.notes.trim()}` : ''}${c.running ? `\n\nAlready under way:\n${c.running}\nIf the request only changes, answers or asks about one of these, answer {"simple": true}.` : ''}\n\nRequest:\n${request.slice(0, 14000)}${extra}`,
       abortSignal: AbortSignal.any([AbortSignal.timeout(130000), ...(c.signal ? [c.signal] : [])]),
       maxRetries: 1
     });
-  const first = readPlan((await ask('')).text, request, c.workers);
+  const first = readPlan((await ask('')).text, request, c.workers, c.rest);
   if (first !== 'broken') return first;
-  const second = readPlan((await ask('\n\nAnswer with the JSON object only.')).text, request, c.workers);
+  const second = readPlan((await ask('\n\nAnswer with the JSON object only.')).text, request, c.workers, c.rest);
   return second === 'broken' ? null : second;
 }
 
 const say = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().replace(/^\d+[.)]\s*/, '').slice(0, n) : '');
 
 /** Turns what the model wrote into a plan that can be carried out, or null for a simple request. */
-export function readPlan(text: string, request: string, workers: Worker[]): Draft | null | 'broken' {
+export function readPlan(text: string, request: string, workers: Worker[], rest = false): Draft | null | 'broken' {
   const j = firstJsonObject(text);
   if (!j) return 'broken';
   if (j.simple === true) return null;
@@ -135,7 +137,7 @@ export function readPlan(text: string, request: string, workers: Worker[]): Draf
     at.set(i + 1, id);
   });
   // One step that repeats the request is not a plan.
-  if (steps.length < 2) return null;
+  if (steps.length < (rest ? 1 : 2)) return null;
   const keep = steps.slice(0, 7);
   const ids = new Set(keep.map((s) => s.id));
   for (const s of keep) s.needs = s.needs.filter((n) => ids.has(n));
@@ -167,7 +169,7 @@ export async function replan(model: LanguageModel, plan: { goal: string; request
   const done = plan.steps.filter((s) => s.state === 'done' && !s.check);
   const told = done.map((s) => `- ${s.text}: ${(s.result ?? '').replace(/\s+/g, ' ').slice(0, 500)}`).join('\n') || '- nothing yet';
   const left = plan.steps.filter((s) => s.state !== 'done' && !s.check).map((s) => `- ${s.text}${s.state === 'failed' ? ` (did not work: ${(s.result ?? '').slice(0, 200)})` : ''}`).join('\n');
-  const draft = await makePlan(model, `${plan.request}\n\nThis is already under way.\nDone:\n${told}\nNot done:\n${left}\n${why}\nPlan only what is still to do, as steps. One step is fine. Never answer "simple".`, c).catch(() => null);
+  const draft = await makePlan(model, `${plan.request}\n\nThis is already under way.\nDone:\n${told}\nNot done:\n${left}\n${why}\nPlan only what is still to do, as steps. One step is fine. Never answer "simple".`, { ...c, rest: true }).catch(() => null);
   if (!draft) return null;
   const n = done.length;
   const id = (x: string) => (x === 'check' ? x : `r${plan.steps.length}-${x}`);

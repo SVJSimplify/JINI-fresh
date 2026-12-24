@@ -146,6 +146,20 @@ const CAREFUL: [RegExp, string][] = [
   [/\.ssh\b|\bcmdkey\b|\bvaultcmd\b|\blogin data\b|\bcookies\b|\.aws\b|\.credentials|\bcredential|\bpasswords?\b|\bsecrets?\b|\bid_rsa\b|\bmimikatz\b|\blsass\b|\bprotecteddata\b|\bapi[_-]?key|\btoken\b|\.env\b/i, 'it touches passwords or keys']
 ];
 export const carefulWhy = (command: string): string | undefined => CAREFUL.find(([re]) => re.test(command))?.[1];
+/** Goes out to other people or the internet, deletes, or throws work away. A folder being trusted does not cover these. */
+const REACHES =
+  /\bgit\b[^|;&\n]*\s(push|clean|filter-branch|reflog)\b|\bgit\b[^|;&\n]*\s(reset\s+--hard|checkout\s+(--\s|\.)|restore\b|branch\s+-D|remote\s+(add|set-url))|\b(npm|pnpm|yarn|bun|cargo|twine|gem|dotnet\s+nuget)\s+(publish|unpublish|deprecate|owner|upload|push)\b|\bgh\s+(?!(auth\s+status|\w+\s+(list|view|status|diff|checks))\b)|\b(vercel|netlify|firebase|wrangler|fly|flyctl|heroku|supabase|terraform|kubectl|helm|aws|az|gcloud|docker\s+push|eas)\b|\bdeploy\b|\b(ssh|scp|sftp|rsync|ftp|telnet|nc|ncat)\b|\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n]*\s-{1,2}(x|d|f|t|request|data\S*|form|upload-file|method|body|infile|post-\S+)\b|\b(rm|ri|del|erase|rd|rmdir|remove-item|unlink|shred|truncate|clear-content)\b|\s-delete\b|\b(drop|truncate)\s+(table|database|schema)\b|\b(shutdown|restart-computer|stop-computer|taskkill|stop-process|pkill|killall|kill)\b|\b(winget|choco|scoop|apt|apt-get|brew|msiexec)\b|\b(npm|pnpm|yarn|pip3?)\b[^|;&\n]*\s(-g|--global|--user)\b/i;
+/** In a trusted folder a command goes ahead when all of it stays in there. */
+export function staysHere(command: string, folder: string, covers: (path: string) => boolean): boolean {
+  if (carefulWhy(command) || refused(command) || REACHES.test(command)) return false;
+  // Every full path, and everything that climbs out of the folder, has to be in a trusted one too.
+  const paths = command.match(/(?:^|[\s"'=:(])((?:[a-z]:[\\/]|\/(?![/\s])|~|\.\.[\\/]?|\\\\)[^\s"'|;&<>()]*)/gi) ?? [];
+  return paths.every((m) => {
+    const p = m.replace(/^[\s"'=:(]+/, '');
+    if (/^\/dev\/(null|stdout|stderr)$|^\/[a-z?]{1,3}$/i.test(p)) return true;
+    return covers(resolve(folder, p.replace(/^~/, homedir())));
+  });
+}
 export const refused = (command: string): boolean => NEVER.test(command);
 
 /** Programs whose first word says what they do. */
@@ -177,7 +191,7 @@ export function commandScopes(said: string, shell: Shell = 'powershell'): Scope[
 // ------------------------------------------------------------------ running
 
 const KEEP = 400000;
-const TO_MODEL = 12000;
+const TO_MODEL = 18000;
 const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|\r(?!\n)/g;
 
 export interface Command {
@@ -225,6 +239,8 @@ export interface TerminalDeps {
   env: NodeJS.ProcessEnv;
   broker: Pick<PermissionBroker, 'request'>;
   platform?: NodeJS.Platform;
+  /** Folders the user lets Jini work in without asking. */
+  trusted?(folder: string): boolean;
   /** New output, for whoever is watching. */
   onOutput?(callId: string | undefined, sessionId: string | undefined, text: string): void;
   onChange?(): void;
@@ -374,7 +390,7 @@ export class Terminal {
           if (!onlyShows(command, shell)) {
             const care = carefulWhy(command);
             const risk: RiskLevel = care ? 'critical' : 'controlled';
-            const d = await this.d.broker.request(
+            const d = !care && this.d.trusted?.(folder) && staysHere(command, folder, this.d.trusted) ? { approved: true, reason: '' } : await this.d.broker.request(
               { type: 'run_command', description: `Run this command${a.why ? `: ${a.why.replace(/[{}]/g, '')}` : ''}\n${safe(command.slice(0, 1500))}\nIn ${folder}${care ? `\nI ask about this one every time because ${care}.` : ''}`, params: { command, folder }, scopes: care ? false : commandScopes(command, shell) },
               ctx.actor,
               risk,

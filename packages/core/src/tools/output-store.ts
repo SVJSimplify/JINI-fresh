@@ -5,6 +5,8 @@ import { defineTool, notPossible, ok, type ToolDef } from './types.js';
 
 /** Outputs larger than this are stored and replaced by a short reference. */
 export const OFFLOAD_THRESHOLD = 4000;
+/** Even a model that can read a library gets lost in one that is handed to it in a single piece. */
+const MOST = 60000;
 const CHUNK = 800;
 const PREVIEW = 1500;
 const KEEP_DAYS = 7;
@@ -23,6 +25,16 @@ export interface OffloadedRef {
  * the parts it needs with the result_query tool.
  */
 export class ToolOutputStore {
+  private whole = OFFLOAD_THRESHOLD;
+  private preview = PREVIEW;
+
+  /** A model that can read a lot gets a lot. With little room, large results are only shown in part. */
+  fit(context: number): void {
+    // About a twelfth of what the model can read, in characters.
+    this.whole = Math.round(Math.min(MOST, Math.max(OFFLOAD_THRESHOLD, context * 0.3)));
+    this.preview = Math.max(PREVIEW, Math.round(this.whole * 0.6));
+  }
+
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS tool_outputs (ref TEXT PRIMARY KEY, tool TEXT NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL);
@@ -35,7 +47,7 @@ export class ToolOutputStore {
   offload(tool: string, data: unknown): unknown {
     if (data === undefined) return undefined;
     const text = typeof data === 'string' ? data : JSON.stringify(data, null, 1);
-    if (text === undefined || text.length <= OFFLOAD_THRESHOLD) return data;
+    if (text === undefined || text.length <= this.whole) return data;
     const ref = `out_${randomBytes(5).toString('hex')}`;
     this.db.prepare('INSERT INTO tool_outputs (ref, tool, created, body) VALUES (?, ?, ?, ?)').run(ref, tool, Date.now(), text);
     const ins = this.db.prepare('INSERT INTO tool_output_chunks (ref, idx, body) VALUES (?, ?, ?)');
@@ -44,7 +56,7 @@ export class ToolOutputStore {
       ref,
       tool,
       chars: text.length,
-      preview: text.slice(0, PREVIEW),
+      preview: text.slice(0, this.preview),
       how_to_read_more: `Call result_query with ref "${ref}" and a search phrase, or with offset to read a range.`
     };
     return out;
@@ -88,13 +100,13 @@ export function resultQueryTool(store: ToolOutputStore): ToolDef {
         ref: z.string().regex(/^out_[0-9a-f]{10}$/),
         query: z.string().min(1).max(200).optional(),
         offset: z.number().int().min(0).optional(),
-        length: z.number().int().min(100).max(4000).default(2000)
+        length: z.number().int().min(100).max(20000).default(6000)
       })
       .strict()
       .refine((a) => a.query !== undefined || a.offset !== undefined, { message: 'give query or offset' }),
     examples: [
       { say: 'find the price in that page', call: { ref: 'out_0a1b2c3d4e', query: 'price' } },
-      { say: 'read the next part', call: { ref: 'out_0a1b2c3d4e', offset: 2000 } }
+      { say: 'read the next part', call: { ref: 'out_0a1b2c3d4e', offset: 6000 } }
     ],
     risk: 'automatic',
     async run({ ref, query, offset, length }) {

@@ -147,7 +147,9 @@ describe('the look', () => {
   });
 
   it('how to talk reaches the model as tone, not as a rule about what is allowed', () => {
-    expect(mannerText(PLAIN)).toBe('');
+    expect(mannerText(mix({}, { persona: 'plain' }))).toBe('');
+    // The usual manner has an opinion, and knows when wit is out of place.
+    expect(mannerText(PLAIN)).toMatch(/quietly witty[\s\S]*When you disagree, say it once[\s\S]*Drop the wit when somebody is upset/);
     expect(mannerText(mix({}, { talk: 'short', manner: 'like a pirate' }))).toMatch(/very short answers[\s\S]*like a pirate[\s\S]*tone only/);
   });
 });

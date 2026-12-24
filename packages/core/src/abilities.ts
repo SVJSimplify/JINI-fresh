@@ -23,7 +23,7 @@ export const ABILITIES: Ability[] = [
   { id: 'see', say: "See what is on the user's screen, as text", tools: ['look_at_app'], how: 'look_at_app', when: /\b(see|look at|read) (my|the|this|what)\b|\bon (my|the) screen\b|\bwhat('s| is) (open|this|on)\b/i },
   { id: 'play', say: 'Play songs and videos', tools: ['play_video'], how: 'play_video', when: /\b(play|song|music|video|listen)\b/i },
   { id: 'photo', say: 'Take a photo with the camera', tools: ['take_photo'], how: 'take_photo', when: /\b(photo|picture|selfie|camera|webcam)\b/i },
-  { id: 'files', say: 'Write, read and change files', tools: ['save_file', 'read_file'], how: 'save_file or read_file', when: /\b(file|document|save|write (it )?down|folder|pdf|notes?)\b/i },
+  { id: 'files', say: 'Write, read and change files', tools: ['save_file', 'read_file', 'edit_file', 'search_files'], how: 'read_file, search_files, edit_file or save_file', when: /\b(file|document|save|write (it )?down|folder|pdf|notes?)\b/i },
   { id: 'terminal', say: 'Run commands in the terminal of this PC', tools: ['run_command'], how: 'run_command', when: /\b(terminal|command|cmd|powershell|bash|shell|script|run (the|a|this|my)|npm|pip|git|python|node|disk space|ip address|process(es)?)\b/i },
   { id: 'remind', say: 'Set reminders and do things on a schedule', tools: ['schedule_task'], how: 'schedule_task', when: /\b(remind|reminder|every (day|morning|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|hour)|schedule|alarm|tomorrow at|later today)\b/i },
   { id: 'memory', say: 'Remember facts, people and earlier chats', tools: ['remember', 'recall'], how: 'recall, or remember to save', when: /\b(remember|memory|forget|earlier|last time|yesterday|other chat|do you know (my|who|what)|about me)\b/i },

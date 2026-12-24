@@ -67,7 +67,7 @@ const MAX_CHANGES = 3;
 const KEEP = 200;
 
 /** Doing these a second time changes nothing: a page opened in the background, a file read or written once more, a fact saved. */
-const AGAIN = new Set(['web_open', 'read_file', 'save_file', 'open_search', 'remember', 'note_app', 'command_output']);
+const AGAIN = new Set(['web_open', 'read_file', 'search_files', 'save_file', 'open_search', 'remember', 'note_app', 'command_output']);
 /** Only looks, or makes a folder: a folder that is already there stays as it is. */
 const harmless = (a: { command?: string; shell?: Shell } = {}): boolean => {
   const parts = pieces(String(a.command ?? ''), a.shell);
@@ -241,6 +241,13 @@ export class Jobs {
         step.state = c.met ? 'done' : 'failed';
         step.result = c.evidence;
         job.evidence = c.evidence;
+        // Not there yet, and it has not tried often: what is missing becomes the next steps.
+        if (!c.met && job.changes < MAX_CHANGES + 2) {
+          this.write(job);
+          await this.revise(job, `Looking at the whole, the goal is not met yet: ${c.evidence.slice(0, 600)}. Plan what is still missing.`, ac.signal);
+          if (ac.signal.aborted) return;
+          if (l.changed !== undefined || job.steps.some((s) => s.state === 'todo' && !s.check)) continue;
+        }
         const did = job.steps.filter((s) => s.state === 'done' && !s.check);
         return this.finish(job, c.met ? this.outcome(job) : did.length ? 'partly' : 'failed', c.answer || did.map((s) => s.result).filter(Boolean).at(-1) || c.evidence);
       }

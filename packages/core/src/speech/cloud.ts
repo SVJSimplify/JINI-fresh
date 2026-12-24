@@ -6,7 +6,14 @@ import { Turn, level, tidy } from './turn.js';
  * Nothing is downloaded. What is said goes to the service, but only from the first word to the end of a
  * sentence: silence is told from speech here, and never sent.
  */
-export type CloudId = 'deepgram' | 'elevenlabs';
+export type CloudId = 'deepgram' | 'elevenlabs' | 'custom';
+/** Any service or program that speaks the way most do: /audio/transcriptions and /audio/speech. */
+export interface Custom {
+  url: string;
+  hears: string;
+  speaks: string;
+  voice: string;
+}
 export type Lang = 'en' | 'hi' | 'te' | 'auto';
 export interface CloudVoice {
   id: string;
@@ -26,7 +33,7 @@ export interface CloudService {
   keyUrl: string;
   langs: Lang[];
   voice: string;
-  hear(net: Net, pcm: Uint8Array, lang: Lang): Promise<string>;
+  hear(net: Net, pcm: Uint8Array, lang: Lang, rate?: number): Promise<string>;
   speak(net: Net, s: Speak): Promise<Response>;
   voices(net: Net): Promise<CloudVoice[]>;
 }
@@ -151,7 +158,66 @@ const elevenlabs: CloudService = {
   }
 };
 
-export const CLOUD: Record<CloudId, CloudService> = { deepgram, elevenlabs };
+export const CLOUD: Record<Exclude<CloudId, 'custom'>, CloudService> = { deepgram, elevenlabs };
+
+export function readCustom(v: unknown): Custom {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const text = (k: string) => String(o[k] ?? '').trim();
+  let url: URL;
+  try {
+    url = new URL(text('url'));
+  } catch {
+    throw new Error('Give the full address, like https://api.example.com/v1');
+  }
+  const near = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/.test(url.hostname);
+  // Over plain http anybody on the way could listen in.
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && near)) throw new Error('The address must begin with https://. Only a program on your own network may use http://');
+  if (!text('hears') || !text('speaks')) throw new Error('Give both models: one that listens and one that speaks.');
+  // Some copy the whole address of one of the two.
+  return { url: `${url.origin}${url.pathname}`.replace(/\/+$/, '').replace(/\/audio(\/(speech|transcriptions))?$/, ''), hears: text('hears').slice(0, 200), speaks: text('speaks').slice(0, 200), voice: text('voice').slice(0, 120) || 'alloy' };
+}
+
+export function customService(c: Custom): CloudService {
+  const name = new URL(c.url).host;
+  const auth = (key: string): Record<string, string> => (key ? { authorization: `Bearer ${key}` } : {});
+  let format = 'pcm';
+  return {
+    id: 'custom',
+    name,
+    about: 'Your own service',
+    keyUrl: '',
+    langs: ['auto', 'en', 'hi', 'te'],
+    voice: c.voice,
+    async hear(net, pcm, lang, rate = HEAR_RATE) {
+      const f = new FormData();
+      f.set('model', c.hears);
+      f.set('response_format', 'json');
+      if (lang !== 'auto') f.set('language', lang);
+      f.set('file', new Blob([wav(pcm, rate) as never], { type: 'audio/wav' }), 'speech.wav');
+      const r = await ask(name, net, `${c.url}/audio/transcriptions`, { method: 'POST', headers: auth(net.key), body: f });
+      const body = await r.text();
+      try {
+        return String((JSON.parse(body) as { text?: unknown }).text ?? '');
+      } catch {
+        return body;
+      }
+    },
+    async speak(net, s) {
+      const say = () => ask(name, net, `${c.url}/audio/speech`, { method: 'POST', headers: { ...auth(net.key), 'content-type': 'application/json' }, body: JSON.stringify({ model: c.speaks, input: s.text, voice: s.voice, response_format: format, speed: round(s.speed, 0.5, 2) }) });
+      try {
+        return await say();
+      } catch (e) {
+        // Not everybody can send bare sound. A wav file is the same with a few words in front.
+        if (!(e instanceof CloudTrouble) || ![400, 415, 422].includes(e.status) || format === 'wav') throw e;
+        format = 'wav';
+        return say();
+      }
+    },
+    async voices() {
+      return [];
+    }
+  };
+}
 
 // ------------------------------------------------------------------ sound
 
@@ -180,7 +246,7 @@ const toPcm = (s: Float32Array): Uint8Array => {
 };
 
 /** Raw sound in pieces of whole samples. A file header in front is left out: it would be heard as a click. */
-export async function* pieces(body: AsyncIterable<Uint8Array>, first = 4800, next = 9600): AsyncGenerator<Uint8Array> {
+export async function* pieces(body: AsyncIterable<Uint8Array>, first = 4800, next = 9600, onRate?: (rate: number) => void): AsyncGenerator<Uint8Array> {
   let have = Buffer.alloc(0);
   let looked = false;
   let size = first;
@@ -191,8 +257,9 @@ export async function* pieces(body: AsyncIterable<Uint8Array>, first = 4800, nex
       if (have.toString('latin1', 0, 4) === 'RIFF') {
         const at = have.indexOf('data');
         if (at < 0 || have.length < at + 8) continue;
+        onRate?.(have.readUInt32LE(24));
         have = have.subarray(at + 8);
-      }
+      } else if (have.toString('latin1', 0, 3) === 'ID3' || (have[0] === 0xff && (have[1]! & 0xe0) === 0xe0 && have[1] !== 0xff && have[1] !== 0xfe)) throw new CloudTrouble('That service sends mp3. Jini needs pcm or wav.', false);
       looked = true;
     }
     while (have.length >= size) {
@@ -267,10 +334,12 @@ export class CloudSpeech {
     const net = (): Net => ({ key, signal: AbortSignal.timeout(HEAR_MS), fetch: get ?? ((u, i) => fetch(u, i)) });
     const r = await service.speak(net(), { text: 'Hello, I am ready.', voice: service.voice, speed: 1, rate: HEAR_RATE });
     const all: Uint8Array[] = [];
-    for await (const p of pieces(r.body as unknown as AsyncIterable<Uint8Array>)) all.push(p);
+    // A service that does not ask for the rate sends what most do.
+    let rate = service.id === 'custom' ? SPEAK_RATE : HEAR_RATE;
+    for await (const p of pieces(r.body as unknown as AsyncIterable<Uint8Array>, undefined, undefined, (n) => (rate = n))) all.push(p);
     const pcm = Buffer.concat(all);
     if (pcm.length < HEAR_RATE / 2) throw new CloudTrouble(`${service.name} sent back no sound.`, false);
-    if (!(await service.hear(net(), pcm, 'en')).trim()) throw new CloudTrouble(`${service.name} could not hear itself speak. Try again.`, false);
+    if (!(await service.hear(net(), pcm, 'en', rate)).trim()) throw new CloudTrouble(`${service.name} could not hear itself speak. Try again.`, false);
   }
 
   voices(): Promise<CloudVoice[]> {
@@ -359,9 +428,10 @@ export class CloudSpeech {
         const slow = AbortSignal.timeout(45000);
         try {
           const r = await this.d.service.speak(this.net(AbortSignal.any([stop, slow])), { text: m.text, voice: this.d.voice(), speed: m.speed, rate: SPEAK_RATE });
-          for await (const pcm of pieces(r.body as unknown as AsyncIterable<Uint8Array>)) {
+          let rate = SPEAK_RATE;
+          for await (const pcm of pieces(r.body as unknown as AsyncIterable<Uint8Array>, undefined, undefined, (n) => (rate = n))) {
             if (stop.aborted) break;
-            this.d.on({ t: 'audio', id: m.id, pcm, rate: SPEAK_RATE });
+            this.d.on({ t: 'audio', id: m.id, pcm, rate });
           }
           if (!stop.aborted) this.d.on({ t: 'said', id: m.id });
         } catch (e) {

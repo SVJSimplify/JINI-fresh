@@ -285,7 +285,7 @@ export class Worksite implements JobWork {
       return r.failed && !r.ok ? { state: 'failed', text: r.text } : v;
     }
     const allow = (n: string) => !NOT_IN_A_JOB.has(n);
-    const r = await this.run(job, step, { system: `${AGENT_SYSTEM}\n\n${STEP}${this.host.context(allow)}${this.host.memory(`${job.request} ${step.text}`)}`, text: `${brief}\n\nThe step to do now: ${step.text}`, maxSteps: 24, allow, signal });
+    const r = await this.run(job, step, { system: `${AGENT_SYSTEM}\n\n${STEP}${this.host.context(allow)}${this.host.memory(`${job.request} ${step.text}`)}`, text: `${brief}\n\nThe step to do now: ${step.text}`, maxSteps: 60, allow, signal });
     if (r.hitStepLimit && !r.text) return { state: 'failed', text: 'It took too many tries.' };
     return verdict(r.text, r.outcomes);
   }
@@ -302,7 +302,7 @@ export class Worksite implements JobWork {
     const onScreen = real.some((s) => s.tools.some((t) => ON_SCREEN.has(t.tool)));
     // Research is judged by its reports. What was done on this PC is looked at once more.
     if (onScreen) {
-      const r = await this.run(job, step, { system: `${CHECK}${this.host.context((n) => this.host.looksOnly(n))}`, text, maxSteps: 6, allow: (n) => this.host.looksOnly(n) && !NOT_IN_A_JOB.has(n), signal });
+      const r = await this.run(job, step, { system: `${CHECK}${this.host.context((n) => this.host.looksOnly(n))}`, text, maxSteps: 10, allow: (n) => this.host.looksOnly(n) && !NOT_IN_A_JOB.has(n), signal });
       const got = read(r.text);
       if (got) return got;
     }

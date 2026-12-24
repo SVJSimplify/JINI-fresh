@@ -13,7 +13,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'coder-'));
 const all: Coders[] = [];
 afterEach(() => all.splice(0).forEach((c) => c.stopAll()));
 
-function setup(o: { flags?: string[]; setting?: string | null; answer?: (type: string, text: string) => boolean; env?: NodeJS.ProcessEnv } = {}) {
+function setup(o: { flags?: string[]; setting?: string | null; answer?: (type: string, text: string) => boolean; env?: NodeJS.ProcessEnv; trusted?: (p: string) => boolean } = {}) {
   const store = new Store(':memory:');
   const asked: { type: string; text: string; remember: boolean }[] = [];
   const broker = new PermissionBroker(store, async (r) => (asked.push({ type: r.action.type, text: r.action.description, remember: r.canRemember !== false }), { approved: o.answer?.(r.action.type, r.action.description) ?? true, always: true }));
@@ -21,7 +21,7 @@ function setup(o: { flags?: string[]; setting?: string | null; answer?: (type: s
   const seen: Run[] = [];
   runs.onChange = (r) => seen.push(r);
   let signed = {};
-  const coders = new Coders({ dataDir: tmp(), runs, broker, env: { PATH: '', ...o.env }, getSigned: () => signed, setSigned: (v) => (signed = v), ...('setting' in o ? { setting: () => o.setting ?? undefined } : {}), spec: (id) => ({ command: process.execPath, args: [script, `--asks=${CODERS[id].asks[0]}`, ...(o.flags ?? [])], env: { ...process.env } }) });
+  const coders = new Coders({ dataDir: tmp(), runs, broker, env: { PATH: '', ...o.env }, trusted: o.trusted, getSigned: () => signed, setSigned: (v) => (signed = v), ...('setting' in o ? { setting: () => o.setting ?? undefined } : {}), spec: (id) => ({ command: process.execPath, args: [script, `--asks=${CODERS[id].asks[0]}`, ...(o.flags ?? [])], env: { ...process.env } }) });
   all.push(coders);
   return { coders, asked, runs, seen, broker, folder: tmp(), signed: () => signed };
 }
@@ -48,6 +48,31 @@ describe('coding agents', () => {
     const other = mkdtempSync(join(tmpdir(), 'jini-other-'));
     await t.coders.work({ id: 'codex', folder: other, task: 'run the tests' });
     expect(t.asked).toHaveLength(4);
+  });
+
+  it('goes on in the same conversation when asked to, and says so when that is over', async () => {
+    const t = setup();
+    await t.coders.work({ id: 'claude', folder: t.folder, task: 'run the tests' });
+    expect(t.coders.open()).toEqual([{ id: 'claude', folder: t.folder.toLowerCase() }]);
+    const r = await t.coders.work({ id: 'claude', folder: t.folder, task: 'and once more', again: true });
+    expect(r).toMatchObject({ status: 'done', task: 'and once more', result: 'All tests pass. I wrote made.txt.' });
+    // The news of the second task went to the second task.
+    expect(r.steps.length).toBeGreaterThan(0);
+    expect(t.asked.filter((a) => a.type === 'coder.start')).toHaveLength(1);
+    t.coders.stopAll();
+    await expect(t.coders.work({ id: 'claude', folder: t.folder, task: 'more', again: true })).rejects.toThrow('no conversation open');
+  });
+
+  it('works without asking in a folder the user trusts, and still asks before it leaves it', async () => {
+    let trusted = '';
+    const t = setup({ trusted: (p) => !!trusted && p.startsWith(trusted) });
+    trusted = t.folder;
+    const r = await t.coders.work({ id: 'claude', folder: t.folder, task: 'run the tests' });
+    expect(t.asked).toEqual([]);
+    expect(r.steps.map((s) => s.what)).toContain('Went ahead in a trusted folder: npm test');
+    trusted = '/somewhere/else';
+    await t.coders.work({ id: 'claude', folder: t.folder, task: 'run the tests' });
+    expect(t.asked.map((a) => a.type)).toEqual(['coder.start', 'coder.permission']);
   });
 
   it('a no stays a no', async () => {

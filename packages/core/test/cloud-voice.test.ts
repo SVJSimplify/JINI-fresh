@@ -179,3 +179,43 @@ describe('listening and speaking with a service', () => {
     expect(got.reduce((a, b) => a + b)).toBe(9006);
   });
 });
+
+describe('a service of your own', () => {
+  const own = { url: 'https://voice.example.com/v1/audio/speech/', hears: 'whisper-1', speaks: 'kokoro', voice: 'bm_george' };
+  const openai = (o: { wav?: boolean } = {}) => {
+    const calls: Call[] = [];
+    const fetch = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith('/audio/transcriptions')) return Response.json({ text: 'Hello, I am ready.' });
+      if (o.wav && String(init.body).includes('"pcm"')) return new Response('{}', { status: 400 });
+      return new Response((o.wav ? wav(sound(1, 22050), 22050) : sound(1, 24000)) as never);
+    };
+    return { calls, fetch };
+  };
+  it('is asked at the address the person gave, with their models and voice', async () => {
+    const s = openai();
+    const b = box(s.fetch);
+    const state = await b.v.connect('custom', KEY, own);
+    expect(s.calls.map((c) => c.url)).toEqual(['https://voice.example.com/v1/audio/speech', 'https://voice.example.com/v1/audio/transcriptions']);
+    expect(JSON.parse(s.calls[0]!.init.body as string)).toMatchObject({ model: 'kokoro', voice: 'bm_george', response_format: 'pcm' });
+    expect((s.calls[1]!.init.body as FormData).get('model')).toBe('whisper-1');
+    expect(state).toMatchObject({ now: 'custom', voice: 'bm_george', custom: { url: 'https://voice.example.com/v1' } });
+    expect(b.v.status().service).toBe('voice.example.com');
+  });
+  it('may send wav, at its own rate', async () => {
+    const b = box(openai({ wav: true }).fetch);
+    await b.v.connect('custom', '', own);
+    b.v.post({ t: 'say', id: 1, text: 'Hello.', voice: 0, speed: 1, lang: 'en' });
+    await until(() => b.heard.some((m) => m.t === 'said'));
+    expect(b.heard.flatMap((m) => (m.t === 'audio' ? [m.rate] : [])).every((r) => r === 22050)).toBe(true);
+  });
+  it('never sends a key in the open, or to another address than it was given for', async () => {
+    const s = openai();
+    const b = box(s.fetch);
+    await expect(b.v.connect('custom', KEY, { ...own, url: 'http://voice.example.com/v1' })).rejects.toThrow('https://');
+    await b.v.connect('custom', KEY, own);
+    s.calls.length = 0;
+    await b.v.connect('custom', '', { ...own, url: 'http://localhost:8880/v1' });
+    expect(JSON.stringify(s.calls.map((c) => c.init.headers))).not.toContain(KEY);
+  });
+});

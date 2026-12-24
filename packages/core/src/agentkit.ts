@@ -58,7 +58,7 @@ export type AgentMode = 'act' | 'plan';
 export const PLAN_PROMPT = `\n\nYou are in Plan mode. Look things up and discuss the plan with the user, and write it with todo_write. Do not take actions that change anything: no opening apps, clicking, typing, installing, scheduling or sending. If the user asks you to carry it out, tell them to switch to Act mode.`;
 
 /** Tools that only look things up. In plan mode nothing else is offered. */
-export const READ_ONLY_TOOLS = new Set(['web_search', 'read_webpage', 'browser_tabs', 'browser_read', 'list_windows', 'inspect_window', 'look_at_app', 'recall', 'find_app', 'list_agents', 'coding_agents', 'result_query', 'skill', 'todo_write', 'delegate']);
+export const READ_ONLY_TOOLS = new Set(['web_search', 'read_file', 'search_files', 'read_webpage', 'browser_tabs', 'browser_read', 'list_windows', 'inspect_window', 'look_at_app', 'recall', 'find_app', 'list_agents', 'coding_agents', 'result_query', 'skill', 'todo_write', 'delegate']);
 
 /** In plan mode only tools that cannot change anything are offered. */
 export function planFilter(_registry?: ToolRegistry): (name: string) => boolean {

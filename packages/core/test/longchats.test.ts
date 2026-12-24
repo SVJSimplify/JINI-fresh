@@ -101,17 +101,20 @@ describe('long chats', () => {
     expect(tooLong({ message: 'x', cause: { message: 'prompt is too long: 210000 tokens > 200000 maximum' } })).toBe(true);
     expect(tooLong(new Error('rate limited'))).toBe(false);
     expect(historyBudget(8000)).toBe(2800);
-    expect(historyBudget(1e6)).toBe(24000);
+    expect(historyBudget(64000)).toBe(22400);
+    // A model that can read a lot remembers more of the chat, but never pays for all it could.
+    expect(historyBudget(200000)).toBe(60000);
+    expect(historyBudget(1e6)).toBe(90000);
     expect(tokens('नमस्ते दुनिया')).toBeGreaterThan(tokens('hello world.'));
     expect(digest('- old', [{ role: 'user', content: 'buy milk\n\n(Log of what was done for this request, for your information:\n- open_url {"url":"x"}: ok, Opened x)' }])).toBe('- old\n- The user said: buy milk (done: open_url ok)');
   });
 
   it('shortens old results inside one long turn, not the newest', () => {
     const big = (i: number): ModelMessage => ({ role: 'tool', content: [{ type: 'tool-result', toolCallId: `c${i}`, toolName: 'look', output: { type: 'json', value: { text: `${i}`.repeat(6000) } } }] });
-    const all: ModelMessage[] = [{ role: 'user', content: 'go' }, ...[1, 2, 3, 4, 5].map(big)];
+    const all: ModelMessage[] = [{ role: 'user', content: 'go' }, ...[1, 2, 3, 4, 5, 6, 7].map(big)];
     const out = shortenOld(all, 5000)!;
-    expect(JSON.stringify(out[1]).length).toBeLessThan(900);
-    expect(JSON.stringify(out[5])).toBe(JSON.stringify(all[5]));
+    expect(JSON.stringify(out[1]).length).toBeLessThan(1700);
+    for (const i of [3, 7]) expect(JSON.stringify(out[i])).toBe(JSON.stringify(all[i]));
     expect(shortenOld(all, 1e6)).toBeUndefined();
   });
 });

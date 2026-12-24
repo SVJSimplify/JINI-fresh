@@ -9,7 +9,7 @@ import type { ToolStatus } from './tools/types.js';
 
 export type MessagePart =
   | { type: 'text'; text: string }
-  | { type: 'tool'; callId: string; tool: string; args: unknown; status: 'running' | ToolStatus; message?: string; startedAt?: number; ms?: number }
+  | { type: 'tool'; callId: string; tool: string; args: unknown; status: 'running' | ToolStatus; message?: string; /** What a tool brought back besides its message, as far as it is worth keeping. */ data?: string; startedAt?: number; ms?: number }
   | { type: 'file'; id: string; name: string; kind: 'text' | 'image' | 'other'; size: number; chars: number }
   | Aside;
 
@@ -170,10 +170,21 @@ export class SessionStore {
     const msgs = this.messages(sessionId);
     const from = sum ? msgs.findIndex((m) => m.id === sum.upto) + 1 : 0;
     const out: { id: string; role: 'user' | 'assistant'; content: string }[] = [];
+    // What the latest steps found is kept in more detail, so the next question can build on it.
+    const fresh = new Set(msgs.filter((m) => m.parts.some((p) => p.type === 'tool')).slice(-3).map((m) => m.id));
     for (const m of msgs.slice(from)) {
       const files = m.parts.filter((p) => p.type === 'file');
       const text = [...m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])), ...(files.length && this.files ? [this.files(files)] : [])].join('\n');
-      const log = m.parts.flatMap((p) => (p.type === 'tool' ? [toolLine(p)] : []));
+      let room = fresh.has(m.id) ? FOUND_ALL : 0;
+      const found = new Map<MessagePart, string>();
+      // The last steps matter most, so they get the room first.
+      for (const p of [...m.parts].reverse()) {
+        if (p.type !== 'tool' || p.status !== 'ok' || room < 200) continue;
+        const what = `${p.message?.split('\n').slice(1).join('\n') ?? ''}\n${p.data ?? ''}`.trim().slice(0, Math.min(FOUND_EACH, room));
+        if (what.length > 40) found.set(p, what);
+        room -= what.length;
+      }
+      const log = m.parts.flatMap((p) => (p.type === 'tool' ? [toolLine(p) + (found.has(p) ? `\n  Found: ${found.get(p)!.replace(/\n/g, '\n  ')}` : '')] : []));
       if (log.length) {
         // Of long work the start and the end are enough.
         const short = log.length > 26 ? [...log.slice(0, 8), `- ... ${log.length - 24} more steps ...`, ...log.slice(-16)] : log;
@@ -209,6 +220,9 @@ export class SessionStore {
 
 /** What a message is found by: its words, and one line for each thing that was done. */
 const plain = (parts: MessagePart[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : p.type === 'file' ? [p.name] : p.type === 'tool' && p.status === 'ok' && p.message ? [p.message.split('\n')[0]!.slice(0, 200)] : [])).join('\n').slice(0, 8000);
+
+const FOUND_EACH = 1800;
+const FOUND_ALL = 7000;
 
 function toolLine(p: Extract<MessagePart, { type: 'tool' }>): string {
   const args = JSON.stringify(p.args ?? {});

@@ -70,6 +70,20 @@ describe('plans', () => {
 });
 
 describe('work in the background', () => {
+  it('goes on when the last look finds something missing, and stops when it still is after a few tries', async () => {
+    const missing = JSON.stringify({ met: false, evidence: 'The prices are missing.', answer: 'Two of three.' });
+    const more = JSON.stringify({ goal: 'x', steps: [{ do: 'Look up the missing prices' }], check: 'flights with prices are listed' });
+    const t = setup((who, a, n) => (who === 'check' ? (n === 1 ? missing : MET) : who === 'plan' && n > 1 ? more : normal(who, a, n)));
+    await t.j.handle(BIG, { sessionId: t.sid });
+    await expect.poll(() => t.j.jobs.list()[0]?.state, { timeout: 4000 }).toBe('done');
+    expect(t.j.jobs.list()[0]!.steps.map((s) => s.text)).toContain('Look up the missing prices');
+    expect(t.asked.filter((x) => x.who === 'plan')[1]!.a.all).toContain('The prices are missing.');
+    const u = setup((who, a, n) => (who === 'check' ? missing : who === 'plan' && n > 1 ? more.replace('missing prices', `missing prices ${n}`) : normal(who, a, n)));
+    await u.j.handle(BIG, { sessionId: u.sid });
+    await expect.poll(() => u.j.jobs.list()[0]?.state, { timeout: 4000 }).toBe('partly');
+    expect(u.asked.filter((x) => x.who === 'check').length).toBeLessThanOrEqual(6);
+  });
+
   it('answers at once, does the steps, checks, and tells the result by itself', async () => {
     const t = setup(normal);
     const r = await t.j.handle(BIG);

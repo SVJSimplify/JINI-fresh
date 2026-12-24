@@ -89,7 +89,7 @@ export function normalizeUrl(input: string): string {
 }
 
 /** How much of a page a model gets at once. */
-const PAGE_PART = 5000;
+const PAGE_PART = 12000;
 
 const SEARCH_SITES = {
   google: (q: string) => `https://www.google.com/search?q=${q}`,

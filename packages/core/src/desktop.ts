@@ -15,7 +15,7 @@ export type DesktopCommand =
   | { cmd: 'keys'; handle: number; keys: string }
   | { cmd: 'focus'; handle: number }
   | { cmd: 'close'; handle: number }
-  | { cmd: 'screenshot'; handle?: number };
+  | { cmd: 'screenshot'; handle?: number; /** No side longer than this. It is then a smaller file, for looking at. */ max?: number };
 
 export type DesktopErrorCode =
   | 'UNSUPPORTED_PLATFORM'
@@ -438,13 +438,31 @@ function Cmd-Screenshot($r) {
   try {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     try { $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size) } finally { $g.Dispose() }
+    $mime = 'image/png'
+    $mx = Prop $r 'max'
+    if ($null -ne $mx) {
+      $mime = 'image/jpeg'
+      $k = [Math]::Min(1.0, [double]$mx / [Math]::Max($w, $ht))
+      if ($k -lt 1) {
+        $w = [int]($w * $k); $ht = [int]($ht * $k)
+        $small = New-Object System.Drawing.Bitmap($w, $ht)
+        $g = [System.Drawing.Graphics]::FromImage($small)
+        try { $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($bmp, 0, 0, $w, $ht) } finally { $g.Dispose() }
+        $bmp.Dispose(); $bmp = $small
+      }
+    }
     $ms = New-Object System.IO.MemoryStream
     try {
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      if ($mime -eq 'image/jpeg') {
+        $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+        $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+        $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]84)
+        $bmp.Save($ms, $enc, $ep)
+      } else { $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png) }
       $b64 = [Convert]::ToBase64String($ms.ToArray())
     } finally { $ms.Dispose() }
   } finally { $bmp.Dispose() }
-  return @{ mime = 'image/png'; base64 = $b64; width = $w; height = $ht }
+  return @{ mime = $mime; base64 = $b64; width = $w; height = $ht }
 }
 
 try {
@@ -511,6 +529,7 @@ function validate(c: DesktopCommand): string | undefined {
     case 'close':
       return isHandle(o.handle) ? undefined : 'handle must be a positive integer';
     case 'screenshot':
+      if (o.max !== undefined && !(typeof o.max === 'number' && o.max >= 200 && o.max <= 8000)) return 'max must be 200 to 8000';
       return o.handle === undefined || isHandle(o.handle) ? undefined : 'handle must be a positive integer';
     default:
       return 'unknown command';

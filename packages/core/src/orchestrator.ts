@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { Action, Automation, AutomationAction, Employee, Goal, JiniEvent, PlanStep, RiskLevel } from './contracts.js';
 import { BrowserBridge } from './browser.js';
 import { CapabilityManager } from './capabilities.js';
@@ -64,6 +64,10 @@ import { yesOrNo } from './permissions.js';
 import { Coders, coderTools, commandLine, npmCliNextTo, type CoderId, type OwnCoder } from './coders.js';
 import { lookTool, mannerText, mix, type Look } from './look.js';
 import { outside, type Outside } from './outside.js';
+import { eyesTool } from './eyes.js';
+import { pcTools } from './pc.js';
+import { Shells } from './shells.js';
+import { Trust } from './trust.js';
 import { Store } from './store.js';
 import { Live, type LiveAnswer, type LiveCheck } from './live.js';
 import { Terminal } from './terminal.js';
@@ -80,7 +84,7 @@ export type WebFetch = (url: string, init?: { headers?: Record<string, string>; 
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
 /** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */
-const MAX_STEPS = 40;
+const MAX_STEPS = 80;
 /** A chat this quiet is over for now, and worth learning from. */
 const LEARN_AFTER_MS = 30000;
 /** Old chats are read one at a time and slowly, so a free model still has room for the user. */
@@ -244,6 +248,10 @@ export class Jini extends EventEmitter {
   /** Commands on this PC. */
   readonly terminal: Terminal;
   readonly speech: VoiceBox;
+  private readonly outputs: ToolOutputStore;
+  /** Terminals the user and Jini share. */
+  readonly shells: Shells;
+  readonly trust: Trust;
   readonly talk: Talk;
   /** Where spoken sound and what was heard go: the window that has the microphone. */
   voiceOut?: { emit: TalkDeps['emit']; play: TalkDeps['play'] };
@@ -387,7 +395,8 @@ export class Jini extends EventEmitter {
     this.experience.trim();
     this.attached = new Attachments(this.dataDir);
     this.sessions.files = (list) => this.attached.words(list, true);
-    this.files = new Files({ dataDir: this.dataDir, attached: this.attached.dir, broker: this.broker, env: this.env, asked: (actor) => this.broker.whyFor?.(actor), onWrite: (n, sid, actor) => {
+    this.trust = new Trust(this.store, () => this.env.USERPROFILE ?? this.env.HOME ?? homedir());
+    this.files = new Files({ trusted: (p) => this.trust.covers(p), dataDir: this.dataDir, attached: this.attached.dir, broker: this.broker, env: this.env, asked: (actor) => this.broker.whyFor?.(actor), onWrite: (n, sid, actor) => {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
@@ -405,7 +414,16 @@ export class Jini extends EventEmitter {
       play: (id, pcm, rate) => this.voiceOut?.play(id, pcm, rate),
       voice: () => this.voiceStyle()
     });
+    this.shells = new Shells({
+      env: this.env,
+      broker: this.broker,
+      trusted: (f) => this.trust.covers(f),
+      onData: (id, data) => this.emitEvent({ type: 'shell.data', id, data }),
+      onChange: () => this.emitEvent({ type: 'shells.changed' }),
+      onOpened: (id) => this.emitEvent({ type: 'shell.opened', id })
+    });
     this.terminal = new Terminal({
+      trusted: (f) => this.trust.covers(f),
       env: this.env,
       broker: this.broker,
       onOutput: (callId, sessionId, text) => callId && this.emitEvent({ type: 'step.output', sessionId, callId, text: text.slice(-4000) }),
@@ -433,6 +451,7 @@ export class Jini extends EventEmitter {
       getSigned: () => this.store.getSetting<Partial<Record<CoderId, boolean>>>('coders.signed') ?? {},
       setSigned: (v) => this.store.setSetting('coders.signed', v),
       own: () => this.store.getSetting<OwnCoder[]>('coders.own') ?? [],
+      trusted: (p) => this.trust.covers(p),
       ...opts.coders
     });
     this.setup = new Setup({
@@ -479,7 +498,7 @@ export class Jini extends EventEmitter {
     this.search = new WebSearch({ webFetch: this.webFetch, keys: () => this.searchKeys(), services: !opts.webFetch });
     this.memoryTimer = setInterval(() => this.memory.maintain(), 6 * 3600000);
     this.memoryTimer.unref?.();
-    const outputs = new ToolOutputStore(this.store.db);
+    const outputs = (this.outputs = new ToolOutputStore(this.store.db));
     this.tools = new ToolRegistry(this.broker, outputs);
     this.tools.registerAll([resultQueryTool(outputs), ...memoryTools(this.memory, (id) => this.lastSaid(id)), recallTool(this.fabric), this.skillTool(), lookTool({ get: () => this.look(), set: (p) => this.setLook(p, true) })]);
     // With jobs there is one kind of plan. The to-do list is for when everything happens in the chat itself.
@@ -524,6 +543,9 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(coderTools(this.coders));
     this.tools.registerAll(this.files.tools());
     this.tools.registerAll(this.terminal.tools());
+    this.tools.register(this.shells.tool());
+    this.tools.register(eyesTool({ models: () => this.lookers(), desktop: this.desktop, broker: this.broker, where: (p) => this.pictureAt(p), trusted: (p) => this.trust.covers(p) }));
+    if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker }));
     this.tools.register(this.undo.tool());
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
@@ -946,8 +968,9 @@ export class Jini extends EventEmitter {
     this.jobs.stopAll();
     for (const t of this.newsTimers.values()) clearTimeout(t);
     this.newsTimers.clear();
-    this.coders.stopAll();
+    this.coders.close();
     this.terminal.stopAll();
+    this.shells.closeAll();
     this.speech.close();
     this.own.close();
     this.freefall.stop();
@@ -1670,6 +1693,7 @@ export class Jini extends EventEmitter {
       keep([{ type: 'text', text: reply }]);
       return { goalId: goal.id, reply, intent: { intent: 'chat', confidence: 1, entities: {}, needsClarification: false }, goal, sessionId: session?.id };
     }
+    this.outputs.fit(await this.contextOf(model));
     this.syncFabric();
     const page = this.fabric.page();
     if (session) this.fabric.mention(`chat:${session.id}`, said);
@@ -1732,7 +1756,7 @@ export class Jini extends EventEmitter {
             const step = steps.get(key);
             const part = parts.find((p): p is Extract<MessagePart, { type: 'tool' }> => p.type === 'tool' && p.callId === key);
             const ms = step?.startedAt ? Date.now() - step.startedAt : undefined;
-            if (part) Object.assign(part, { status: o.status, message: o.message, ms });
+            if (part) Object.assign(part, { status: o.status, message: o.message, ms, ...(o.status === 'ok' && o.data !== undefined ? { data: (typeof o.data === 'string' ? o.data : JSON.stringify(o.data)).slice(0, 2500) } : {}) });
             if (!step) return;
             step.ms = ms;
             step.outcome = o.status;
@@ -1857,17 +1881,17 @@ export class Jini extends EventEmitter {
   }
 
   /** Who is working on what right now, whoever gave the work. */
-  board(): { working: Run[]; outside: Outside[]; recent: Run[] } {
+  board(): { working: Run[]; outside: Outside[]; recent: Run[]; open: { id: string; folder: string }[] } {
     const show = this.store.getSetting<boolean>('agents.outside') !== false;
     const home = this.env.USERPROFILE ?? this.env.HOME ?? homedir();
     const flat = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
     // What Jini itself handed over is on the list already.
     const mine = (o: Outside) => this.coders.folders(o.who.slice(5)).some((f) => flat(f) === flat(o.folder));
-    return { working: this.runs.running(), outside: show ? outside(home, this.env).filter((o) => !mine(o)) : [], recent: this.runs.recent(12) };
+    return { working: this.runs.running(), outside: show ? outside(home, this.env).filter((o) => !mine(o)) : [], recent: this.runs.recent(12), open: this.coders.open() };
   }
 
   /** Work given on the Agents page. Answers once the agent has begun; how it ends is told by its run. */
-  async giveWork(who: string, task: string, folder?: string): Promise<Run> {
+  async giveWork(who: string, task: string, folder?: string, again = false): Promise<Run> {
     const t = task.trim();
     if (!t) throw new Error('Say what should be done');
     if (who.startsWith('code:')) {
@@ -1876,7 +1900,7 @@ export class Jini extends EventEmitter {
       if (!folder?.trim()) throw new Error('Say which folder it should work in');
       return new Promise<Run>((yes, no) => {
         this.coders
-          .work({ id, task: t, folder: folder.trim(), actor: 'user', onRun: (r) => (this.runs.byHand(r.id), yes(r)) })
+          .work({ id, task: t, folder: folder.trim(), again, actor: 'user', onRun: (r) => (this.runs.byHand(r.id), yes(r)) })
           .catch(no);
       });
     }
@@ -1924,6 +1948,19 @@ export class Jini extends EventEmitter {
     this.store.setSetting('coders.own', all.filter((c) => c.id !== id));
     this.runs.removeOf(`code:${id}`);
     return all.some((c) => c.id === id);
+  }
+
+  /** Whoever may be able to see, best first. */
+  async lookers(): Promise<LanguageModel[]> {
+    const model = await this.agentModel();
+    return model ? [model, ...(await this.fallbackModels())] : [];
+  }
+
+  /** A picture by its path. One the user attached to a chat may be looked at without asking. */
+  private pictureAt(path: string): { path: string; own: boolean } | { problem: string } {
+    const real = resolve(path);
+    if (real.startsWith(this.attached.dir + sep)) return { path: real, own: true };
+    return this.files.where(path);
   }
 
   /** What Jini calls the user. Empty means it does not use a name. */
@@ -2032,7 +2069,7 @@ export class Jini extends EventEmitter {
           history: [],
           text: task,
           system: `${AGENT_SYSTEM}\n\nYou are a helper working on one sub-job for Jini. Do the job, then reply with the result only.${profile ? `\n\n${profile.prompt}` : ''}${this.runtimeContext((n) => n !== 'delegate' && n !== 'background_job')}${this.fabric.page().text}`,
-          maxSteps: 20,
+          maxSteps: 40,
           allowTools: (n) => n !== 'delegate' && n !== 'background_job' && (!allowed || allowed.has(n)) && (this.agentMode() !== 'plan' || planFilter(this.tools)(n)),
           ctx: { signal, actor: of ? ctx.actor : `helper:${profile?.name ?? 'general'}:${d}`, origin: ctx.origin, sessionId: ctx.sessionId },
           // Helpers answer to the same plugin hooks as Jini itself.

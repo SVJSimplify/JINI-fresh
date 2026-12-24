@@ -163,6 +163,11 @@ export type JiniEvent =
   /** What a running command prints. */
   | { type: 'step.output'; sessionId?: string; callId: string; text: string }
   | { type: 'commands.changed' }
+  /** What a shared terminal printed. */
+  | { type: 'shell.data'; id: string; data: string }
+  | { type: 'shells.changed' }
+  /** Jini opened one, so the user should see it. */
+  | { type: 'shell.opened'; id: string }
   /** Jini's own ears and voice: whether they are set up. */
   | { type: 'voice.status'; status: SpeechStatus }
   | { type: 'message.delta'; goalId: string; sessionId?: string; text: string }
