@@ -75,7 +75,7 @@ Answer with one JSON object and nothing else:
 Rules:
 - If one or two quick actions are enough, or it is a question or a chat, answer {"simple": true}.
 - 2 to 6 steps, as few as it takes. The result is told to the user by itself, so that is not a step. Each step is something real to do, not "understand the request" or "think". Name the thing it is about.
-- "after" lists the numbers of earlier steps whose results this one needs. Steps that do not need each other have an empty list.
+- "after" lists the numbers of earlier steps whose results this one needs. Steps that do not need each other have an empty list, and are then done at the same time by different workers. Two steps that change the same files need each other.
 - "who" is one name from the list of workers. Use another worker than Jini only when the step fits its job, and say why in a few words.
 - Never add anything the user did not ask for: no buying, sending or deleting unless they said so.
 - Write in the user's language, with no technical words and no names of tools.`;
@@ -132,8 +132,10 @@ export function readPlan(text: string, request: string, workers: Worker[], rest 
     const want = say(s.who, 60).toLowerCase();
     const worker = workers.find((w) => w.name.toLowerCase() === want) ?? workers.find((w) => want.length > 2 && w.name.toLowerCase().includes(want));
     const id = `s${steps.length + 1}`;
-    const after = (Array.isArray(s.after) ? s.after : []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= i);
-    steps.push({ id, text: what.replace(/^./, (x) => x.toUpperCase()), who: worker?.name ?? 'Jini', why: worker ? say(s.why, 120) || undefined : undefined, needs: [...new Set(after.flatMap((n) => at.get(n) ?? []))], state: 'todo', tools: [] });
+    // Left out, the order they were written in counts.
+    const listed = Array.isArray(s.after) ? s.after : typeof s.after === 'number' ? [s.after] : undefined;
+    const after = (listed ?? []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= i);
+    steps.push({ id, text: what.replace(/^./, (x) => x.toUpperCase()), who: worker?.name ?? 'Jini', why: worker ? say(s.why, 120) || undefined : undefined, needs: listed ? [...new Set(after.flatMap((n) => at.get(n) ?? []))] : steps.slice(-1).map((x) => x.id), state: 'todo', tools: [] });
     at.set(i + 1, id);
   });
   // One step that repeats the request is not a plan.

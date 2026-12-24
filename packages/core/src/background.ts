@@ -228,12 +228,14 @@ export class Worksite implements JobWork {
   private brief(job: Job, step: Step): string {
     const before = job.steps.filter((s) => s.state === 'done' && !s.check && s.id !== step.id);
     const each = Math.max(600, Math.floor(9000 / Math.max(1, before.length)));
+    const beside = job.steps.filter((s) => s.state === 'doing' && s.id !== step.id);
     const did = step.check ? [] : step.tools.filter((t) => t.status === 'ok' && t.note).slice(-8);
     return [
       `Now: ${nowText()}`,
       `The job: ${job.goal}`,
       `What the user said: ${job.request.slice(0, 3000)}`,
       job.notes.length ? `The user said later, and this counts most:\n${job.notes.map((n) => `- ${n}`).join('\n')}` : '',
+      beside.length ? `Others work on this at the same time. Leave their part to them, and do not change the same files:\n${beside.map((s) => `- ${s.text} (${s.who})`).join('\n')}` : '',
       did.length ? `This step was interrupted before. Already done in it, do not do that twice:\n${did.map((t) => `- ${t.note}`).join('\n')}` : '',
       before.length ? `What came out of earlier steps:\n${before.map((s) => `- ${s.text}: ${(s.result ?? '').slice(0, each)}`).join('\n')}` : ''
     ]

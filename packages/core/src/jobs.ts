@@ -214,70 +214,103 @@ export class Jobs {
     this.onNews?.(structuredClone(job));
   }
 
+  /**
+   * Steps that do not need each other are done side by side, one for each worker. Whoever has two of them does
+   * one after the other. A question, a failure or a change waits until everybody has put down what they hold.
+   */
   private async loop(l: { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string }): Promise<void> {
     const { job, ac } = l;
+    const going = new Map<Step, Promise<{ step: Step; r: StepOutcome }>>();
+    let question: string | undefined;
+    let broke: Step[] = [];
     for (;;) {
       if (ac.signal.aborted) return;
-      if (l.changed !== undefined) {
-        const why = l.changed;
-        l.changed = undefined;
-        await this.revise(job, `The user now says about this: "${why}". Follow that.`, ac.signal);
-        continue;
-      }
-      const step = ready(job.steps)[0] ?? job.steps.find((s) => s.check && s.state === 'todo');
-      if (!step) return this.finish(job, this.outcome(job), job.steps.filter((s) => s.state === 'done').at(-1)?.result ?? job.steps.at(-1)?.result);
-      step.state = 'doing';
-      job.state = 'working';
-      this.write(job);
-      l.stepAc = new AbortController();
-      const signal = AbortSignal.any([ac.signal, l.stepAc.signal]);
-      if (step.check) {
-        const c = await this.work.check(job, step, signal).catch((e: Error) => (signal.aborted ? undefined : { met: false, evidence: `I could not check it: ${e.message}`, answer: '' }));
-        if (ac.signal.aborted) return;
-        if (!c) {
-          step.state = 'todo';
+      if (!going.size) {
+        if (l.changed !== undefined) {
+          const why = l.changed;
+          l.changed = undefined;
+          question = undefined;
+          broke = [];
+          await this.revise(job, `The user now says about this: "${why}". Follow that.`, ac.signal);
           continue;
         }
-        step.state = c.met ? 'done' : 'failed';
-        step.result = c.evidence;
-        job.evidence = c.evidence;
-        // Not there yet, and it has not tried often: what is missing becomes the next steps.
-        if (!c.met && job.changes < MAX_CHANGES + 2) {
-          this.write(job);
-          await this.revise(job, `Looking at the whole, the goal is not met yet: ${c.evidence.slice(0, 600)}. Plan what is still missing.`, ac.signal);
-          if (ac.signal.aborted) return;
-          if (l.changed !== undefined || job.steps.some((s) => s.state === 'todo' && !s.check)) continue;
+        if (question !== undefined) {
+          this.pause(job, question, true);
+          this.live.delete(job.id);
+          return;
         }
-        const did = job.steps.filter((s) => s.state === 'done' && !s.check);
-        return this.finish(job, c.met ? this.outcome(job) : did.length ? 'partly' : 'failed', c.answer || did.map((s) => s.result).filter(Boolean).at(-1) || c.evidence);
+        if (broke.length) {
+          const what = broke.map((s) => `The step "${s.text}" did not work: ${(s.result ?? '').slice(0, 400)}.`).join(' ');
+          broke = [];
+          if (job.changes < MAX_CHANGES) await this.revise(job, `${what} Find another way to reach the goal, or leave that part out if there is none.`, ac.signal);
+          skipBlocked(job.steps);
+          continue;
+        }
       }
-      let r: StepOutcome;
-      try {
-        r = await this.work.step(job, step, signal);
-      } catch (e) {
-        r = { state: 'failed', text: (e as Error).message };
+      const free = l.changed !== undefined || question !== undefined || broke.length ? [] : ready(job.steps).filter((s) => !s.check);
+      if (!going.size) l.stepAc = new AbortController();
+      const signal = AbortSignal.any([ac.signal, l.stepAc!.signal]);
+      let more = false;
+      for (const step of free) {
+        if ([...going.keys()].some((x) => x.who === step.who)) continue;
+        step.state = 'doing';
+        job.state = 'working';
+        more = true;
+        going.set(step, Promise.resolve().then(() => this.work.step(job, step, signal)).then((r) => ({ step, r }), (e: Error) => ({ step, r: { state: 'failed', text: e.message } as StepOutcome })));
       }
+      if (more) this.write(job);
+      if (!going.size) {
+        const last = job.steps.find((s) => s.check && s.state === 'todo');
+        if (!last) return this.finish(job, this.outcome(job), job.steps.filter((s) => s.state === 'done').at(-1)?.result ?? job.steps.at(-1)?.result);
+        if (await this.lastLook(l, last, signal)) return;
+        continue;
+      }
+      const { step, r } = await Promise.race(going.values());
+      going.delete(step);
       if (ac.signal.aborted) return;
       for (const t of step.tools) if (t.status === 'running') t.status = 'cancelled';
       if (l.changed !== undefined) {
         // The user changed something in the middle of it. What it got so far is only kept if it had finished.
-        Object.assign(step, r.state === 'done' && !l.stepAc.signal.aborted ? { state: 'done', result: r.text } : { state: 'todo' });
+        Object.assign(step, r.state === 'done' && !l.stepAc!.signal.aborted ? { state: 'done', result: r.text } : { state: 'todo' });
         continue;
       }
       step.result = r.text;
       if (r.state === 'ask') {
         step.state = 'todo';
-        this.pause(job, r.text, true);
-        this.live.delete(job.id);
-        return;
+        question ??= r.text;
+      } else {
+        step.state = r.state;
+        if (r.state === 'failed') broke.push(step);
       }
-      step.state = r.state;
       this.write(job);
-      if (r.state === 'failed') {
-        if (job.changes < MAX_CHANGES) await this.revise(job, `The step "${step.text}" did not work: ${r.text.slice(0, 400)}. Find another way to reach the goal, or leave that part out if there is none.`, ac.signal);
-        skipBlocked(job.steps);
-      }
     }
+  }
+
+  /** Was the goal met? True when the job is over, or was stopped. */
+  private async lastLook(l: { job: Job; ac: AbortController; changed?: string }, step: Step, signal: AbortSignal): Promise<boolean> {
+    const { job, ac } = l;
+    step.state = 'doing';
+    job.state = 'working';
+    this.write(job);
+    const c = await this.work.check(job, step, signal).catch((e: Error) => (signal.aborted ? undefined : { met: false, evidence: `I could not check it: ${e.message}`, answer: '' }));
+    if (ac.signal.aborted) return true;
+    if (!c) {
+      step.state = 'todo';
+      return false;
+    }
+    step.state = c.met ? 'done' : 'failed';
+    step.result = c.evidence;
+    job.evidence = c.evidence;
+    // Not there yet, and it has not tried often: what is missing becomes the next steps.
+    if (!c.met && job.changes < MAX_CHANGES + 2) {
+      this.write(job);
+      await this.revise(job, `Looking at the whole, the goal is not met yet: ${c.evidence.slice(0, 600)}. Plan what is still missing.`, ac.signal);
+      if (ac.signal.aborted) return true;
+      if (l.changed !== undefined || job.steps.some((s) => s.state === 'todo' && !s.check)) return false;
+    }
+    const did = job.steps.filter((s) => s.state === 'done' && !s.check);
+    this.finish(job, c.met ? this.outcome(job) : did.length ? 'partly' : 'failed', c.answer || did.map((s) => s.result).filter(Boolean).at(-1) || c.evidence);
+    return true;
   }
 
   /** A step that failed and was done another way does not count against the whole. */
@@ -386,7 +419,8 @@ export class Jobs {
       const j = JSON.parse(r.data) as Job;
       if (this.live.has(j.id) || j.asks) continue;
       const cut = j.steps.filter((s) => s.state === 'doing');
-      const risky = cut.find((s) => s.tools.some((t) => !this.looksOnly(t.tool) && !again(t)));
+      const unsure = cut.filter((s) => s.tools.some((t) => !this.looksOnly(t.tool) && !again(t)));
+      const risky = unsure[0];
       for (const s of cut) {
         s.state = 'todo';
         for (const t of s.tools) if (t.status === 'running') t.status = 'cancelled';
@@ -403,7 +437,7 @@ export class Jobs {
       }
       const last = risky?.tools.filter((t) => !this.looksOnly(t.tool) && !again(t)).at(-1);
       const command = last?.tool === 'run_command' ? (last.args as { command?: string } | undefined)?.command : undefined;
-      if (risky) this.pause(j, `I was closed in the middle of "${risky.text}", so part of it may already have happened${command ? ` (I was running “${safe(command.slice(0, 120))}”)` : ''}. Should I do that step again, skip it, or stop?`, true);
+      if (risky) this.pause(j, `I was closed in the middle of ${unsure.map((s) => `"${s.text}"`).join(' and ')}, so part of it may already have happened${command ? ` (I was running “${safe(command.slice(0, 120))}”)` : ''}. Should I do ${unsure.length > 1 ? 'those steps' : 'that step'} again, skip ${unsure.length > 1 ? 'them' : 'it'}, or stop?`, true);
       else {
         j.waits = undefined;
         j.state = 'working';
