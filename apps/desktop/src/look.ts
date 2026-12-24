@@ -20,9 +20,10 @@ export interface Look {
   buttons: { id: string; label: string; say: string }[];
   talk: "short" | "normal" | "full";
   manner: string;
+  persona: "dry" | "warm" | "plain";
 }
 
-export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "memory", "reach"], buttons: [], talk: "normal", manner: "" };
+export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "workshop", "terminal", "memory", "reach"], buttons: [], talk: "normal", manner: "", persona: "dry" };
 
 export const STYLES: { id: string; name: string; look: Pick<Look, "accent" | "accent2" | "ground"> & { angle?: number } }[] = [
   { id: "lamp", name: "Lamp", look: { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"] } },

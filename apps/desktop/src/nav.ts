@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AppWindow, Blocks, Bot, Brain, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
+import { AppWindow, Blocks, Bot, Box, Brain, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
@@ -15,6 +15,8 @@ export interface Place {
 export const EVERYDAY: Place[] = [
   { id: "home", label: "Chat", icon: MessageSquare, also: ["home", "talk", "message"] },
   { id: "agents", label: "Agents", icon: Bot, also: ["employees", "helpers", "claude code", "codex", "opencode"] },
+  { id: "workshop", label: "Workshop", icon: Box, about: "Things in 3D, built for you, to turn and take apart", also: ["3d", "hologram", "model", "build", "hands", "webcam"] },
+  { id: "terminal", label: "Terminal", icon: SquareTerminal, about: "One terminal for you and Jini", also: ["shell", "powershell", "console", "command", "bash"] },
   { id: "memory", label: "Memory", icon: Brain, also: ["facts", "remember", "know", "people", "learned", "fabric"] },
   { id: "reach", label: "What Jini can use", icon: Plug, also: ["connect", "plugins", "apps", "integrations", "browser", "sign in"] }
 ];

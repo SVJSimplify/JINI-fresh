@@ -25,7 +25,9 @@ export const LOOK = z.object({
   panels: z.array(z.enum(['clock', 'next', 'work', 'pc'])).max(4).catch(['clock', 'next', 'work', 'pc']),
   hello: z.string().max(60).catch(''),
   /** The sidebar, in this order. */
-  side: z.array(id).max(12).catch(['agents', 'memory', 'reach']),
+  side: z.array(id).max(12).catch(['agents', 'workshop', 'terminal', 'memory', 'reach']),
+  /** Which screens there were when this was saved, so a new one shows up once. */
+  since: z.number().catch(2),
   /** Buttons for what the user asks often. */
   buttons: z.array(z.object({ id, label: z.string().trim().min(1).max(28), say: z.string().trim().min(1).max(2000) })).max(8).catch([]),
   /** How it answers. */
@@ -39,7 +41,10 @@ export const PLAIN: Look = LOOK.parse({});
 
 /** Takes over what fits and leaves the rest as it was. */
 export function mix(now: unknown, patch: unknown): Look {
-  const was = LOOK.parse(now && typeof now === 'object' ? now : {});
+  const kept = (now && typeof now === 'object' ? now : {}) as { side?: unknown; since?: unknown };
+  const was = LOOK.parse(kept);
+  // Saved before there was a workshop and a terminal.
+  if (kept.side && kept.since === undefined) was.side = [...new Set([...was.side.slice(0, 1), 'workshop', 'terminal', ...was.side.slice(1)])].slice(0, 12);
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const good = Object.entries(p).filter(([k, v]) => {
     const f = (LOOK.shape as Record<string, z.ZodCatch<z.ZodType>>)[k];

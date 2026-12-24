@@ -80,7 +80,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   const host = opts.host ?? '127.0.0.1';
   const token = opts.token ?? randomBytes(24).toString('hex');
   // SECURITY: any web page can reach a loopback port, so pages from other sites are refused before they can send anything.
-  const wss = new WebSocketServer({ host, port: opts.port ?? 7777, maxPayload: 16 * 1024 * 1024, verifyClient: (i: { origin?: string }) => originOk(i.origin) });
+  const wss = new WebSocketServer({ host, port: opts.port ?? 7777, maxPayload: 112 * 1024 * 1024, verifyClient: (i: { origin?: string }) => originOk(i.origin) });
   await new Promise<void>((res, rej) => {
     wss.once('listening', res);
     wss.once('error', rej);
@@ -103,6 +103,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       pending.set(req.id, { req, answer });
     });
   });
+  jini.windowsOpen = () => clients.size;
   const off = jini.onEvent((e) => {
     // Answered, timed out or withdrawn: it can no longer be answered.
     if (e.type === 'permission.decided') pending.delete(e.request.id);
@@ -330,6 +331,22 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     // Which programs may be started is decided at the PC: phones are not on the list of methods below.
     'coders.add': (p) => jini.addCoder(need(p.name, 'name'), need(p.line, 'line')),
     'coders.remove': (p) => jini.removeCoder(need(p.id, 'id')),
+    // The workshop. Pictures of a model come back from the window that drew it.
+    'workshop.list': () => ({ items: jini.workshop.list(), current: jini.workshop.current }),
+    'workshop.get': (p) => jini.workshop.get(need(p.id, 'id')) ?? null,
+    'workshop.file': (p) => {
+      const f = jini.workshop.file(need(p.id, 'id'));
+      return f ? Buffer.from(f).toString('base64') : null;
+    },
+    'workshop.bring': (p) => jini.workshop.bring(need(p.name, 'name'), Buffer.from(need(p.data, 'data'), 'base64')),
+    'workshop.remove': (p) => jini.workshop.remove(need(p.id, 'id')),
+    'workshop.back': (p) => jini.workshop.back(need(p.id, 'id')) ?? null,
+    'workshop.at': (p) => ((jini.workshop.current = need(p.id, 'id')), true),
+    'workshop.seen': (p) => {
+      const size = Array.isArray(p.size) && p.size.length === 3 ? (p.size.map(Number) as [number, number, number]) : undefined;
+      jini.workshop.seen(need(p.id, 'id'), { picture: typeof p.picture === 'string' && p.picture.length < 3_000_000 ? Buffer.from(p.picture, 'base64') : undefined, loose: Array.isArray(p.loose) ? p.loose.map((x) => String(x).slice(0, 40)).slice(0, 40) : [], size });
+      return true;
+    },
     // Terminals the user shares with Jini. On the PC only.
     'shells.list': () => jini.shells.list(),
     'shells.open': (p) => jini.shells.open({ folder: typeof p.folder === 'string' ? p.folder : undefined, shell: p.shell === 'cmd' || p.shell === 'bash' || p.shell === 'powershell' ? p.shell : undefined, by: 'you', cols: Number(p.cols), rows: Number(p.rows) }),

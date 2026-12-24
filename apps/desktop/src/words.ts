@@ -2,6 +2,16 @@ import type { ToolRun } from "./chat";
 
 /** What a tool does, in words: while it runs, and once it has. */
 const DOING: Record<string, [now: string, done: string, base: string]> = {
+  build_3d: ["Building in the workshop", "Built in the workshop", "build in the workshop"],
+  change_3d: ["Changing the model", "Changed the model", "change the model"],
+  show_3d: ["Going to the workshop", "Showed it in the workshop", "show it in the workshop"],
+  terminal: ["Working in the terminal", "Worked in the terminal", "work in the terminal"],
+  edit_file: ["Editing", "Edited", "edit"],
+  search_files: ["Searching your files for", "Searched your files for", "search your files for"],
+  look_at_picture: ["Looking at", "Looked at", "look at"],
+  screenshot: ["Looking at the screen", "Looked at the screen", "look at the screen"],
+  pc_control: ["Changing something on the PC", "Changed something on the PC", "change something on the PC"],
+  clipboard: ["Using the clipboard", "Used the clipboard", "use the clipboard"],
   open_url: ["Opening", "Opened", "open"],
   open_search: ["Searching for", "Searched for", "search for"],
   open_app: ["Opening", "Opened", "open"],
