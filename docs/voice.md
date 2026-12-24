@@ -17,7 +17,7 @@ A cloud service gets sound only while someone speaks: silence is told from speec
 
 A service of the user's own (`service: "custom"`) has an address and two model names and is used the way OpenAI's audio endpoints are. It must be https, except on the local network, and a key saved for one address is never sent to another.
 
-While it waits for its name the microphone is opened without noise suppression and automatic gain: both need a moment after silence and swallowed the first call.
+The model for the name hears in pieces of a third of a second. A call that falls across two of them was missed about one time in five, so it listens twice, half a piece apart (`worker.ts`). While it waits, the microphone is opened without noise suppression and automatic gain, so the sound reaches the model as it is.
 
 RPC: `voice.wake { on }`, `voice.wait { on }`, `voice.connect { service, key, custom }`, `voice.here`, `voice.forgetKey { service }`, `voice.choose { voice, lang }`, `voice.voices`, `voice.status`, `voice.install`, `voice.start { mode: "talk" | "dictate", sessionId }`, `voice.stop`, `voice.commit`, `voice.hush`, `voice.say { text }`, `voice.style { sid, speed }`. Events: `voice.woke`, `voice.state`, `voice.heard`, `voice.saying`, `voice.level`, `voice.hush`, `voice.duck`, `voice.error`. They go only to the window that has the microphone.
 

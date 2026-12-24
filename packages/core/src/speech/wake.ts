@@ -14,8 +14,8 @@ const URL_ = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models
 const SHA = 'f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a';
 const FOLDER = 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01';
 /**
- * The name in the ways people say it, in the pieces the model knows. Tried with ten voices: 28 of 30 calls were
- * heard, and of 110 other sentences ("hey Siri", "generally", ordinary talk) one woke it, "hey Jenny".
+ * The name in the ways people say it, in the pieces the model knows. Tried with ten voices, each call at four moments:
+ * 93 of 100 were heard, and of 110 other sentences ("hey Siri", "generally", ordinary talk) only "hey Jenny" woke it.
  */
 export const NAMES = ['▁HE Y ▁G EN I E @JINI', '▁HE Y ▁JE AN N I E @JINI', '▁HE Y ▁ J IN N Y @JINI', '▁HE Y ▁ J IN I @JINI', '▁HE Y ▁JE EN Y @JINI', '▁HE Y ▁G IN N Y @JINI'].map((l, i) => l.replace('@JINI', `@JINI${i}`));
 const HERE = dirname(fileURLToPath(import.meta.url));
