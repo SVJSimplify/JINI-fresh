@@ -65,14 +65,60 @@ describe("hands", () => {
     film(20, () => [hand("Right", 0.5, 0.5, true)]);
     expect(Math.abs(sum("rotate"))).toBeLessThan(0.01);
   });
-  it("two open hands take it apart and put it together", () => {
+  const apart = (d: number, y = 0.5) => [hand("Right", 0.5 - d / 2, y), hand("Left", 0.5 + d / 2, y)];
+  it("two open hands take it apart, and palms that meet put it together", () => {
     const { film, s } = stage();
-    film(15, () => [hand("Right", 0.42, 0.5), hand("Left", 0.58, 0.5)]);
+    film(15, () => apart(0.3));
     expect(s.amount).toBe(0);
-    film(25, (k) => [hand("Right", 0.42 - k * 0.25, 0.5), hand("Left", 0.58 + k * 0.25, 0.5)]);
+    film(25, (k) => apart(0.3 + k * 0.5));
+    expect(s.amount).toBeGreaterThan(0.9);
+    film(25, (k) => apart(0.8 - k * 0.62));
+    expect(s.amount).toBe(0);
+    // And apart again, without letting go in between.
+    film(25, (k) => apart(0.18 + k * 0.5));
     expect(s.amount).toBeGreaterThan(0.8);
-    film(25, (k) => [hand("Right", 0.17 + k * 0.25, 0.5), hand("Left", 0.83 - k * 0.25, 0.5)]);
-    expect(s.amount).toBeLessThan(0.1);
+  });
+  it("stays apart when the hands sink, rest, or come back a little", () => {
+    const { film, s } = stage();
+    film(8, () => apart(0.3));
+    film(15, (k) => apart(0.3 + k * 0.55));
+    const full = s.amount;
+    expect(full).toBeGreaterThan(0.9);
+    film(25, (k) => apart(0.85 - k * 0.45, 0.5 + k * 0.35));
+    film(14, () => []);
+    film(20, () => apart(0.4, 0.6));
+    expect(s.amount).toBeGreaterThanOrEqual(full);
+  });
+  it.each([5, 7, 10])("a quick pull in %i pictures counts", (n) => {
+    const { film, s } = stage();
+    film(3, () => apart(0.28));
+    film(n, (k) => apart(0.28 + k * 0.55));
+    expect(s.amount).toBeGreaterThan(0.75);
+  });
+  it("thrown apart until the camera loses both hands, it goes all the way", () => {
+    const { film, s } = stage();
+    film(3, () => apart(0.28));
+    film(4, (k) => apart(0.28 + k * 0.32));
+    film(14, () => []);
+    expect(s.amount).toBe(1);
+  });
+  it("fingers that blur for a moment do not end it", () => {
+    const { film, s } = stage();
+    film(4, () => apart(0.28));
+    film(14, (k) => (k > 0.2 && k < 0.45 ? [hand("Right", 0.5 - (0.28 + k * 0.5) / 2, 0.5, false, true), hand("Left", 0.5 + (0.28 + k * 0.5) / 2, 0.5, false, true)] : apart(0.28 + k * 0.5)));
+    expect(s.amount).toBeGreaterThan(0.8);
+  });
+  it("a quick swipe with a pinch turns it as far as a slow one, also when some pictures are missed", () => {
+    const go = (n: number, miss: (k: number) => boolean) => {
+      const { film, sum } = stage();
+      film(5, () => [hand("Right", 0.75, 0.5, true)]);
+      film(n, (k) => (miss(k) ? [] : [hand("Right", 0.75 - k * 0.5, 0.5, true)]));
+      film(6, () => [hand("Right", 0.25, 0.5, true)]);
+      return sum("rotate");
+    };
+    const slow = go(40, () => false);
+    expect(go(5, () => false)).toBeGreaterThan(slow * 0.93);
+    expect(go(8, (k) => k > 0.3 && k < 0.65)).toBeGreaterThan(slow * 0.93);
   });
   it("two pinches bring it closer", () => {
     const { film, did } = stage();

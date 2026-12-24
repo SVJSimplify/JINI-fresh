@@ -170,7 +170,9 @@ jobs:
           $c.version = "0.1.$env:GITHUB_RUN_NUMBER"
           # Each branch has its own update channel, so an app never turns into another branch's build.
           $channel = switch ($env:GITHUB_REF) { 'refs/heads/feat/jini-autonomous' { 'jini-autonomous' } 'refs/heads/feat/memory-upgrade' { 'jini-memory-upgrade' } default { '' } }
-          if ($channel) { $c.plugins.updater.endpoints = @("https://github.com/SVJSimplify/JINI-fresh/releases/download/$channel-latest/latest.json") }
+          # The preview has gone into the main line. Its builds still reach those who have it, and take them there.
+          $reads = if ($channel -eq 'jini-memory-upgrade') { 'jini-autonomous' } else { $channel }
+          if ($channel) { $c.plugins.updater.endpoints = @("https://github.com/SVJSimplify/JINI-fresh/releases/download/$reads-latest/latest.json") }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "channel=$channel"
           $signed = [bool]$env:SIGN_KEY
           if (-not $signed) { $c.bundle.createUpdaterArtifacts = $false }
@@ -182,6 +184,22 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run tauri -w @jini/desktop -- build --bundles nsis
+      - name: Install it, and use what is really in the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe' | Select-Object -First 1
+          $to = Join-Path $env:RUNNER_TEMP 'jini-installed'
+          Start-Process $exe.FullName -ArgumentList '/S', "/D=$to" -Wait
+          $core = Get-ChildItem $to -Recurse -Filter 'jini-core.mjs' | Select-Object -First 1
+          if (-not $core) { throw 'the core is not in the installer' }
+          $res = $core.DirectoryName
+          # Everything that was prepared has to be on the list of what is packed.
+          $staged = (Resolve-Path 'apps/desktop/src-tauri/resources').Path
+          $gone = Get-ChildItem $staged -Recurse -File | ForEach-Object { $_.FullName.Substring($staged.Length) } | Where-Object { -not (Test-Path -LiteralPath "$res$_") }
+          if ($gone) { $gone | Select-Object -First 20; throw "$(@($gone).Count) files are missing from the installer" }
+          & "$res/node.exe" packages/core/test/windows/installed.mjs $res
+          if ($LASTEXITCODE -ne 0) { throw 'the installed Jini does not work' }
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:

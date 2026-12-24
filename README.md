@@ -7,7 +7,7 @@ A personal AI operator you can chat with. Jini turns plain-language goals into p
 1. Take the newest `Jini_…_x64-setup.exe` from [Releases](https://github.com/SVJSimplify/JINI-fresh/releases) and open it. It is not signed with a Windows certificate yet, so Windows may say it does not know the publisher: choose More info, then Run anyway.
 2. Press Start free, or choose I have my own key. That is the whole setup.
 
-New versions are looked for every hour and fetched quietly. Restart to update appears in the menu once one is ready, and waits for work that is still running. Settings, Updates shows your version and looks at once. Each branch has its own update channel, so a preview build only gets newer preview builds.
+New versions are looked for every hour and fetched quietly. Restart to update appears in the menu once one is ready, and waits for work that is still running. Settings, Updates shows your version and looks at once. 
 
 Everyday screens are Chat, Agents, Workshop, Terminal, Memory, What Jini can use and Settings. What Jini did (with the reason, and what can be put back), reminders, the plan map and the phone are in Settings, everything technical under Advanced. Stop everything shows in the menu whenever something runs (Ctrl and the full stop key).
 
@@ -33,7 +33,7 @@ In the code: `packages/core/src/speech` (`turn.ts` decides when you have finishe
 
 Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named parts, looks at a picture of the result when its language model can see, and puts right what it got wrong. Look at it as a real thing or as a hologram, turn it, take it apart, and ask for changes. Six models come with it.
 
-**Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. More light makes it quicker: webcams slow down in the dark. A sign shows while the camera is on.
+**Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, palms together to make it whole, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. More light makes it quicker: webcams slow down in the dark. A sign shows while the camera is on.
 
 What is built from parts costs nothing beyond your language model. For animals, faces and other soft shapes you can connect [Tripo](https://developers.tripo3d.com/en/keys) with your own key under Models. Each one uses credits there, so Jini asks first. `.glb` files open too.
 
@@ -146,7 +146,7 @@ Prerelease installers are published from `main` (tag `build-N`) and from `feat/j
 
 Run the new setup `.exe` from the latest release to upgrade Jini. After that it keeps itself up to date: it looks at the start and every hour, fetches the signed installer quietly, and offers Restart to update in the menu.
 
-Which builds an app sees is fixed when it is built (`Prepare build config` in `.github/workflows/ci.yml`): `feat/jini-autonomous` and `feat/memory-upgrade` each have a channel of their own, every other build looks at the newest release.
+Which builds an app sees is fixed when it is built (`Prepare build config` in `.github/workflows/ci.yml`): `feat/jini-autonomous` has a channel of its own, and preview builds of `feat/memory-upgrade` lead there too. Every other build looks at the newest release. Before anything is published, CI installs the finished installer and opens a terminal in it (`packages/core/test/windows/installed.mjs`).
 
 Maintainer one-time setup for signed updates:
 1. Generate a signing key: `npx @tauri-apps/cli signer generate -w ~/.tauri/jini.key`

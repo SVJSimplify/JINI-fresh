@@ -32,7 +32,9 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
   let stream: MediaStream;
   try {
     // Small and quick is better here than large and sharp.
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 }, facingMode: "user" } });
+    const want = (frameRate: MediaTrackConstraints["frameRate"]) => navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate, facingMode: "user" } });
+    // Asked for thirty at least, many webcams take each picture more briefly, so quick hands blur less.
+    stream = await want({ min: 30, ideal: 60 }).catch((e: Error) => (e.name === "OverconstrainedError" ? want({ ideal: 60 }) : Promise.reject(e)));
   } catch (e) {
     throw new Error(why(e));
   }

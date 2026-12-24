@@ -68,6 +68,10 @@ const MARGIN = 0.12;
 const spread = (v: number) => (v - MARGIN) / (1 - MARGIN * 2);
 const far = (a: Spot, b: Spot, wide: number) => Math.hypot((a.x - b.x) * wide, a.y - b.y);
 const deep = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+/** Palms this close to each other have met. In heights of the picture, like every distance here. */
+const MEET = 0.36;
+/** Parting this quickly, in heights of the picture a second, is a throw. */
+const THROW = 1.1;
 /** A hand that is gone for less than this was only missed. */
 const MISSED = 0.35;
 
@@ -78,6 +82,8 @@ interface Kept {
   open: boolean;
   /** Since when the fingers say something else than `held`. */
   doubt?: number;
+  /** When it was last seen with its fingers up. A quick move blurs them for a picture or two. */
+  openAt: number;
   /** Two hands did something together. What is left of that does nothing more. */
   spent: boolean;
   /** The palm. Fingers that close move, the palm does not, so turning goes by it. */
@@ -97,6 +103,8 @@ export class Gestures {
   private pair = "";
   private since = 0;
   private from = { far: 0, angle: 0, amount: 0 };
+  /** Two open hands: how far apart they were at least and at most, how quickly they part, and what that led to. */
+  private pull = { near: 0, wide: 0, last: 0, at: 0, speed: 0, way: "" as "" | "apart" | "together" };
 
   constructor(
     private readonly to: Hands3D,
@@ -111,7 +119,7 @@ export class Gestures {
     // Which is which goes by where they were. What the camera calls left and right changes its mind at times.
     const pairs = good.flatMap((h, i) => this.hands.map((k) => ({ i, k, d: far(palmOf(h.points), k.raw, this.wide) }))).sort((a, b) => a.d - b.d);
     const who = new Map<number, Kept>();
-    for (const { i, k, d } of pairs) if (!who.has(i) && free.has(k) && d < 0.45) (who.set(i, k), free.delete(k));
+    for (const { i, k, d } of pairs) if (!who.has(i) && free.has(k) && d < 0.6) (who.set(i, k), free.delete(k));
     good.forEach((h, i) => this.read(who.get(i), h, t, late));
     this.hands = this.hands.filter((k) => t - k.seen <= MISSED);
     this.act(this.hands.filter((k) => k.seen === t), t);
@@ -128,7 +136,7 @@ export class Gestures {
     const cm = w ? deep(w[4]!, w[8]!) * 100 : 0;
     const long = [8, 12, 16, 20].filter((i) => (w ? deep(w[i]!, w[0]!) > deep(w[i - 2]!, w[0]!) * 1.1 : far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12)).length;
     const raw = palmOf(p);
-    const k: Kept = was ?? { id: ++this.count, calm: [new Calm(), new Calm(), new Calm(), new Calm()], held: false, open: false, spent: false, palm: raw, raw, x: 0, y: 0, seen: t, view: { id: 0, points: [], x: 0, y: 0, pinch: 0, held: false } };
+    const k: Kept = was ?? { id: ++this.count, calm: [new Calm(), new Calm(), new Calm(), new Calm()], held: false, open: false, openAt: -9, spent: false, palm: raw, raw, x: 0, y: 0, seen: t, view: { id: 0, points: [], x: 0, y: 0, pinch: 0, held: false } };
     if (!was) this.hands.push(k);
 
     // Closing takes a firmer pinch than staying closed, and one odd picture does not change it.
@@ -142,10 +150,11 @@ export class Gestures {
         if (!closed) k.spent = false;
       }
     }
-    k.open = !k.held && !closed && long >= 4 && flat > 0.5;
+    if (!k.held && !closed && long >= 4 && flat > 0.5) k.openAt = t;
+    k.open = !k.held && !closed && t - k.openAt < 0.22;
 
-    // A palm does not cross half the picture between two pictures. It was found again somewhere else.
-    if (was && far(raw, k.raw, this.wide) > 0.28 && t - k.seen < 0.2) {
+    // No palm is that quick, not even in a hurry: it was found again somewhere else.
+    if (was && far(raw, k.raw, this.wide) > 0.12 + (t - k.seen) * 9) {
       const now = [spread(1 - (p[4]!.x + p[8]!.x) / 2), spread((p[4]!.y + p[8]!.y) / 2), spread(1 - raw.x), spread(raw.y)];
       k.calm.forEach((c, i) => c.from(now[i]!));
       [k.x, k.y] = [now[2]!, now[3]!];
@@ -184,6 +193,7 @@ export class Gestures {
       }
       if (this.doing === "turn" || this.doing === "zoom") this.to.hold(true);
       if (next === "zoom" || next === "pull") this.from = { ...this.between(a!, b!), amount: this.to.amount };
+      if (next === "pull") this.pull = { near: this.from.far, wide: this.from.far, last: this.from.far, at: t, speed: 0, way: "" };
       return mark();
     }
     if (now === "take") this.to.drag(held[0]!.view.x, held[0]!.view.y);
@@ -197,13 +207,33 @@ export class Gestures {
       this.to.rotate(((a!.palm.x + b!.palm.x - a!.x - b!.x) / 2) * 3, ((a!.palm.y + b!.palm.y - a!.y - b!.y) / 2) * 2);
       this.from = { ...this.from, far: d, angle };
     } else if (now === "pull") {
-      const { far: d } = this.between(a!, b!);
-      const gone = d - this.from.far;
-      // Hands that just come into the picture have not decided anything yet.
-      if (t - this.since < 0.25) this.from = { ...this.from, far: d, amount: this.to.amount };
-      else if (Math.abs(gone) > 0.04) this.to.explode(this.from.amount + (gone - Math.sign(gone) * 0.04) * 1.9);
+      this.part(this.between(a!, b!).far, t);
     } else if (now === "point") this.to.hover(a!.view.x, a!.view.y);
     mark();
+  }
+
+  /**
+   * Hands that go apart take it to pieces, as far as they go, and it stays that way: they may sink, rest or come back a
+   * little, as hands do. Only hands that meet put it together again.
+   */
+  private part(d: number, t: number): void {
+    const p = this.pull;
+    const dt = Math.max(0.001, t - p.at);
+    p.speed += ((d - p.last) / dt - p.speed) * (1 - Math.exp(-dt / 0.05));
+    p.last = d;
+    p.at = t;
+    p.near = Math.min(p.near, d);
+    p.wide = Math.max(p.wide, d);
+    if (p.way !== "together" && d < MEET && p.wide - d > 0.12) {
+      this.to.explode(0);
+      // From here they may go apart again.
+      Object.assign(p, { way: "together", near: d, wide: d });
+      this.from.amount = 0;
+    } else if (d - p.near > 0.07 && p.speed > 0.05) {
+      if (p.way === "together") p.wide = d;
+      p.way = "apart";
+      this.to.explode(Math.max(this.to.amount, Math.min(1, this.from.amount + (p.wide - p.near - 0.05) * 1.9)));
+    }
   }
 
   private between(a: Kept, b: Kept): { far: number; angle: number } {
@@ -213,6 +243,12 @@ export class Gestures {
   }
 
   private leave(next: Doing): void {
+    // Nearly all the way is meant all the way.
+    if (this.doing === "pull" && this.pull.way === "apart" && this.to.amount > 0.8) this.to.explode(1);
+    // Thrown apart so quickly that the camera lost them: that was meant all the way.
+    if (this.doing === "pull" && this.pull.way === "apart" && this.pull.speed > THROW) this.to.explode(1);
+    // Hands that meet cover each other, and then the camera sees one or none.
+    if (this.doing === "pull" && this.pull.way !== "together" && this.pull.last < MEET * 1.6 && this.pull.speed < -0.35 && this.pull.wide - this.pull.last > 0.2) this.to.explode(0);
     if (this.doing === "take") this.to.drop();
     if (this.doing === "point" && next !== "point") this.to.unhover();
     if (this.doing === "turn" || this.doing === "zoom") this.to.hold(false);

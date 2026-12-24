@@ -13,10 +13,11 @@ let finder;
 let last = 0;
 let seen = 0;
 let ms = 0;
+/** Not too strict: a hand in motion is blurred, and one that is lost has to be searched for again. */
 const make = (delegate) =>
   HandLandmarker.createFromOptions(
     { wasmLoaderPath: "/hands/vision_wasm_internal.js", wasmBinaryPath: "/hands/vision_wasm_internal.wasm" },
-    { baseOptions: { modelAssetPath: "/hands/hand_landmarker.task", delegate }, runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.55, minTrackingConfidence: 0.5, ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}) }
+    { baseOptions: { modelAssetPath: "/hands/hand_landmarker.task", delegate }, runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.35, ...(delegate === "GPU" ? { canvas: new OffscreenCanvas(1, 1) } : {}) }
   );
 const find = (f, picture) => f.detectForVideo(picture, (last = Math.max(last + 1, performance.now())));
 

@@ -37,7 +37,7 @@ const pictureOf = (i: Item) => (i.starter ? PICTURES[`../assets/workshop/${i.id}
 const HOW: [Doing, string, string][] = [
   ["turn", "Pinch and move", "turns it"],
   ["zoom", "Two pinches", "closer, further, tilt"],
-  ["pull", "Open hands apart", "takes it to pieces"],
+  ["pull", "Open hands apart", "to pieces. Palms together: whole"],
   ["take", "Pinch a piece", "takes it out"]
 ];
 
