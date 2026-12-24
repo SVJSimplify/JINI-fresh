@@ -51,6 +51,7 @@ const put = (next: Job[] | null) => {
 
 client.onStatus((s) => {
   if (s === "connected") void client.call<Job[]>("jobs.list").then(put, () => put([]));
+  else if (s === "disconnected") put(null);
 });
 client.onEvent((e) => {
   if (e.type !== "job.updated") return;

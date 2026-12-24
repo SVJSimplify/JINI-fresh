@@ -98,7 +98,8 @@ function safeUrl(raw) {
   return u.toString();
 }
 
-function waitLoaded(tabId) {
+/** `before`: where the tab was. That page is still "complete" for a moment, and is not the one to wait for. */
+function waitLoaded(tabId, before) {
   return new Promise((resolve) => {
     let done = false;
     const finish = () => {
@@ -119,7 +120,7 @@ function waitLoaded(tabId) {
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.onRemoved.addListener(onRemoved);
     chrome.tabs.get(tabId).then((t) => {
-      if (t.status === 'complete' && t.url && t.url !== 'about:blank') finish();
+      if (t.status === 'complete' && t.url && t.url !== 'about:blank' && t.url !== before) finish();
     }, finish);
   });
 }
@@ -204,6 +205,12 @@ function pageLocate(q) {
     el = cands.find((e) => label(e) === want) ?? cands.find((e) => label(e).includes(want)) ?? null;
   }
   if (!el) return { error: 'element not found' };
+  // The person was asked about what the click names. "Proceed" must not end on "Proceed to pay".
+  if (!q.forType) {
+    const risky = /\b(buy|pay|purchase|checkout|check out|place order|confirm order|subscribe|donate|transfer|send money|delete|remove|unsubscribe|confirm|authorize|allow|grant)\b/i;
+    const says = norm(el.innerText || el.value || el.getAttribute('aria-label') || el.title).slice(0, 120);
+    if (risky.test(says) && !risky.test(`${q.text ?? ''} ${q.selector ?? ''}`)) return { error: `that button says "${says}". Click it by that full text if it is the right one` };
+  }
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const r = el.getBoundingClientRect();
   if (r.width === 0 || r.height === 0) return { error: 'element not visible' };
@@ -245,6 +252,7 @@ async function actNavigate({ url, tabId, show }) {
   // "Open YouTube" is for the person to see. Pages Jini reads for itself stay in the background.
   const target = safeUrl(url);
   let id = tabId;
+  let before;
   if (id === undefined || id === null) {
     const t = await chrome.tabs.create({ url: target, active: show === true });
     id = t.id;
@@ -256,9 +264,10 @@ async function actNavigate({ url, tabId, show }) {
     }
   } else {
     await requireOwned(id);
+    before = (await chrome.tabs.get(id)).url;
     await chrome.tabs.update(id, show === true ? { url: target, active: true } : { url: target });
   }
-  await waitLoaded(id);
+  await waitLoaded(id, before);
   const d = await describeTab(id);
   pushTabs();
   return d;

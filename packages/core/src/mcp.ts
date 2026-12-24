@@ -172,14 +172,16 @@ export class McpManager {
     return r.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, readOnly: t.annotations?.readOnlyHint === true && t.annotations.destructiveHint !== true }));
   }
 
-  async callTool(serverId: string, tool: string, args: Record<string, unknown> = {}, employeeId: string = SYSTEM_ACTOR, signal?: AbortSignal): Promise<unknown> {
+  async callTool(serverId: string, tool: string, args: Record<string, unknown> = {}, employeeId: string = SYSTEM_ACTOR, signal?: AbortSignal, readOnly = false): Promise<unknown> {
     this.authorize(serverId, employeeId);
     await this.connect(serverId);
     try {
       return await this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });
     } catch (e) {
-      // One reconnect for a dropped connection; tool errors and aborts are passed on.
-      if (signal?.aborted || !/closed|not connected|ECONNRESET|EPIPE|socket|fetch failed/i.test((e as Error).message)) throw e;
+      // One reconnect for a dropped connection; tool errors and aborts are passed on. When the connection drops in the
+      // middle, the work may be done already, so only what reads is asked again.
+      const m = (e as Error).message;
+      if (signal?.aborted || !(readOnly ? /closed|not connected|ECONNRESET|EPIPE|socket|fetch failed/i : /not connected|ECONNREFUSED/i).test(m)) throw e;
       await this.disconnect(serverId);
       await this.connect(serverId);
       return this.clients.get(serverId)!.callTool({ name: tool, arguments: args }, undefined, { signal });

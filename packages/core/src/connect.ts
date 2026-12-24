@@ -179,10 +179,15 @@ export class Connector {
     const s = KNOWN.find((k) => k.id === id);
     if (!s?.key) throw new Error('that one does not take a key');
     if (!key.trim() || /\s/.test(key.trim())) throw new Error('that does not look like a key');
+    const as = (x: string) => ({ id: x, name: s.name, transport: 'http' as const, url: s.url, headers: s.key!.header(key.trim()), own: true });
+    // Tried next to the old one first, so a typing mistake does not cost a connection that works.
+    const probe = `${id}-new-key`;
+    this.d.add(as(probe));
+    const works = await this.d.mcp.health(probe).finally(() => this.d.remove(probe));
+    if (!works.connected) throw new Error(`${s.name} did not accept that key`);
     await this.d.remove(id);
-    this.d.add({ id, name: s.name, transport: 'http', url: s.url, headers: s.key.header(key.trim()), own: true });
+    this.d.add(as(id));
     const h = await this.d.mcp.health(id);
-    if (!h.connected) throw new Error(`${s.name} did not accept that key`);
     return this.done(id, s.name, h);
   }
 

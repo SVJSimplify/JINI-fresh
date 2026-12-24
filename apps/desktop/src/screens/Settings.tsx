@@ -109,9 +109,10 @@ function You() {
   const act = useAct();
   const r = useRpc(() => client.call<{ callMe: string }>("profile.get"));
   const [name, setName] = useState("");
+  const saved = r.data?.callMe;
   useEffect(() => {
-    if (r.data) setName(r.data.callMe);
-  }, [r.data]);
+    if (saved !== undefined) setName(saved);
+  }, [saved]);
   if (!online) return null;
   const changed = name.trim() !== (r.data?.callMe ?? "");
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -73,11 +73,15 @@ function Model() {
     setModels([]);
     setListErr("");
   };
+  /** Filled in once. After that it holds what the person types, also when the core restarts. */
+  const filled = useRef(false);
   const load = async (first: boolean) => {
     const r = await client.providerKinds();
     setKinds(r.kinds);
     setActive(r.active);
-    if (first) use(r.active ?? "openai-compatible", r.kinds);
+    if (!first || filled.current) return;
+    filled.current = true;
+    use(r.active ?? "openai-compatible", r.kinds);
   };
   useEffect(() => {
     if (online) void act(() => load(true));

@@ -240,10 +240,15 @@ export class OwnBrowser {
       const p = new Pipe(b.exe, ['--remote-debugging-pipe', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-features=Translate,msEdgeSidebarV2', ...(visible ? ['--new-window'] : ['--headless=new', '--window-size=1280,1600']), ...(this.deps.test?.args ?? []), 'about:blank']);
       p.onEvent = (m, x, s) => this.heard(m, x, s);
       p.onGone = () => this.live === p && this.forget();
-      await p.send('Browser.getVersion', {}, undefined, 30000);
-      await p.send('Target.setDiscoverTargets', { discover: true });
-      // Files are not fetched without the person.
-      await p.send('Browser.setDownloadBehavior', { behavior: visible ? 'default' : 'deny' }).catch(() => undefined);
+      try {
+        await p.send('Browser.getVersion', {}, undefined, 30000);
+        await p.send('Target.setDiscoverTargets', { discover: true });
+        // Files are not fetched without the person.
+        await p.send('Browser.setDownloadBehavior', { behavior: visible ? 'default' : 'deny' }).catch(() => undefined);
+      } catch (e) {
+        p.close();
+        throw e;
+      }
       this.live = p;
       this.visible = visible;
       this.deps.onState?.(this.state());
@@ -254,6 +259,11 @@ export class OwnBrowser {
   }
 
   private heard(method: string, p: Json, session?: string): void {
+    if (method === 'Target.targetDestroyed') {
+      const gone = (p as { targetId: string }).targetId;
+      for (const [k, t] of this.tabs) if (t.target === gone) this.tabs.delete(k);
+      return;
+    }
     const tab = session ? [...this.tabs.values()].find((t) => t.session === session) : undefined;
     if (method === 'Target.targetCreated') {
       // A page that opens another one: go on there.
@@ -347,7 +357,10 @@ export class OwnBrowser {
     if (typeof on === 'number' || /^\d+$/.test(on)) return items.get(Number(on));
     const n = on.trim().toLowerCase();
     const all = [...items.values()];
-    return all.find((i) => i.name.toLowerCase() === n) ?? (all.filter((i) => i.name.toLowerCase().includes(n)).length === 1 ? all.find((i) => i.name.toLowerCase().includes(n)) : undefined);
+    const exact = all.filter((i) => i.name.toLowerCase() === n);
+    // Ten "Add to cart" buttons: the first is only a guess.
+    if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+    return all.filter((i) => i.name.toLowerCase().includes(n)).length === 1 ? all.find((i) => i.name.toLowerCase().includes(n)) : undefined;
   }
 
   /** What kind of field it is, straight from the page. */
@@ -403,6 +416,7 @@ export class OwnBrowser {
   /** A window the person can see, for signing in. It keeps the same profile, so the sign-in is there afterwards. */
   async show(url: string): Promise<void> {
     if (!this.allowed(url)) throw new BrowserProblem('That address cannot be opened here');
+    if (this.pipe && !this.live) await this.pipe.catch(() => undefined);
     if (this.live && !this.visible) {
       const old = this.live;
       this.close();
@@ -413,7 +427,8 @@ export class OwnBrowser {
     const blank = targetInfos.find((x) => x.type === 'page' && x.url === 'about:blank');
     const target = blank?.targetId ?? ((await p.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string }).targetId;
     const t = await this.attach(target);
-    await p.send('Page.navigate', { url }, t.session, 45000);
+    const nav = (await p.send('Page.navigate', { url }, t.session, 45000)) as { errorText?: string };
+    if (nav.errorText) throw new BrowserProblem(`The page did not open (${nav.errorText.replace('net::ERR_', '').replace(/_/g, ' ').toLowerCase()})`);
     await p.send('Page.bringToFront', {}, t.session).catch(() => undefined);
   }
 
@@ -467,7 +482,7 @@ export class OwnBrowser {
             const now = await this.read(k);
             for (const s of steps) {
               const item = s.on === undefined || s.on === 0 || s.on === '' ? undefined : this.item(k, s.on);
-              if ((s.do === 'click' || s.do === 'type') && !item) return notPossible(`There is no "${String(s.on ?? '')}" on the page${did.length ? `. Before that: ${did.join('; ')}` : ''}.\n${await show(k)}`);
+              if ((s.do === 'click' || s.do === 'type') && !item) return notPossible(`There is no single "${String(s.on ?? '')}" on the page. If several have that name, give the number${did.length ? `. Before that: ${did.join('; ')}` : ''}.\n${await show(k)}`);
               const asked = { do: s.do, name: item?.name ?? '', role: item?.role ?? '', text: s.text ?? '', keys: s.keys ?? '' };
               const why = weighty(asked, { exe: 'msedge', title: now.title }, (t) => this.deps.personal(t)) ?? (this.deps.more() ? 'you want to be asked more often' : undefined);
               if (why && s.do !== 'scroll' && s.do !== 'wait' && s.do !== 'back') {

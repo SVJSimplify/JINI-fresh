@@ -85,7 +85,7 @@ export function Waiting({ rows = 3 }: { rows?: number }) {
 /** Offline, loading, failed, empty, or the data. */
 export function Gate<T>({ r, empty, children }: { r: Loaded<T[]>; empty: ReactNode; children: (d: T[]) => ReactNode }) {
   if (!useOnline()) return <Offline />;
-  if (r.err) return <Blank tone="bad" title="That didn't load" hint={r.err} action={<Button label="Try again" size="sm" onClick={r.reload} />} />;
+  if (r.err && !r.data) return <Blank tone="bad" title="That didn't load" hint={r.err} action={<Button label="Try again" size="sm" onClick={r.reload} />} />;
   if (!r.data) return <Waiting />;
   if (!r.data.length) return <>{empty}</>;
   return <>{children(r.data)}</>;
