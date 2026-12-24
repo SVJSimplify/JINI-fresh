@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, Box, FileUp, Hand, LayoutGrid, Rotate3d, Scan, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, AudioLines, Box, FileUp, Hand, LayoutGrid, Rotate3d, Scan, Square, Trash2, Undo2, X } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Echo } from "../components/Echo";
+import { VoiceBar, VoiceTrouble } from "../components/Voice";
 import { ease, Offline } from "../components/Page";
 import { useAct, useOnline, useReducedMotion, useRpc } from "../hooks";
 import { blend, paint, t, useLight, useLook } from "../look";
+import { go } from "../nav";
+import * as voice from "../voice";
 import { stepWords } from "../words";
 import type { Doing } from "../workshop/gestures";
 import { HandLight, watchHands, type Speed, type Watching } from "../workshop/hands";
@@ -63,6 +66,8 @@ export function Workshop() {
   const [apart, setApart] = useState(0);
   const [spin, setSpin] = useState(true);
   const [part, setPart] = useState<{ name: string; note?: string } | null>(null);
+  /** The part that "this" means until another one is picked. */
+  const [pick, setPick] = useState<{ name: string; note?: string } | null>(null);
   const [shelf, setShelf] = useState(false);
   const list = useRpc(() => client.call<{ items: Item[]; current?: string }>("workshop.list"), [], ["workshop.changed"]);
   const wanted = useWanted();
@@ -74,7 +79,7 @@ export function Workshop() {
     void import("../workshop/stage")
       .then(({ Stage }) => {
         if (!live) return;
-        stage.current = new Stage(canvas.current!, { onPoint: setPart, onTags: (x) => labels.put(x), onApart: (v) => setApart(v) });
+        stage.current = new Stage(canvas.current!, { onPoint: setPart, onPick: setPick, onTags: (x) => labels.put(x), onApart: (v) => setApart(v) });
         setReady(true);
       })
       .catch(() => live && setBroken(true));
@@ -112,17 +117,18 @@ export function Workshop() {
 
   const shown = useRef("");
   const put = useCallback(
-    async (id: string) => {
+    async (id: string, flash?: string[]) => {
       const s = stage.current;
       if (!s) return;
       const k = await client.call<Whole | null>("workshop.get", { id });
       if (!k) throw new Error("That model is not there any more");
       const now = `${k.id}.${k.at}`;
       if (shown.current === now) return;
-      setLoading(true);
+      // A new colour is there before anybody could read that it is on its way.
+      if (!flash) setLoading(true);
       try {
         let r;
-        if (k.model) r = await s.show(k.model);
+        if (k.model) r = await s.show(k.model, flash);
         else {
           const f = await client.call<string | null>("workshop.file", { id });
           if (!f) throw new Error("The file of that model is not there any more");
@@ -132,12 +138,17 @@ export function Workshop() {
         if (!r || stage.current !== s) return;
         shown.current = now;
         setItem(k);
-        setPart(null);
+        if (!flash) (setPart(null), setPick(null));
         void client.call("workshop.at", { id }).catch(() => undefined);
         // Whoever built it cannot see this window, so it gets a picture.
-        const picture = s.picture();
-        void client.call("workshop.seen", { id, picture, ...r }).catch(() => undefined);
-        if (picture && !k.starter) void keepThumb(k.id, k.at, picture).catch(() => undefined);
+        const look = () => {
+          const picture = s.picture();
+          void client.call("workshop.seen", { id, picture, ...r }).catch(() => undefined);
+          if (picture && !k.starter) void keepThumb(k.id, k.at, picture).catch(() => undefined);
+        };
+        // Taking the picture stops the view for a blink. After a change it waits until the change has been seen.
+        if (flash) window.setTimeout(() => stage.current === s && shown.current === now && look(), 1600);
+        else look();
       } finally {
         setLoading(false);
       }
@@ -156,7 +167,7 @@ export function Workshop() {
   useEffect(() => {
     if (!ready || !wanted) return;
     void act(async () => {
-      await put(wanted.id);
+      await put(wanted.id, wanted.flash);
       done();
       const s = stage.current;
       if (!s) return;
@@ -166,6 +177,15 @@ export function Workshop() {
       if (wanted.part) s.point(wanted.part);
     });
   }, [ready, wanted, put, act]);
+
+  // Jini has to know what is meant by "this": what is pointed at, or what was picked.
+  const about = part?.name ?? pick?.name;
+  useEffect(() => {
+    if (!item || !online) return;
+    const timer = window.setTimeout(() => void client.call("workshop.point", { id: item.id, part: about }).catch(() => undefined), 70);
+    return () => window.clearTimeout(timer);
+  }, [item, about, online]);
+  useEffect(() => () => void client.call("workshop.point", {}).catch(() => undefined), []);
 
   const bring = (f?: File) =>
     f &&
@@ -210,10 +230,10 @@ export function Workshop() {
       </header>
 
       <AnimatePresence>
-        {part && (
+        {(part ?? pick) && (
           <motion.aside className="shop-part" key="part" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -6 }} transition={{ duration: t(0.3), ease }}>
-            <b>{part.name}</b>
-            {part.note && <p>{part.note}</p>}
+            <b>{(part ?? pick)!.name}</b>
+            {(part ?? pick)!.note && <p>{(part ?? pick)!.note}</p>}
           </motion.aside>
         )}
       </AnimatePresence>
@@ -232,7 +252,7 @@ export function Workshop() {
             <button className="shop-btn shop-icon" onClick={() => void act(async () => { const was = await client.call<Item | null>("workshop.back", { id: item.id }); if (!was) throw new Error("There is no earlier version since Jini started"); await put(item.id); })} title="Take the last change back" aria-label="Take the last change back"><Undo2 size={17} /></button>
           )}
         </div>
-        <Ask item={item} loading={loading} tripo={!!tripo.data?.on} />
+        <Ask item={item} loading={loading} tripo={!!tripo.data?.on} pick={pick?.name} onUnpick={() => stage.current?.pin()} />
       </footer>
 
       <AnimatePresence>
@@ -272,7 +292,12 @@ const IDEAS = ["a mechanical keyboard", "a human heart", "a sports car from the 
 const WAYS = { change: ["Change", "Changes this model"], new: ["New", "Builds it from parts. Costs nothing extra and comes apart"], sculpt: ["Tripo", "Sculpted by Tripo in one piece. Uses your credits there"] } as const;
 
 /** Says what to build, or what should be different. It goes to the same chat as everything else. */
-function Ask({ item, loading, tripo }: { item: Whole | null; loading: boolean; tripo: boolean }) {
+/** Words about what is there already, in whatever mode the box is. */
+const ABOUT_IT = /^(?:(?:please|can you|could you|jini|now)[, ]+)*(?:what|why|how|make (?:this|that|it|the)|paint|colou?r|turn (?:this|that|it|the)|take|pull|put|show (?:it|this)|remove|delete|undo|spin|stop|explode|explain|tell me)\b/i;
+
+function Ask({ item, loading, tripo, pick, onUnpick }: { item: Whole | null; loading: boolean; tripo: boolean; pick?: string; onUnpick: () => void }) {
+  const v = voice.useVoice();
+  const talking = v.state !== "off" && v.mode === "talk";
   const { chat, current } = chats.useChats();
   const [text, setText] = useState("");
   const [how, setHow] = useState<"change" | "new" | "sculpt">("new");
@@ -285,17 +310,22 @@ function Ask({ item, loading, tripo }: { item: Whole | null; loading: boolean; t
   const ways = [...(own ? (["change"] as const) : []), "new" as const, ...(tripo ? (["sculpt"] as const) : [])];
   const step = chat.live?.items.filter((i) => i.kind === "tool" && i.status === "running").at(-1);
   const says = chat.live ? (step?.kind === "tool" ? stepWords(step) : chat.live.text.trim().split("\n").at(-1)?.slice(-140) || "Thinking about it") : mine === current ? chat.lines.at(-1)?.role !== "you" && chat.lines.at(-1)?.text.trim() : "";
+  const talk = () => {
+    // Setting the voice up needs the whole window.
+    if (v.setup?.state !== "ready") go("home");
+    window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }));
+  };
   const send = () => {
     const q = text.trim();
     if (!q) return;
     setMine(current);
     setText("");
-    void chats.send(how === "sculpt" ? `Have Tripo sculpt this for the 3D workshop: ${q}` : fresh || !item ? `Build this in the 3D workshop: ${q}` : `Change the 3D model "${item.name}": ${q}`);
+    void chats.send(item && how !== "sculpt" && (pick || !fresh || ABOUT_IT.test(q)) ? q : how === "sculpt" ? `Have Tripo sculpt this for the 3D workshop: ${q}` : `Build this in the 3D workshop: ${q}`);
   };
   return (
     <div className="shop-ask">
       <AnimatePresence initial={false}>
-        {(says || loading) && (
+        {(says || loading) && !talking && (
           <motion.div key="says" className="shop-says" role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} transition={{ duration: t(0.36), ease }}>
             <Echo size={22} mood={chat.live ? "thinking" : "idle"} />
             <p>{says || "Setting it up"}</p>
@@ -303,17 +333,23 @@ function Ask({ item, loading, tripo }: { item: Whole | null; loading: boolean; t
           </motion.div>
         )}
       </AnimatePresence>
+      <VoiceTrouble />
+      {talking ? <VoiceBar /> : (
       <form onSubmit={(e) => (e.preventDefault(), send())}>
-        {ways.length > 1 && (
+        {pick && <button type="button" className="shop-kind shop-pick" onClick={onUnpick} title="This is what you talk about. Press to let go of it">{pick}<X size={12} aria-hidden /></button>}
+        {!pick && ways.length > 1 && (
           <button type="button" className="shop-kind" onClick={() => setHow(ways[(ways.indexOf(how) + 1) % ways.length]!)} title={`${WAYS[how][1]}. Press for: ${WAYS[ways[(ways.indexOf(how) + 1) % ways.length]!][0]}`}>{WAYS[how][0]}</button>
         )}
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={how === "sculpt" ? "A small green dragon, sitting" : fresh ? `Build me ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pick ? "Make this red, or what does this do?" : how === "sculpt" ? "A small green dragon, sitting" : fresh ? `Build me ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
         {chat.live ? (
           <button type="button" className="shop-go" onClick={() => void chats.stop()} aria-label="Stop"><Square size={13} fill="currentColor" /></button>
+        ) : !text.trim() ? (
+          <button type="button" className="shop-go" onClick={talk} onPointerEnter={voice.warm} aria-label="Talk" title="Talk, and point at what you mean"><AudioLines size={17} strokeWidth={2} /></button>
         ) : (
           <button className="shop-go" disabled={!text.trim()} aria-label="Send"><ArrowUp size={17} strokeWidth={2.2} /></button>
         )}
       </form>
+      )}
     </div>
   );
 }

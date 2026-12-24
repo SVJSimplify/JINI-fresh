@@ -106,7 +106,7 @@ export type RpcMethod =
   | "freefall.pointer"
   | "commands.running"
   | "commands.stop"
-  | "voice.wake" | "voice.wait" | "shells.list" | "shells.open" | "shells.past" | "shells.write" | "shells.size" | "shells.name" | "shells.close" | "trust.list" | "trust.add" | "trust.remove" | "workshop.list" | "workshop.get" | "workshop.file" | "workshop.bring" | "workshop.remove" | "workshop.back" | "workshop.at" | "workshop.seen" | "sculpt.status" | "sculpt.connect" | "sculpt.forget"
+  | "voice.wake" | "voice.wait" | "shells.list" | "shells.open" | "shells.past" | "shells.write" | "shells.size" | "shells.name" | "shells.close" | "trust.list" | "trust.add" | "trust.remove" | "workshop.list" | "workshop.get" | "workshop.file" | "workshop.bring" | "workshop.remove" | "workshop.back" | "workshop.at" | "workshop.seen" | "workshop.point" | "sculpt.status" | "sculpt.connect" | "sculpt.forget"
   | "voice.status" | "voice.connect" | "voice.here" | "voice.forgetKey" | "voice.choose" | "voice.voices" | "voice.install" | "voice.cancel" | "voice.warm" | "voice.style" | "voice.start" | "voice.stop" | "voice.commit" | "voice.playing" | "voice.say" | "voice.hush";
 
 export interface SessionInfo {

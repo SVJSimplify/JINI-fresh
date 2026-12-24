@@ -1,5 +1,5 @@
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BackSide, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, EdgesGeometry, Euler, Group, HalfFloatType, LineSegments, Material, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, Plane, PlaneGeometry, PMREMGenerator, Points, Quaternion, Raycaster, RingGeometry, Scene, ShaderMaterial, ShadowMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget
+  ACESFilmicToneMapping, AdditiveBlending, BackSide, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, EdgesGeometry, Euler, Group, HalfFloatType, LineBasicMaterial, LineSegments, Material, MathUtils, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, Plane, PlaneGeometry, PMREMGenerator, Points, Quaternion, Raycaster, RingGeometry, Scene, ShaderMaterial, ShadowMaterial, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
@@ -21,6 +21,8 @@ export interface Tag {
 export interface StageEvents {
   /** The part under the pointer. */
   onPoint(p: { name: string; note?: string } | null): void;
+  /** A part was picked: pressed with the mouse, or pointed at for a moment by hand. It stays until another one is. */
+  onPick(p: { name: string; note?: string } | null): void;
   /** Names of the parts while it is apart, with where they are. Called with every frame. */
   onTags(t: Tag[]): void;
   onApart(amount: number): void;
@@ -37,6 +39,7 @@ interface Piece {
   holo?: ShaderMaterial;
   depth?: Mesh;
   lines?: LineSegments;
+  outline?: LineSegments;
   pull: Vector3;
   /** Dragged there by hand. */
   held: Vector3;
@@ -44,6 +47,10 @@ interface Piece {
   middle: Vector3;
   size: number;
   hot: number;
+  /** What its form was made from. */
+  key?: string;
+  /** Has just changed, and shows it until then. */
+  flash?: number;
 }
 
 const FOV = 34;
@@ -90,6 +97,8 @@ export class Stage {
   private readonly flame2 = new Color("#5fe37a");
   private hot?: Piece;
   private lit?: Piece;
+  private pinned?: Piece;
+  private hotAt = 0;
   private litUntil = 0;
   private slow = 0;
   private quality = 2;
@@ -272,7 +281,7 @@ export class Stage {
     // Light that is already there takes the new colour the next time it is drawn.
     for (const p of this.pieces) {
       p.holo?.dispose();
-      p.lines?.geometry.dispose();
+      (p.outline?.material as Material | undefined)?.dispose();
       (p.lines?.material as Material | undefined)?.dispose();
       if (p.depth) p.body.remove(p.depth);
       if (p.lines) p.body.remove(p.lines);
@@ -317,28 +326,38 @@ export class Stage {
 
   // ---------------------------------------------------------------- the model
 
-  private clear(): void {
+  private clear(keep = new Set<BufferGeometry>()): void {
     this.model.clear();
+    this.grip = undefined;
     for (const p of this.pieces) {
-      p.meshes.forEach((m) => m.geometry.dispose());
+      for (const { geometry: g } of p.meshes)
+        if (!keep.has(g)) {
+          (g.userData.edges as BufferGeometry | undefined)?.dispose();
+          g.dispose();
+        }
       p.real.forEach((m) => m.dispose());
       p.holo?.dispose();
-      p.depth?.geometry.dispose();
-      p.lines?.geometry.dispose();
+      (p.outline?.material as Material | undefined)?.dispose();
       (p.lines?.material as Material | undefined)?.dispose();
     }
     this.pieces = [];
-    this.hot = this.lit = undefined;
+    this.hot = this.lit = this.pinned = undefined;
   }
 
   /** Builds it out of its parts. The old one stays until the new one is there. */
-  async show(m: Model): Promise<{ loose: string[]; size: [number, number, number] } | undefined> {
+  async show(m: Model, flash?: string[]): Promise<{ loose: string[]; size: [number, number, number] } | undefined> {
     const mine = ++this.token;
+    // The same thing with something changed: it stays as it is turned and pulled apart, and only what is new is made.
+    const before = new Map(this.pieces.map((p) => [p.name, p]));
+    const same = before.size > 0 && m.parts.filter((p) => before.has(p.name)).length >= Math.max(before.size, m.parts.length) * 0.6;
+    const known = new Map(this.pieces.flatMap((p) => (p.key ? [[p.key, p.meshes[0]!.geometry] as const] : [])));
     const reach = Math.max(1e-3, ...m.parts.flatMap((p) => p.at.map((v) => Math.abs(v))), ...m.parts.map((p) => Math.max(p.r ?? 0, p.h ?? 0, ...(p.size ?? []))));
-    const made: { p: Part; g: BufferGeometry }[] = [];
+    const made: { p: Part; g: BufferGeometry; key: string }[] = [];
     for (const [i, p] of m.parts.entries()) {
       try {
-        made.push({ p, g: await shapeOf(p, reach) });
+        const { name: _n, note: _o, color: _c, material: _m, spin: _s, swing: _w, pivot: _v, pull: _p, group: _g, ...form } = p;
+        const key = JSON.stringify([reach, form]);
+        made.push({ p, key, g: known.get(key) ?? (await shapeOf(p, reach)) });
       } catch {
         // One part that cannot be drawn does not take the others with it.
       }
@@ -353,17 +372,28 @@ export class Stage {
     }
     if (all.isEmpty()) return undefined;
     const unit = Math.max(...all.getSize(new Vector3()).toArray());
-    this.clear();
+    const pose = same ? { yaw: this.way.yaw, yawTo: this.way.yawTo, pitch: this.way.pitch, pitchTo: this.way.pitchTo, zoom: this.zoom, zoomTo: this.zoomTo, apart: this.apart, apartTo: this.apartTo, roll: this.roll, held: new Map([...before].map(([n, p]) => [n, p.heldTo.clone()])), pin: this.pinned?.name } : undefined;
+    this.clear(new Set(made.map((x) => x.g)));
     const middle = all.getCenter(new Vector3());
-    for (const { p, g } of made) {
+    for (const { p, g, key } of made) {
       const mat = stuff(p.material, p.color, unit, this.s);
       const mesh = new Mesh(g, mat);
       const solid = !["glass", "glow", "liquid"].includes(p.material);
       mesh.castShadow = p.material !== "glow";
       mesh.receiveShadow = solid;
-      this.add({ name: p.name, note: p.note, part: p }, mesh, [mat], middle, p.pull ? new Vector3(...p.pull) : undefined);
+      this.add({ name: p.name, note: p.note, part: p, key }, mesh, [mat], middle, p.pull ? new Vector3(...p.pull) : undefined);
     }
-    return this.placed(all, m.parts);
+    const r = this.placed(all, m.parts);
+    if (pose) {
+      const { yaw, yawTo, pitch, pitchTo, ...rest } = pose;
+      Object.assign(this.way, { yaw, yawTo, pitch, pitchTo });
+      Object.assign(this, { zoom: rest.zoom, zoomTo: rest.zoomTo, apart: rest.apart, apartTo: rest.apartTo, roll: rest.roll });
+      for (const p of this.pieces) p.held.copy(p.heldTo.copy(rest.held.get(p.name) ?? p.heldTo));
+      this.s.uCut.value = 1e6;
+      if (rest.pin) this.trace((this.pinned = this.pieces.find((p) => p.name === rest.pin)));
+    }
+    for (const p of this.pieces) if (flash?.includes(p.name)) p.flash = this.time + 0.7;
+    return r;
   }
 
   /** A ready file. What its maker named is a part. */
@@ -389,7 +419,7 @@ export class Stage {
     return this.placed(all, []);
   }
 
-  private add(who: Pick<Piece, "name" | "note" | "part">, mesh: Mesh, real: Material[], middle: Vector3, pull?: Vector3): void {
+  private add(who: Pick<Piece, "name" | "note" | "part" | "key">, mesh: Mesh, real: Material[], middle: Vector3, pull?: Vector3): void {
     mesh.geometry.computeBoundingBox();
     const b = mesh.geometry.boundingBox!;
     const c = b.getCenter(new Vector3());
@@ -498,7 +528,7 @@ export class Stage {
         p.depth.renderOrder = -1;
         p.depth.onBeforeRender = () => undefined;
         const n = mesh.geometry.attributes.position!.count;
-        p.lines = new LineSegments(n < 160000 ? new EdgesGeometry(mesh.geometry, 32) : new BufferGeometry(), holoLine(tint, this.s));
+        p.lines = new LineSegments((mesh.geometry.userData.edges ??= n < 160000 ? new EdgesGeometry(mesh.geometry, 32) : new BufferGeometry()) as BufferGeometry, holoLine(tint, this.s));
         p.body.add(p.depth, p.lines);
       }
       if (light && p.depth) {
@@ -604,11 +634,31 @@ export class Stage {
     if (!now && t - this.hoverAt < 70) return this.hot;
     this.hoverAt = t;
     const p = this.at(x, y);
+    // Pointed at for a moment by hand, that is the one that is meant.
+    if (this.watching && p && p === this.hot && p !== this.pinned && t - this.hotAt > 550) this.pin(p.name);
     if (p !== this.hot) {
       this.hot = p;
+      this.hotAt = t;
       this.on.onPoint(p ? { name: p.name, note: p.note } : null);
     }
     return p;
+  }
+  /** A fine line around the picked part. A glow would hide its colour, and that may be what one wants to change. */
+  private trace(p?: Piece): void {
+    if (!p || p.outline) return;
+    const g = p.meshes[0]!.geometry;
+    const edges = (g.userData.edges ??= new EdgesGeometry(g, 32)) as BufferGeometry;
+    p.outline = new LineSegments(edges, new LineBasicMaterial({ color: this.flame.clone().lerp(new Color("#ffffff"), 0.25), transparent: true, opacity: 0.85, depthTest: false }));
+    p.outline.renderOrder = 5;
+    p.body.add(p.outline);
+  }
+  /** The one that "this" means from now on. */
+  pin(name?: string): void {
+    const p = name ? this.pieces.find((x) => x.name === name) : undefined;
+    if (p === this.pinned) return;
+    this.pinned = p;
+    this.trace(p);
+    this.on.onPick(p ? { name: p.name, note: p.note } : null);
   }
   unhover(): void {
     if (!this.hot) return;
@@ -650,6 +700,8 @@ export class Stage {
     const down = new Map<number, { x: number; y: number }>();
     let part = false;
     let wide = 0;
+    /** How far the pointer went. A press without a way is a press on that part. */
+    let gone = 0;
     const at = (e: PointerEvent): [number, number] => {
       const r = this.canvas.getBoundingClientRect();
       return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
@@ -666,6 +718,7 @@ export class Stage {
       this.canvas.setPointerCapture(e.pointerId);
       down.set(e.pointerId, { x: e.clientX, y: e.clientY });
       wide = spread();
+      gone = down.size > 1 ? 99 : 0;
       this.way.stop();
       // Together it is one thing and turns. Apart, each part can be taken.
       part = down.size === 1 && (this.apartTo > 0.12 || e.altKey) && this.grab(...at(e));
@@ -679,6 +732,7 @@ export class Stage {
         return;
       }
       const [dx, dy] = [e.clientX - was.x, e.clientY - was.y];
+      gone += Math.abs(dx) + Math.abs(dy);
       down.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (down.size > 1) {
         const now = spread();
@@ -695,7 +749,10 @@ export class Stage {
       if (!down.size) this.hold(false);
       delete this.canvas.dataset.grab;
     };
-    listen("pointerup", up);
+    listen("pointerup", (e) => {
+      if (gone < 6 && down.size === 1 && e.button === 0) this.pin(this.hover(...at(e), true)?.name);
+      up(e);
+    });
     listen("pointercancel", up);
     listen("pointerleave", () => this.unhover());
     listen("dblclick", () => this.reset());
@@ -774,8 +831,13 @@ export class Stage {
         this.m.makeTranslation(c[0], c[1], c[2]).multiply(new Matrix4().makeRotationFromQuaternion(this.q)).multiply(new Matrix4().makeTranslation(-c[0], -c[1], -c[2]));
         this.m.decompose(p.body.position, p.body.quaternion, p.body.scale);
       }
-      const on = p === this.hot || p === this.grip?.p || (p === this.lit && this.time < this.litUntil);
-      p.hot = smooth(p.hot, on ? 1 : 0, 10, dt);
+      const on = p === this.hot || p === this.grip?.p || (p === this.lit && this.time < this.litUntil) || (p.flash ?? 0) > this.time;
+      // On the real thing only what has just changed is painted over: a line says enough about the rest, and leaves its colour to be seen.
+      const real = this.look === "real";
+      const paint = (p.flash ?? 0) > this.time ? 0.8 : p === this.lit && on ? 1 : real ? (p === this.pinned ? 0 : on ? 0.22 : 0) : on ? 1 : p === this.pinned ? 0.45 : 0;
+      p.hot = smooth(p.hot, paint, 10, dt);
+      if (real && on) this.trace(p);
+      if (p.outline) p.outline.visible = real && (on || p === this.pinned);
       if (p.holo) p.holo.uniforms.uHot!.value = p.hot;
       if (p.lines) (p.lines.material as ShaderMaterial).uniforms.uHot!.value = p.hot;
       for (const m of p.real)

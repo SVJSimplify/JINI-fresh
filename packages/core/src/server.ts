@@ -154,6 +154,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   };
   // The window whose microphone waits for "Hey Jini". The last half second is kept, so that what was said in one
   // breath with the name is not lost. It never leaves this process unless the name was heard.
+  /** The window that says what is pointed at. When it goes, nobody points any more. */
+  let pointing: WebSocket | undefined;
   let waiting: WebSocket | undefined;
   let recent: Buffer[] = [];
   jini.onWoke = () => {
@@ -346,6 +348,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'sculpt.status': () => jini.sculptor.status(),
     'sculpt.connect': (p) => jini.sculptor.connect(need(p.key, 'key')),
     'sculpt.forget': () => jini.sculptor.forget(),
+    // What the user looks at and points at, so that "this" means something.
+    'workshop.point': (p, from, ws) => (from === 'phone' ? false : ((pointing = ws), jini.shopTalk.see(typeof p.id === 'string' ? p.id : undefined, typeof p.part === 'string' ? p.part.slice(0, 40) : undefined), true)),
     'workshop.seen': (p) => {
       const size = Array.isArray(p.size) && p.size.length === 3 ? (p.size.map(Number) as [number, number, number]) : undefined;
       jini.workshop.seen(need(p.id, 'id'), { picture: typeof p.picture === 'string' && p.picture.length < 3_000_000 ? Buffer.from(p.picture, 'base64') : undefined, loose: Array.isArray(p.loose) ? p.loose.map((x) => String(x).slice(0, 40)).slice(0, 40) : [], size });
@@ -593,6 +597,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       clearTimeout(authTimer);
       clients.delete(ws);
       micOff(ws);
+      if (ws === pointing) (pointing = undefined), jini.shopTalk.see();
       waitOff(ws);
       jini.browser.handleClose(ws);
     });

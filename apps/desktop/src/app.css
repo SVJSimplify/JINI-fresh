@@ -1003,6 +1003,9 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-ask input::placeholder { color: #a9a8a2; }
 .shop-kind { height: 28px; margin-left: -6px; padding: 0 10px; border: 1px solid var(--edge); border-radius: calc(8px * var(--round)); background: none; color: var(--color-text-secondary); font: inherit; font-size: 12.5px; cursor: pointer; }
 .shop-kind:hover { border-color: #ffffff47; color: #f3f2ed; }
+.shop-pick { display: inline-flex; align-items: center; gap: 5px; max-width: 170px; overflow: hidden; border-color: color-mix(in srgb, var(--flame) 55%, transparent); color: color-mix(in srgb, var(--flame) 60%, #fff); white-space: nowrap; }
+.shop-pick::first-letter { text-transform: uppercase; }
+.shop-ask .voice { --ground: #17191a; background: #1b1d1eee; }
 .shop-go { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: 0; border-radius: calc(11px * var(--round)); background: var(--lamp); color: var(--on-flame); cursor: pointer; transition: opacity var(--quick) var(--ease), transform var(--quick) var(--ease); }
 .shop-go:disabled { opacity: 0.35; cursor: default; }
 .shop-go:not(:disabled):active { transform: scale(0.93); }

@@ -152,7 +152,7 @@ export interface Item {
 }
 type Kept = Item & { model?: Model };
 
-export type Show = { id: string; explode?: number; look?: 'real' | 'holo'; spin?: boolean; part?: string };
+export type Show = { id: string; explode?: number; look?: 'real' | 'holo'; spin?: boolean; part?: string; /** Parts that have just changed. They light up for a moment. */ flash?: string[] };
 export interface Seen {
   picture?: Uint8Array;
   /** Parts that touch nothing. */
@@ -226,6 +226,13 @@ export class Workshop {
     return this.keep({ id: own, name: model.name, about: model.about, kind: 'parts', at: Date.now(), parts: model.parts.length, model });
   }
 
+  /** One part, changed at once. `null` takes it away, and what is undefined goes back to how a new part would have it. */
+  tweak(id: string, name: string, to: Partial<Part> | null): Kept {
+    const k = this.get(id);
+    if (!k?.model) throw new Error('that model has no parts');
+    return this.save(MODEL.parse({ ...k.model, parts: k.model.parts.flatMap((p) => (p.name !== name ? [p] : to ? [{ ...p, ...to }] : [])) }), id);
+  }
+
   /** The last change to a model is taken back. */
   back(id: string): Kept | undefined {
     const i = this.old.map((o) => o.id).lastIndexOf(id);
@@ -276,7 +283,7 @@ export class Workshop {
   }
 
   /** Shows it, waits for the window to draw it, and has somebody with eyes look at it. */
-  private async look(k: Kept, wish: string, signal: AbortSignal, whole = false): Promise<string> {
+  private async look(k: Kept, wish: string, signal: AbortSignal, whole = false, flash?: string[]): Promise<string> {
     if (!this.d.watched()) {
       this.show({ id: k.id });
       return '';
@@ -285,7 +292,7 @@ export class Workshop {
       const t = setTimeout(() => (this.waiting.delete(k.id), done(undefined)), 15000);
       this.waiting.set(k.id, (s) => (clearTimeout(t), done(s)));
     });
-    this.show({ id: k.id });
+    this.show({ id: k.id, ...(flash?.length ? { flash } : {}) });
     const s = await drawn;
     if (!s || signal.aborted) return '';
     const notes = [s.size ? `It is ${s.size.map((v) => Math.round(v * 100) / 100).join(' x ')} in all (x, y, z).` : '', s.loose.length && !whole ? `These parts touch nothing and hang in the air: ${s.loose.slice(0, 12).join(', ')}. Move them to where they belong, unless they are meant to float.` : ''].filter(Boolean);
@@ -380,7 +387,11 @@ export class Workshop {
           const bad = checkModel(m.data);
           if (bad) return notPossible(`Nothing was changed. ${bad}`);
           const now = this.save(m.data, k.id);
-          return ok(`Changed "${now.name}".${await this.look(now, `${now.name}. ${now.about ?? ''}`, ctx.signal)}`, { id: now.id });
+          // New colours need no second look, and somebody is waiting for them.
+          const shape = a.add?.length || a.remove?.length || a.change?.some((c) => Object.entries(c).some(([key, v]) => v !== undefined && !['name', 'rename', 'color', 'material', 'note'].includes(key)));
+          const flash = [...(a.change ?? []).map((c) => c.rename?.trim() || parts.get(c.name.toLowerCase())?.name || c.name), ...(a.add ?? []).map((p) => p.name)].slice(0, 40);
+          if (!shape) return this.show({ id: now.id, flash }), ok(`Changed "${now.name}". The user sees it.`, { id: now.id });
+          return ok(`Changed "${now.name}".${await this.look(now, `${now.name}. ${now.about ?? ''}`, ctx.signal, false, flash)}`, { id: now.id });
         }
       }),
       defineTool({

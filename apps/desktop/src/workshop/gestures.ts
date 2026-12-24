@@ -89,9 +89,13 @@ const MISSED = 0.35;
 
 interface Kept {
   id: number;
-  calm: [Calm, Calm, Calm, Calm];
+  calm: [Calm, Calm, Calm, Calm, Calm, Calm];
+  /** The tip of the first finger. Pointing goes by it. */
+  tip: Spot;
   held: boolean;
   open: boolean;
+  /** The first finger is out and the others are not. */
+  points: boolean;
   /** Since when the fingers say something else than `held`. */
   doubt?: number;
   /** When it was last seen with its fingers up. A quick move blurs them for a picture or two. */
@@ -146,9 +150,10 @@ export class Gestures {
     // Fingers that point at the camera look close together and are not. Depth tells, roughly: fingers that touch
     // are said to be up to five centimetres apart.
     const cm = w ? deep(w[4]!, w[8]!) * 100 : 0;
-    const long = [8, 12, 16, 20].filter((i) => (w ? deep(w[i]!, w[0]!) > deep(w[i - 2]!, w[0]!) * 1.1 : far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12)).length;
+    const out = [8, 12, 16, 20].filter((i) => (w ? deep(w[i]!, w[0]!) > deep(w[i - 2]!, w[0]!) * 1.1 : far(p[i]!, p[0]!, this.wide) > far(p[i - 2]!, p[0]!, this.wide) * 1.12));
+    const long = out.length;
     const raw = palmOf(p);
-    const k: Kept = was ?? { id: ++this.count, calm: [new Calm(), new Calm(), new Calm(), new Calm()], held: false, open: false, openAt: -9, spent: false, palm: raw, raw, x: 0, y: 0, seen: t, view: { id: 0, points: [], x: 0, y: 0, pinch: 0, held: false } };
+    const k: Kept = was ?? { id: ++this.count, calm: [new Calm(), new Calm(), new Calm(), new Calm(), new Calm(), new Calm()], tip: raw, held: false, open: false, points: false, openAt: -9, spent: false, palm: raw, raw, x: 0, y: 0, seen: t, view: { id: 0, points: [], x: 0, y: 0, pinch: 0, held: false } };
     if (!was) this.hands.push(k);
 
     // Closing takes a firmer pinch than staying closed, and one odd picture does not change it.
@@ -164,19 +169,21 @@ export class Gestures {
     }
     if (!k.held && !closed && long >= 3 && flat > 0.45) k.openAt = t;
     k.open = !k.held && !closed && t - k.openAt < 0.22;
+    k.points = out.includes(8) && !out.includes(16) && !out.includes(20);
 
     // No palm is that quick, not even in a hurry: it was found again somewhere else.
     if (was && far(raw, k.raw, this.wide) > 0.12 + (t - k.seen) * 9) {
-      const now = [spread(1 - (p[4]!.x + p[8]!.x) / 2), spread((p[4]!.y + p[8]!.y) / 2), spread(1 - raw.x), spread(raw.y)];
+      const now = [spread(1 - (p[4]!.x + p[8]!.x) / 2), spread((p[4]!.y + p[8]!.y) / 2), spread(1 - raw.x), spread(raw.y), spread(1 - p[8]!.x), spread(p[8]!.y)];
       k.calm.forEach((c, i) => c.from(now[i]!));
       [k.x, k.y] = [now[2]!, now[3]!];
     }
     k.raw = raw;
     const by = Math.min(0.07, Math.max(0, late)) * 0.7;
-    const at = (i: 0 | 1 | 2 | 3, v: number) => (k.calm[i].next(v, t), k.calm[i].ahead(by));
+    const at = (i: 0 | 1 | 2 | 3 | 4 | 5, v: number) => (k.calm[i].next(v, t), k.calm[i].ahead(by));
     const x = at(0, spread(1 - (p[4]!.x + p[8]!.x) / 2));
     const y = at(1, spread((p[4]!.y + p[8]!.y) / 2));
     k.palm = { x: at(2, spread(1 - raw.x)), y: at(3, spread(raw.y)) };
+    k.tip = { x: at(4, spread(1 - p[8]!.x)), y: at(5, spread(p[8]!.y)) };
     k.seen = t;
     // The drawn hand goes the same way ahead as what it holds.
     const [mx, my] = [k.palm.x - spread(1 - raw.x), k.palm.y - spread(raw.y)];
@@ -188,7 +195,7 @@ export class Gestures {
     if (all.length < this.hands.length && this.doing && this.doing !== "point") return;
     const [a, b] = all;
     const held = all.filter((k) => k.held && !k.spent);
-    const now: Doing = held.length > 1 ? "zoom" : held.length === 1 && !all.some((k) => k.spent) ? (this.doing === "take" ? "take" : "turn") : all.length > 1 && all.every((k) => k.open) ? "pull" : all.length === 1 && !a!.open && !a!.held && a!.doubt === undefined ? "point" : "";
+    const now: Doing = held.length > 1 ? "zoom" : held.length === 1 && !all.some((k) => k.spent) ? (this.doing === "take" ? "take" : "turn") : all.length > 1 && all.every((k) => k.open) ? "pull" : all.length === 1 && !a!.open && !a!.held && a!.doubt === undefined && a!.points ? "point" : "";
     const pair = now === "point" || now === "" ? "" : (held.length ? held : all).map((k) => k.id).sort().join();
     const mark = () => all.forEach((k) => ([k.x, k.y] = [k.palm.x, k.palm.y]));
     if (now !== this.doing || pair !== this.pair) {
@@ -220,7 +227,9 @@ export class Gestures {
       this.from = { ...this.from, far: d, angle };
     } else if (now === "pull") {
       this.part(this.between(a!, b!).far, t);
-    } else if (now === "point") this.to.hover(a!.view.x, a!.view.y);
+    } else if (now === "point") this.to.hover(a!.tip.x, a!.tip.y);
+    // The ring goes where the finger points.
+    if (this.doing === "point") [a!.view.x, a!.view.y] = [a!.tip.x, a!.tip.y];
     mark();
   }
 

@@ -36,6 +36,9 @@ export function colourOf(v: unknown): string | undefined {
   return COLOURS[s] ?? COLOURS[s.split(/[\s-]+/).at(-1) ?? ''];
 }
 
+/** The material a word means, if it means one. */
+export const matterOf = (w: string): string | undefined => (['metal', 'brushed', 'chrome', 'gold', 'copper', 'plastic', 'rubber', 'glass', 'ceramic', 'wood', 'stone', 'fabric', 'leather', 'carbon'].includes(w) ? w : MATTER[w]);
+
 /** One part as it was meant. `known` are the names a part may have, `matter` and `shapes` the words that are allowed. */
 export function mendPart(raw: unknown, i: number, known: string[], matter: readonly string[], shapes: readonly string[]): unknown {
   const p = unwrap(raw);

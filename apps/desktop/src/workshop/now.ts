@@ -7,6 +7,7 @@ export interface Show {
   look?: "real" | "holo";
   spin?: boolean;
   part?: string;
+  flash?: string[];
 }
 let last: (Show & { n: number }) | undefined;
 let n = 0;

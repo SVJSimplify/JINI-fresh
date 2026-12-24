@@ -63,6 +63,8 @@ export function go(id: string) {
   subs.forEach((f) => f());
 }
 
+export const here = (): string => at;
+
 export function usePlace(): string {
   return useSyncExternalStore(
     (f) => {

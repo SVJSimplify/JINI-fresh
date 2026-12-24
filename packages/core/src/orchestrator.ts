@@ -70,6 +70,7 @@ import { pcTools } from './pc.js';
 import { Shells } from './shells.js';
 import { Trust } from './trust.js';
 import { Sculptor } from './sculpt.js';
+import { ShopTalk } from './shoptalk.js';
 import { Workshop } from './workshop.js';
 import { Store } from './store.js';
 import { Live, type LiveAnswer, type LiveCheck } from './live.js';
@@ -260,6 +261,7 @@ export class Jini extends EventEmitter {
   readonly trust: Trust;
   readonly workshop: Workshop;
   readonly sculptor: Sculptor;
+  readonly shopTalk: ShopTalk;
   /** How many windows are open that can draw. */
   windowsOpen: () => number = () => 0;
   readonly talk: Talk;
@@ -439,6 +441,7 @@ export class Jini extends EventEmitter {
       watched: () => this.windowsOpen() > 0,
       models: () => this.lookers()
     });
+    this.shopTalk = new ShopTalk(this.workshop);
     this.sculptor = new Sculptor({ store: this.store, workshop: this.workshop, broker: this.broker, onChange: () => this.emitEvent({ type: 'workshop.changed' }) });
     this.shells = new Shells({
       env: this.env,
@@ -1029,6 +1032,11 @@ export class Jini extends EventEmitter {
   async handle(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const clean = text.trim();
     if (!clean) throw new Error('empty request');
+    // "Make this red", said while pointing at something in the workshop, is done before anybody has to think.
+    if (opts.origin !== 'automation' && !opts.files?.length) {
+      const says = this.shopTalk.quick(clean);
+      if (says) return this.say(opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession(), clean, says);
+    }
     const model = await this.agentModel();
     if (model) return this.handleWithAgent(clean, model, opts);
     // No model yet: simple rules answer, and the chat is kept all the same.
@@ -1736,7 +1744,7 @@ export class Jini extends EventEmitter {
         history,
         pictures: t.pictures,
         // What memory adds for this one message goes to the model with it, and is never saved as something the user said.
-        text: `${text}\n\n(Now: ${nowText()})${this.fabric.forMessage(text, page.ids, session?.id)}${this.takeNote(session?.id)}`,
+        text: `${text}\n\n(Now: ${nowText()})${session ? this.shopTalk.note() : ''}${this.fabric.forMessage(text, page.ids, session?.id)}${this.takeNote(session?.id)}`,
         maxSteps: MAX_STEPS,
         secondLook: (reply: string, done: ToolOutcome[], round: number) => (round === 0 ? gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))) : undefined) ?? (check ? check(reply, done, round) : undefined),
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),

@@ -11,7 +11,7 @@ import { Sidebar } from "./components/Sidebar";
 import { remoteExtensions, useRemoteExtensions } from "./ext";
 import { toggleFullscreen } from "./fullscreen";
 import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
-import { go, usePlace } from "./nav";
+import { go, here, usePlace } from "./nav";
 import { notify } from "./notify";
 import { Activity } from "./screens/Activity";
 import { Advanced } from "./screens/Advanced";
@@ -85,7 +85,10 @@ function useNews() {
       void notify(ok ? `${r.name} is done` : `${r.name} couldn't do it`, r.task);
     } else if (e.type === "extension.changed") void remoteExtensions.refresh();
     // Called by its name: the conversation is in the chat.
-    else if (e.type === "voice.woke") go("home");
+    else if (e.type === "voice.woke") {
+      // In the workshop one goes on pointing while talking.
+      if (here() !== "workshop" || !e.ready) go("home");
+    }
     // What Jini builds, and the terminal it opens, come to the front.
     else if (e.type === "workshop.show") (want(e as unknown as Show), go("workshop"));
     else if (e.type === "shell.opened") go("terminal");
