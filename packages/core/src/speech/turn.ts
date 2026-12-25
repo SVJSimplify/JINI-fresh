@@ -41,7 +41,7 @@ export const isNod = (text: string): boolean => NODS.test(text.trim());
 /** How long to wait after the last word before answering. */
 export function patience(text: string, mode: 'dictate' | 'talk'): number {
   if (endsOpen(text)) return OPEN_MS;
-  const ms = /[.?!]$/.test(text.trim()) && text.trim().split(/\s+/).length > 2 ? DONE_MS : MAYBE_MS;
+  const ms = /[.?!।]$/.test(text.trim()) && text.trim().split(/\s+/).length > 2 ? DONE_MS : MAYBE_MS;
   // Someone who dictates stops to think more often.
   return mode === 'dictate' ? ms + 250 : ms;
 }

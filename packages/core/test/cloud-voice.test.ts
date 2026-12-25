@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '../src/store.js';
 import { VoiceBox } from '../src/speech/box.js';
-import { CLOUD, CloudSpeech, Gate, pieces, wav } from '../src/speech/cloud.js';
+import { CLOUD, CloudSpeech, Gate, inParts, pieces, wav } from '../src/speech/cloud.js';
 import type { FromWorker } from '../src/speech/worker.js';
 
 type Call = { url: string; init: RequestInit };
@@ -177,6 +177,60 @@ describe('listening and speaking with a service', () => {
     for await (const p of pieces(from())) got.push(p.length);
     expect(got.every((n) => n % 2 === 0)).toBe(true);
     expect(got.reduce((a, b) => a + b)).toBe(9006);
+  });
+});
+
+describe('Sarvam', () => {
+  const sarvam = (o: { status?: number; body?: string } = {}) => {
+    const calls: Call[] = [];
+    const fetch = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (o.status) return new Response(o.body ?? '{}', { status: o.status });
+      return url.endsWith('/speech-to-text') ? Response.json({ request_id: 'r', transcript: 'Hello, I am ready.', language_code: 'en-IN' }) : new Response(sound(1) as never);
+    };
+    return { calls, fetch, net: { key: KEY, signal: AbortSignal.timeout(2000), fetch } };
+  };
+  const body = (c: Call) => JSON.parse(c.init.body as string);
+  it('is tried both ways and then used, with its own voices', async () => {
+    const s = sarvam();
+    const b = box(s.fetch);
+    expect(await b.v.connect('sarvam', KEY)).toMatchObject({ now: 'sarvam', voice: 'ratan', lang: 'en' });
+    expect(s.calls.map((c) => c.url)).toEqual(['https://api.sarvam.ai/text-to-speech/stream', 'https://api.sarvam.ai/speech-to-text']);
+    expect(s.calls.every((c) => (c.init.headers as Record<string, string>)['api-subscription-key'] === KEY)).toBe(true);
+    const voices = await b.v.voices();
+    expect([voices.length, new Set(voices.map((v) => v.id)).size]).toEqual([37, 37]);
+    expect(b.v.choose({ voice: 'priya', lang: 'auto' })).toMatchObject({ voice: 'priya', lang: 'auto' });
+    b.v.post({ t: 'say', id: 1, text: 'Done.', voice: 0, speed: 1.05, lang: 'en' });
+    await until(() => b.heard.some((m) => m.t === 'said'));
+    expect(body(s.calls[2]!)).toMatchObject({ speaker: 'priya', model: 'bulbul:v3', language_code: 'en-IN', pace: 1.05, speech_sample_rate: 24000, output_audio_codec: 'linear16' });
+  });
+  it('reads each language as what it is, English words in it too', async () => {
+    const s = sarvam();
+    for (const text of ['Hello', 'नमस्ते', 'మీ file ready', 'வணக்கம்', 'ನಮಸ್ಕಾರ']) await CLOUD.sarvam.speak(s.net, { text, voice: 'ratan', speed: 1, rate: 24000 });
+    expect(s.calls.map((c) => body(c).language_code)).toEqual(['en-IN', 'hi-IN', 'te-IN', 'ta-IN', 'kn-IN']);
+  });
+  it('hears in the language that was chosen, or finds out', async () => {
+    const s = sarvam();
+    for (const l of ['en', 'te', 'auto'] as const) await CLOUD.sarvam.hear(s.net, sound(1), l);
+    const f = s.calls.map((c) => c.init.body as FormData);
+    expect(f.map((x) => [x.get('model'), x.get('mode'), x.get('language_code'), x.get('keyterms')])).toEqual([['saaras:v4', 'transcribe', 'en-IN', '["Jini"]'], ['saaras:v4', 'codemix', 'te-IN', '["Jini"]'], ['saaras:v4', 'codemix', 'unknown', '["Jini"]']]);
+  });
+  it('gets long speech in parts under 30 seconds, cut where it is quiet, with nothing lost', async () => {
+    const pcm = sound(65);
+    pcm.fill(0, 25 * 32000, 25 * 32000 + 9600);
+    const parts = inParts(pcm, 28, 16000);
+    expect(parts.every((p) => p.length <= 28 * 32000 && p.length % 2 === 0)).toBe(true);
+    expect(Buffer.concat(parts).equals(Buffer.from(pcm))).toBe(true);
+    expect(parts[0]!.length / 32000).toBeCloseTo(25.1, 0);
+    const s = sarvam();
+    expect(await CLOUD.sarvam.hear(s.net, pcm, 'en')).toBe('Hello, I am ready. Hello, I am ready. Hello, I am ready.');
+    expect(inParts(sound(5), 28, 16000)).toHaveLength(1);
+  });
+  it('says plainly what is wrong with the key or the account', async () => {
+    const no = (status: number, code: string) => box(sarvam({ status, body: JSON.stringify({ error: { code, message: 'x' } }) }).fetch).v.connect('sarvam', KEY);
+    await expect(no(403, 'invalid_api_key_error')).rejects.toThrow('Sarvam did not accept the key');
+    await expect(no(429, 'insufficient_quota_error')).rejects.toThrow('no credit left');
+    await expect(no(429, 'rate_limit_exceeded_error')).rejects.toThrow('too many requests');
   });
 });
 

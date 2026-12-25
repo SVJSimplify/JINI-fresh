@@ -6,7 +6,7 @@ import { Turn, level, tidy } from './turn.js';
  * Nothing is downloaded. What is said goes to the service, but only from the first word to the end of a
  * sentence: silence is told from speech here, and never sent.
  */
-export type CloudId = 'deepgram' | 'elevenlabs' | 'custom';
+export type CloudId = 'deepgram' | 'elevenlabs' | 'sarvam' | 'custom';
 /** Any service or program that speaks the way most do: /audio/transcriptions and /audio/speech. */
 export interface Custom {
   url: string;
@@ -158,7 +158,56 @@ const elevenlabs: CloudService = {
   }
 };
 
-export const CLOUD: Record<Exclude<CloudId, 'custom'>, CloudService> = { deepgram, elevenlabs };
+/** The language a text is written in, told by its letters. Marathi shares its letters with Hindi. */
+const SCRIPTS: [RegExp, string][] = [
+  [/[\u0c00-\u0c7f]/, 'te-IN'], [/[\u0900-\u097f]/, 'hi-IN'], [/[\u0b80-\u0bff]/, 'ta-IN'], [/[\u0c80-\u0cff]/, 'kn-IN'], [/[\u0d00-\u0d7f]/, 'ml-IN'],
+  [/[\u0980-\u09ff]/, 'bn-IN'], [/[\u0a80-\u0aff]/, 'gu-IN'], [/[\u0a00-\u0a7f]/, 'pa-IN'], [/[\u0b00-\u0b7f]/, 'od-IN']
+];
+const scriptOf = (s: string): string => SCRIPTS.find(([r]) => r.test(s))?.[1] ?? 'en-IN';
+
+/** One request may hold 30 seconds. */
+const SARVAM_S = 28;
+const sarvam: CloudService = {
+  id: 'sarvam',
+  name: 'Sarvam',
+  about: 'Made for India: Hindi, Telugu and more, mixed with English',
+  keyUrl: 'https://dashboard.sarvam.ai/',
+  langs: ['auto', 'en', 'hi', 'te'],
+  voice: 'ratan',
+  async hear(net, pcm, lang) {
+    const said: string[] = [];
+    for (const part of inParts(pcm, SARVAM_S, HEAR_RATE)) {
+      const f = new FormData();
+      f.set('model', 'saaras:v4');
+      // English words in Hindi or Telugu stay in English letters, so the name of an app is still its name.
+      f.set('mode', lang === 'en' ? 'transcribe' : 'codemix');
+      f.set('language_code', lang === 'auto' ? 'unknown' : `${lang}-IN`);
+      f.set('keyterms', JSON.stringify(['Jini']));
+      f.set('file', new Blob([wav(part, HEAR_RATE) as never], { type: 'audio/wav' }), 'speech.wav');
+      const r = await ask(this.name, net, 'https://api.sarvam.ai/speech-to-text', { method: 'POST', headers: { 'api-subscription-key': net.key }, body: f });
+      said.push(((await r.json()) as { transcript?: string }).transcript?.trim() ?? '');
+    }
+    return said.filter(Boolean).join(' ');
+  },
+  speak(net, s) {
+    return ask(this.name, net, 'https://api.sarvam.ai/text-to-speech/stream', {
+      method: 'POST',
+      headers: { 'api-subscription-key': net.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: s.text.slice(0, 3400), language_code: scriptOf(s.text), model: 'bulbul:v3', speaker: s.voice, pace: round(s.speed, 0.5, 2), speech_sample_rate: s.rate, output_audio_codec: 'linear16', enable_preprocessing: true })
+    });
+  },
+  async voices() {
+    return SARVAM_VOICES;
+  }
+};
+
+/** Every one of them speaks all the languages. First those Sarvam itself recommends for English, Hindi and Telugu. */
+const SARVAM_VOICES: CloudVoice[] = [
+  ...Object.entries({ ratan: 'male, best in English and Telugu', ishita: 'female, best in English', shubh: 'male, best in Hindi and Telugu', priya: 'female, best in Hindi and Telugu', neha: 'female, best in Telugu', suhani: 'female, best in Hindi', ashutosh: 'male, best in Hindi' }),
+  ...'aditya ritu rahul pooja rohan simran kavya amit dev shreya varun manan sumit roopa kabir aayan advait anand tanya tarun sunny mani gokul vijay shruti mohit kavitha rehan soham rupali'.split(' ').map((n) => [n, undefined] as const)
+].map(([id, about]) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), about }));
+
+export const CLOUD: Record<Exclude<CloudId, 'custom'>, CloudService> = { deepgram, elevenlabs, sarvam };
 
 export function readCustom(v: unknown): Custom {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
@@ -237,6 +286,27 @@ export function wav(pcm: Uint8Array, rate: number): Uint8Array {
   b.writeUInt32LE(pcm.byteLength, 40);
   b.set(pcm, 44);
   return b;
+}
+
+/** Long sound in parts that are short enough, each cut at the quietest moment of its last five seconds, not through a word. */
+export function inParts(pcm: Uint8Array, seconds: number, rate: number): Uint8Array[] {
+  const most = seconds * rate * 2;
+  const step = Math.round(rate / 20) * 2;
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const parts: Uint8Array[] = [];
+  let from = 0;
+  while (pcm.byteLength - from > most) {
+    let cut = from + most;
+    let least = Infinity;
+    for (let at = from + most - 5 * rate * 2; at + step <= from + most; at += step) {
+      let sum = 0;
+      for (let i = at; i < at + step; i += 2) sum += Math.abs(view.getInt16(i, true));
+      if (sum < least) [least, cut] = [sum, at + step / 2 - ((step / 2) % 2)];
+    }
+    parts.push(pcm.subarray(from, cut));
+    from = cut;
+  }
+  return [...parts, pcm.subarray(from)];
 }
 
 const toPcm = (s: Float32Array): Uint8Array => {
