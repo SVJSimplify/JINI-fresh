@@ -465,6 +465,7 @@ export class Jini extends EventEmitter {
         return this.handle(text, { sessionId, mine: true });
       },
       cancel: (id) => void this.cancelTurn(id),
+      stopped: () => (this.globe.tour.hold(), this.globe.pace(0)),
       busy: (on) => this.setTalking(on),
       answer: (text) => this.broker.answerInWords(text),
       emit: (e) => this.voiceOut?.emit(e),
@@ -661,6 +662,7 @@ export class Jini extends EventEmitter {
         this.emitEvent({ type: 'reminder', id, text });
         this.emitEvent({ type: 'message', goalId: id, text });
       },
+      aloud: { say: (text) => this.talk.talking() && this.talk.say(text), state: () => (this.talk.talking() ? this.talk.state : 'off') },
       sky,
       weather: async (p) => {
         const w = await weatherAt(p, this.webFetch);

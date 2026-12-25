@@ -99,6 +99,7 @@ export type RpcMethod =
   | "news"
   | "workshop.keep"
   | "globe.data"
+  | "globe.history"
   | "app.stay"
   | "active.list"
   | "active.do"

@@ -24,7 +24,16 @@ export interface Street {
   /** Google's own page for the same spot. */
   google: string;
 }
+export interface Stop {
+  name: string;
+  lat: number;
+  lon: number;
+  text: string;
+  link?: string;
+}
 interface State {
+  tour?: { name: string; stops: Stop[]; at: number; held: boolean };
+  time?: { at?: number; speed: number; n: number };
   layers: string[];
   places: { name: string; lat: number; lon: number }[];
   pins: Mark[];
@@ -58,6 +67,8 @@ export interface Doing {
 }
 /** Only these look at where the view is. */
 const LOCAL = new Set(["flights", "ships", "cameras"]);
+/** These come from the last day while one looks at another time (Replay.tsx). */
+export const HAD = new Set(["flights", "military", "ships", "quakes"]);
 /** What the globe of the window can be, to be driven by hand and by words. */
 const guess = (): Level => {
   const kept = localStorage.getItem("globe.level");
@@ -192,6 +203,13 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
   const on = state?.layers.join() ?? "";
   const over_ = state?.places.map((p) => p.name).join() ?? "";
   const keeps = known?.layers;
+  const past = !!state?.time;
+  const touring = !!state?.tour;
+  useEffect(() => {
+    if (!ready || !touring) return;
+    stage.current?.leanOver(0.6);
+    return () => stage.current?.leanOver(0);
+  }, [ready, touring]);
   useEffect(() => {
     if (!ready || !online || !keeps) return;
     const s = stage.current!;
@@ -217,12 +235,12 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
       }
       if (live) timers.add(window.setTimeout(() => void get(id), Math.max(4, Math.min(keep, 3600)) * 1000 + 300));
     };
-    for (const id of ids) void get(id);
+    for (const id of ids) if (!(past && HAD.has(id))) void get(id);
     return () => {
       live = false;
       timers.forEach((x) => window.clearTimeout(x));
     };
-  }, [ready, online, on, over_, local, chosen, keeps, state?.sky?.name]);
+  }, [ready, online, on, over_, past ? "" : local, chosen, keeps, state?.sky?.name, past]);
 
   return { stage, ready, broken, state, known, doing, flame, light, level: chosen, look, rest };
 }

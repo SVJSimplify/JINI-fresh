@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, AudioLines, ExternalLink, Layers, Locate, PersonStanding, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, ChevronLeft, ChevronRight, Pause, Play, ExternalLink, Layers, Locate, PersonStanding, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Echo } from "../components/Echo";
@@ -8,8 +8,9 @@ import { HandsCam } from "../components/HandsCam";
 import { ease, Offline } from "../components/Page";
 import { VoiceBar, VoiceTrouble } from "../components/Voice";
 import type { Area, Mark } from "../globe/stage";
+import { Replay } from "../globe/Replay";
 import { StreetView } from "../globe/StreetView";
-import { useGlobe, type Doing as Going } from "../globe/useGlobe";
+import { useGlobe, type Doing as Going, type Stop } from "../globe/useGlobe";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { change, t, type Look } from "../look";
 import { go } from "../nav";
@@ -34,7 +35,7 @@ const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
 const DRESS: [Look["earth"], string][] = [["real", "Real"], ["holo", "Hologram"], ["thermal", "Thermal"], ["night", "Night vision"], ["crt", "Old screen"]];
 const TRY = [
-  "switch to thermal", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
+  "switch to thermal", "take me round Tokyo", "replay the last day", "tour of the wonders of the world", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
 
 /** The world right now. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
@@ -138,7 +139,12 @@ export function GlobeScreen() {
           <button className="shop-btn shop-icon" onClick={() => stage.current?.reset()} title="The whole world" aria-label="The whole world"><Scan size={17} /></button>
           {known?.home && !state?.sky && <button className="shop-btn shop-icon" onClick={() => stage.current?.go({ lat: known.home!.lat, lon: known.home!.lon, km: 900 })} title={`To ${known.home.name}`} aria-label={`To ${known.home.name}`}><Locate size={17} /></button>}
         </div>
-        <Ask />
+        <Ask quiet={!!state?.tour}>
+          <AnimatePresence initial={false} mode="popLayout">
+            {state?.tour && <Round key="tour" t={state.tour} />}
+            {state?.time && !state.sky && <Replay key="time" stage={stage} time={state.time} layers={state.layers} level={g.level} />}
+          </AnimatePresence>
+        </Ask>
       </footer>
 
       <AnimatePresence>
@@ -158,6 +164,8 @@ export function GlobeScreen() {
                 <div className="globe-both">
                   <button onClick={() => void act(() => client.call("globe.do", { what: "context" }, 60_000))}>Everything here at once</button>
                   <button onClick={() => void act(() => client.call("globe.do", { what: "before" }))}>Back as it was</button>
+                  <button onClick={() => void act(() => client.call("globe.do", { what: "tour" }, 60_000))}>{(g.rest?.km ?? 9999) < 400 ? "Show me round here" : "Tour of the wonders"}</button>
+                  <button onClick={() => void act(() => client.call("globe.do", state?.time ? { what: "now" } : { what: "time", ago: 86400_000, speed: 1440 }))}>{state?.time ? "Back to now" : "Replay the last day"}</button>
                 </div>
               </section>
               {GROUPS.map(([name, ids]) => (
@@ -183,6 +191,27 @@ export function GlobeScreen() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/** Being shown round: where one is, what there is to know, and on to the next. */
+function Round({ t: tour }: { t: { name: string; stops: Stop[]; at: number; held: boolean } }) {
+  const s = tour.stops[tour.at]!;
+  const tell = (what: string, more = {}) => void client.call("globe.do", { what, ...more }).catch(() => undefined);
+  return (
+    <motion.section className="globe-round" aria-label={`Tour of ${tour.name}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: t(0.4), ease }}>
+      <header>
+        <b>{s.name}</b>
+        <small>{tour.at + 1} of {tour.stops.length}</small>
+        <button className="mini" onClick={() => tell("back")} disabled={!tour.at} aria-label="The one before"><ChevronLeft size={17} /></button>
+        <button className="mini" onClick={() => tell("hold", { on: !tour.held })} aria-label={tour.held ? "Go on" : "Wait here"}>{tour.held ? <Play size={15} /> : <Pause size={15} />}</button>
+        <button className="mini" onClick={() => tell("next")} aria-label="The next one"><ChevronRight size={17} /></button>
+        <button className="mini" onClick={() => tell("end")} aria-label="End the tour"><X size={16} /></button>
+      </header>
+      <p>{s.text}</p>
+      {s.link && <button className="globe-source" onClick={() => void client.call("link.open", { url: s.link })}>From Wikipedia, CC BY-SA 4.0</button>}
+      <i aria-hidden>{tour.stops.map((x, i) => <span key={x.name + i} data-on={i <= tour.at || undefined} />)}</i>
+    </motion.section>
   );
 }
 
@@ -381,7 +410,7 @@ function ShipKey({ has }: { has: string }) {
 }
 
 /** The same chat as everywhere, right under the globe. */
-function Ask() {
+function Ask({ quiet, children }: { quiet: boolean; children?: React.ReactNode }) {
   const v = voice.useVoice();
   const talking = v.state !== "off" && v.mode === "talk";
   const { chat, current } = chats.useChats();
@@ -404,7 +433,7 @@ function Ask() {
   return (
     <div className="shop-ask">
       <AnimatePresence initial={false}>
-        {says && !talking && (
+        {says && !talking && !(quiet && !chat.live) && (
           <motion.div key="says" className="shop-says" role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} transition={{ duration: t(0.36), ease }}>
             <Echo size={22} mood={chat.live ? "thinking" : "idle"} />
             <p>{says}</p>
@@ -412,6 +441,7 @@ function Ask() {
           </motion.div>
         )}
       </AnimatePresence>
+      {children}
       <VoiceTrouble />
       {talking ? <VoiceBar /> : (
         <form onSubmit={(e) => (e.preventDefault(), send())}>

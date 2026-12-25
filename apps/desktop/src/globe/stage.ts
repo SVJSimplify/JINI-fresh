@@ -513,6 +513,25 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     });
   }
 
+  /** Another moment than now: the sun, the satellites and everything that is given are of then. */
+  private then?: number;
+  private clock(): number {
+    return this.then ?? Date.now();
+  }
+  at(then: number | undefined, given: Record<string, Mark[]> = {}): void {
+    this.then = then;
+    for (const [id, items] of Object.entries(given)) this.layers.set(id, { data: { items, from: "" }, at: performance.now() });
+    for (const m of Object.values(given).flat()) this.glides.delete(m.id);
+    this.fill();
+    // Its card says what was true then.
+    const fresh = this.hot && this.marks.find((x) => x.m.id === this.hot!.id)?.m;
+    if (fresh && fresh !== this.hot) (this.hot = fresh), this.tells.onPoint(fresh);
+  }
+  /** Leans over a sight, and stands up again. */
+  leanOver(a: number): void {
+    this.leanTo = a;
+    this.wake(1200);
+  }
   private now(): number {
     return (performance.now() - this.t0) / 1000;
   }
@@ -545,8 +564,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
   /** Sorts everything into what flies and what stands, and hands it to the graphics card in one go. */
   private fill(): void {
     this.marks = [];
-    for (const [, l] of this.layers) for (const m of l.data.items) this.marks.push(FLYING.has(m.layer) && this.glides.has(m.id) ? { m, ...this.glides.get(m.id)! } : { m, p: spot(m.lat, m.lon), d: heading(m.lat, m.lon, m.way ?? 0), turn: ((m.fast ?? 0) / 3600 / KM) * (this.moves ? 1 : 0), at: (l.at - this.t0) / 1000 });
-    const now = Date.now();
+    for (const [, l] of this.layers) for (const m of l.data.items) this.marks.push(FLYING.has(m.layer) && this.glides.has(m.id) ? { m, ...this.glides.get(m.id)! } : { m, p: spot(m.lat, m.lon), d: heading(m.lat, m.lon, m.way ?? 0), turn: ((m.fast ?? 0) / 3600 / KM) * (this.moves && this.then === undefined ? 1 : 0), at: (l.at - this.t0) / 1000 });
+    const now = this.clock();
     for (const s of this.sats) {
       const [a, b] = [this.under(s, now), this.under(s, now + 1000)];
       if (!a || !b) continue;
@@ -612,7 +631,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     if (this.line && this.line.id === this.follow) add(arc(spot(...this.line.path[0]!), spot(...this.line.path[1]!), 0), () => 0.55, 0);
     const s = this.sats.find((x) => x.id === (this.hot?.id ?? this.follow)) ?? this.sats.find((x) => x.id === this.follow);
     if (s) {
-      const [now, pts]: [number, V3[]] = [Date.now(), []];
+      const [now, pts]: [number, V3[]] = [this.clock(), []];
       // Half an orbit back and one ahead, over the ground as it turns below.
       for (let i = -24; i <= 72; i++) ((u) => u && pts.push(spot(u.lat, u.lon, 1 + u.km / KM)))(this.under(s, now + i * 75_000));
       add(pts, (t) => (t < 0.25 ? t * 1.2 : 0.7 * (1 - (t - 0.25) / 0.75) + 0.08), 0);
@@ -994,9 +1013,9 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.lean += (this.leanTo - this.lean) * (this.moves ? 1 - Math.exp(-dt * 9) : 1);
     this.u.uNow.value = this.now();
     this.u.uKm.value = v.km;
-    this.u.uSun.value.set(...sun());
+    this.u.uSun.value.set(...sun(this.clock()));
     // The card lets satellites go on by themselves for ten seconds. Then they are worked out anew.
-    if (this.sats.length && !this.skyAt && now - this.satsAt > 10_000) (this.satsAt = now), this.fill();
+    if (this.sats.length && !this.skyAt && this.then === undefined && now - this.satsAt > 10_000) (this.satsAt = now), this.fill();
     if (this.u.uCloud.value && !this.skyAt) {
       // They clear away where one comes down through them.
       const c = Math.min(1, Math.max(0, (v.km - 1500) / 3500));

@@ -567,12 +567,20 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'globe.mine': () => jini.globe.mine(),
     'globe.forget': (p) => (p.kind === 'person' ? jini.globe.removePerson(need(p.id, 'id')) : p.kind === 'trip' ? jini.globe.removeTrip(need(p.id, 'id')) : jini.globe.unwatch(need(p.id, 'id'))),
+    'globe.history': (p) => jini.globe.history(typeof p.most === 'number' ? p.most : undefined),
     'globe.data': (p) => jini.globe.data(layerId(p.layer), typeof p.most === 'number' ? p.most : undefined),
     'globe.toggle': (p) => (jini.globe.toggle(layerId(p.layer), p.on === true), true),
     'globe.do': async (p) => {
       if (p.what === 'clear') jini.globe.clear();
       else if (p.what === 'boxes') jini.globe.boxes();
       else if (p.what === 'wall') jini.globe.wallOff();
+      else if (p.what === 'tour') return jini.globe.showRound(typeof p.name === 'string' && p.name.trim() ? [p.name.trim()] : []);
+      else if (p.what === 'next') jini.globe.tour.go(1);
+      else if (p.what === 'back') jini.globe.tour.go(-1);
+      else if (p.what === 'hold') jini.globe.tour.hold(p.on !== false);
+      else if (p.what === 'end') jini.globe.tour.end();
+      else if (p.what === 'time') return jini.globe.toTime(Number(p.ago) || 0, Number(p.speed) || 0);
+      else if (p.what === 'now') jini.globe.toNow();
       else if (p.what === 'cameras') return jini.globe.watchCameras([]);
       else if (p.what === 'context') return jini.globe.context();
       else if (p.what === 'before') return jini.globe.backAsItWas();

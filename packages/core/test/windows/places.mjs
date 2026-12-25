@@ -49,4 +49,13 @@ for (const c of CAMERA_CITIES) {
   for (const m of good.slice(0, 3)) if (!size) size = await g.picture(m.picture).then((p) => p.length, (x) => (console.log(c.near.name, m.picture, x.message), 0));
   ck(`cameras of ${c.near.name}`, good.length > 0 && size > 1500, `${good.length} of ${all.length}, one picture ${Math.round(size / 1370)} kB, ${good[0]?.name}`);
 }
+// What there is to see, and what is told about it.
+import { named, sights, WONDERS } from '../../dist/globe-tour.js';
+for (const at of [{ name: 'Tokyo', lat: 35.68, lon: 139.76, km: 40 }, { name: 'Hyderabad', lat: 17.385, lon: 78.4867, km: 30 }, { name: 'Paris', lat: 48.8566, lon: 2.3522, km: 14 }]) {
+  const s = await sights(get, at).catch((x) => (console.log(x.message), []));
+  ck(`a tour of ${at.name}`, s.length > 3, s.map((x) => `${x.name} (${x.km.toFixed(1)} km)`).join(', '));
+  if (s[0]) console.log(`   "${s[0].text}"`);
+}
+const won = await named(get, WONDERS, async () => undefined).catch((x) => (console.log(x.message), []));
+ck('the wonders of the world', won.length === 7, won.map((x) => x.name).join(', '));
 process.exit(bad ? 1 : 0);

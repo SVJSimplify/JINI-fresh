@@ -3,6 +3,8 @@ import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
+import { longAgo, Past, type Track } from './globe-past.js';
+import { named, sights, Tour, WONDERS, type TourState } from './globe-tour.js';
 import { factsOf, inside, sift, sums, type Area } from './globe-know.js';
 import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
@@ -32,6 +34,10 @@ export interface GlobeState {
   wall?: Mark[];
   /** Corners and numbers around everything that moves, and where one looks at the edge. */
   boxes?: boolean;
+  /** Being shown round. */
+  tour?: TourState;
+  /** Another time than now: from when on, and how many times faster than life. 0 stands still, and `at` is left out to stay where it is. */
+  time?: { at?: number; speed: number; n: number };
   /** One thing the view stays with. */
   follow?: string;
   /** Turned inside out: the sky over a place. */
@@ -81,6 +87,8 @@ export interface GlobeDeps {
   sky(code: number): string;
   /** How the globe looks. The user keeps it, so it is in their settings. */
   earth(how: 'real' | 'holo' | 'thermal' | 'night' | 'crt'): void;
+  /** Says something aloud, in a conversation that is going on, and what that conversation is doing. */
+  aloud?: { say(text: string): void; state(): 'off' | 'waking' | 'listening' | 'hearing' | 'thinking' | 'speaking' };
   weather(place: string): Promise<Weathers | undefined>;
   reminders(): string;
   /** What agents and jobs got done since then. */
@@ -106,7 +114,7 @@ export function mendGlobe(raw: unknown): unknown {
   const text = (v: unknown): string[] => (typeof v === 'string' && v.trim() ? [v.trim()] : Array.isArray(v) ? v.flatMap(text) : v && typeof v === 'object' && typeof (v as { name?: unknown }).name === 'string' ? [(v as { name: string }).name] : []);
   const at = [...text(a.places), ...text(from ?? origin), ...text(to ?? destination), ...[place, location, address, ...(/^(?:area|unmark|mark|circle)$/i.test(String(a.do ?? action ?? '')) ? [] : [name, query]), city].flatMap(text)].filter((x, i, l) => l.indexOf(x) === i);
   const doing = String(a.do ?? action ?? '').toLowerCase();
-  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', know: 'ask', query: 'ask', list: 'ask', info: 'ask', mark: 'area', circle: 'area', add_area: 'area', remove_area: 'unmark', camera: 'cameras', webcams: 'cameras', context: 'everything', detection: 'boxes', style: 'look', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
+  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', know: 'ask', query: 'ask', list: 'ask', info: 'ask', mark: 'area', circle: 'area', add_area: 'area', remove_area: 'unmark', guide: 'tour', travel: 'time', replay: 'time', rewind: 'time', camera: 'cameras', webcams: 'cameras', context: 'everything', detection: 'boxes', style: 'look', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
   const l = [...text(a.layers), ...text(layer)];
   // "Show Charminar" has no layer: then it is the place itself that is meant.
   const extra = Object.fromEntries((['area', 'unmark'].includes(did) ? ['name', 'km', 'colour', 'note'] : []).flatMap((k) => ((v) => (v === undefined || v === null || v === '' ? [] : [[k, k === 'km' ? Number(String(v).replace(/[^\d.]/g, '')) : k === 'colour' ? ({ green: 'plain', yellow: 'amber', orange: 'amber' } as Record<string, string>)[String(v)] ?? v : v]]))(k === 'name' ? name : (raw as Record<string, unknown>)[k] ?? (k === 'km' ? (raw as Record<string, unknown>).radius : k === 'colour' ? (raw as Record<string, unknown>).color : undefined))));
@@ -289,7 +297,8 @@ export class Globe {
     this.d.changed(this.state, go);
   }
   clear(): void {
-    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined, street: undefined, wall: undefined, boxes: false }, false);
+    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined, street: undefined, wall: undefined, boxes: false, time: undefined }, false);
+    this.tour.end();
   }
   stay(id?: string): void {
     this.set({ follow: id }, false);
@@ -311,7 +320,7 @@ export class Globe {
     if (old && this.now() - old.at < LAYERS[layer].keep * 1000) return old.layer;
     const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships }).then((l) => (layer === 'flights' ? this.withPlane(l).then((x) => this.withTrips(x)) : l));
     this.had.set(key, { at: this.now(), layer: got });
-    void got.then((l) => this.shownNow.set(layer, l.items), () => undefined);
+    void got.then((l) => (this.shownNow.set(layer, l.items), this.past.note(layer, l.items, this.now())), () => undefined);
     got.catch(() => this.had.get(key)?.layer === got && this.had.delete(key));
     // What nobody has looked at for a while is let go.
     if (this.had.size > 24) this.had.delete(this.had.keys().next().value!);
@@ -602,6 +611,82 @@ export class Globe {
   }
   private readonly shownNow = new Map<LayerId, Mark[]>();
 
+  // ---- being shown round, and another time
+
+  readonly past = new Past();
+  readonly tour = new Tour({
+    now: () => this.now(),
+    voice: () => this.d.aloud?.state() ?? 'off',
+    say: (text) => this.d.aloud?.say(text),
+    show: (t, moved) => {
+      const s = t.stops[t.at]!;
+      this.set({ tour: t, ...(moved ? { focus: { lat: s.lat, lon: s.lon, km: s.km }, pins: [{ id: `p:tour${t.at}`, layer: 'pin', name: s.name, lat: s.lat, lon: s.lon, info: s.text }], way: undefined, follow: undefined, sky: undefined, street: undefined } : {}) }, false);
+      // A camera right there is worth more than any picture.
+      if (moved) void camerasAt(this.d.get, [s], 2, false).then(({ items }) => {
+        const near = items.filter((m) => apart(m, s) < Math.max(1.2, s.km));
+        if (near.length && this.tour.state?.stops[this.tour.state.at] === s) this.set({ wall: near }, false);
+      }, () => undefined);
+    },
+    ended: (whole) => {
+      this.set({ tour: undefined, wall: undefined, ...(whole ? { pins: [] } : {}) }, false);
+      if (whole) this.d.aloud?.say('That was the tour.');
+    }
+  });
+  /** Round a city, or from one named sight to the next. */
+  async showRound(names: string[], title?: string): Promise<string> {
+    const m = this.seen.middle;
+    let stops: Awaited<ReturnType<typeof sights>>;
+    let name = title ?? '';
+    if (names.length > 1) {
+      stops = await named(this.d.get, names.slice(0, 12), (n) => this.place(n));
+      name ||= 'Your tour';
+    } else {
+      const p = names[0] ? await this.place(names[0]).catch(() => undefined) : m && m.km < 400 ? { name: 'here', lat: m.lat, lon: m.lon, km: m.km } : undefined;
+      if (names[0] && !p) return `I could not find ${names[0]} on the map.`;
+      stops = p ? await sights(this.d.get, p) : await named(this.d.get, WONDERS, (n) => this.place(n));
+      name ||= p ? (p.name === 'here' ? 'What is around here' : p.name) : 'Wonders of the world';
+    }
+    if (!stops.length) return `I found nothing to show in ${name}. Name the sights, and I take you to them.`;
+    this.set({ layers: [], places: [], boxes: false, time: undefined }, true);
+    this.tour.begin(name, stops);
+    return `${stops.length === 1 ? 'One stop' : `${stops.length} stops`}: ${list(stops.map((s) => s.name))}. Say next, wait, tell me more, or stop the tour.`;
+  }
+  private timed = 0;
+  /** To another time of the last day. `speed`: how many times faster than life it goes on from there. */
+  toTime(ago: number, speed = 0): string {
+    const now = this.now();
+    const at = now - Math.max(0, Math.min(24 * 3600_000, ago));
+    const [fly, can] = [new Set<LayerId>(['flights', 'military', 'ships']), new Set<LayerId>(['quakes', 'satellites', 'flights', 'military', 'ships'])];
+    const layers = this.state.layers.some((l) => can.has(l)) ? this.state.layers : [...this.state.layers, 'quakes' as const];
+    this.tour.end();
+    this.set({ layers, time: { at, speed, n: ++this.timed }, sky: undefined, street: undefined, follow: undefined }, true);
+    const flying = layers.find((l) => fly.has(l));
+    const since = flying && this.past.since(flying);
+    const still = layers.filter((l) => !can.has(l)).map((l) => LAYERS[l].label.toLowerCase());
+    return [
+      speed ? `From ${clock(at)}${dayOf(at, now) === 'today' ? '' : ' yesterday'} until now, in about ${Math.max(5, Math.round((now - at) / speed / 1000))} seconds.` : `This is ${clock(at)}${dayOf(at, now) === 'today' ? '' : ' yesterday'}.`,
+      flying && (since === undefined ? `I have not watched ${LAYERS[flying].label.toLowerCase()} yet, so there is nothing to show of them.` : since > at + 60_000 ? `${LAYERS[flying].label} only from ${clock(since)} on, when I began to watch them.` : ''),
+      still.length ? `${still.join(', ')} can only be shown as of now.`.replace(/^./, (c) => c.toUpperCase()) : ''
+    ].filter(Boolean).join(' ');
+  }
+  /** Goes on from where it stands, faster or slower, or stands still. */
+  pace(speed: number): void {
+    if (this.state.time) this.set({ time: { speed: Math.max(0, Math.min(7200, speed)), n: ++this.timed } }, false);
+  }
+  toNow(): string {
+    if (!this.state.time) return 'It is now already.';
+    this.set({ time: undefined }, false);
+    return 'Back to now.';
+  }
+  /** Everything the window needs to go through the last day by itself. */
+  async history(most = 400): Promise<{ from: number; to: number; quakes: Mark[]; tracks: Track[]; since?: number }> {
+    const to = this.now();
+    const on = this.state.layers;
+    const fly = on.filter((l) => l === 'flights' || l === 'military' || l === 'ships');
+    const quakes = on.includes('quakes') ? (await this.data('quakes').catch(() => undefined))?.items ?? [] : [];
+    return { from: to - 24 * 3600_000, to, quakes, tracks: this.past.of(fly, Math.max(20, Math.min(800, most))), since: fly.length ? this.past.since(fly[0]) : undefined };
+  }
+
   // ---- eyes, instruments, and the whole picture
 
   /** Live pictures from cameras in one place or in several, all at once. */
@@ -865,6 +950,7 @@ export class Globe {
     this.timer.unref?.();
   }
   stop(): void {
+    this.tour.end();
     clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -982,10 +1068,47 @@ export class Globe {
     if (!this.d.isOpen()) return undefined;
     const s = said.trim().replace(/[.!?\s]+$/, '');
     const on = this.seen.on;
-    const m = (r: string) => new RegExp(`${HEY}${r}${BYE}`, 'i').exec(s);
+    const m = (r: string) => new RegExp(`${HEY}(?:${r})${BYE}`, 'i').exec(s);
     const go = '(?:show me|show|pull up|bring up|put up|display|open|find me|find|let me see)';
     const names = (x: string) => x.split(/\s*,\s*(?:and\s+)?(?:also\s+)?|\s+and\s+(?:also\s+)?|\s*&\s*/).map((n) => n.trim()).filter(Boolean);
     try {
+      if (this.tour.state) {
+        if (m('(?:(?:go |on )?(?:to )?(?:the )?next(?: (?:one|stop|place|sight))?|skip(?: (?:it|this|this one))?)')) return this.tour.go(1);
+        if (m('(?:(?:go )?back(?: one)?|(?:the )?(?:previous|last)(?: (?:one|stop|place))?)')) return this.tour.go(-1);
+        if (m('(?:wait|pause|hold on|stay here|hold)(?: (?:here|a moment|a second|the tour))?')) return this.tour.hold(), 'I wait here. Say go on when you are ready.';
+        if (m('(?:go on|continue|carry on|resume|play|keep going)(?: (?:with )?(?:the )?tour)?')) return this.tour.hold(false), 'On we go.';
+        if (m('(?:tell me |say )?more(?: about (?:it|this|that|this place))?')) return this.tour.more();
+        if (m('(?:stop|end|finish|leave|cancel|quit)(?: (?:the|this))?(?: tour)?')) return this.tour.end(), 'The tour is over.';
+      }
+      if (this.state.time) {
+        if (m('(?:go )?(?:back to (?:now|the present|live|today)|now|live|(?:the )?present|(?:stop|end|close) (?:the )?(?:replay|time travel))')) return this.toNow();
+        if (m('(?:pause|wait|hold|freeze|stop)(?: (?:it|here|there|time))?')) return this.pace(0), 'It stands still.';
+        if (m('(?:play|go on|continue|resume|carry on)(?: (?:it|from (?:here|there)))?')) return this.pace(1440), 'It goes on.';
+        if (m('(?:(?:go |play |a bit |much )?faster|speed (?:it )?up)')) return this.pace((this.state.time.speed || 1440) * 2.5), 'Faster.';
+        if (m('(?:(?:go |play |a bit |much )?slower|slow (?:it )?down)')) return this.pace((this.state.time.speed || 1440) / 2.5), 'Slower.';
+      }
+      const past = m('(?:replay|rewind|play back)(?: (?:the globe|the world|the map|it|everything))?(?: (?:to |by |for )?(?:the )?(?:last |past )?(.{3,30}?))?') ?? m('(?:show me |play )?(?:the )?last (.{3,30}?) (?:on the globe|as a replay|in fast motion|in time lapse|as a time lapse)');
+      if (past && (on || /globe|world|map/i.test(s))) {
+        const ago = past[1] ? longAgo(past[1], this.now()) : 24 * 3600_000;
+        if (ago) return this.toTime(ago, Math.max(60, ago / 60_000));
+      }
+      const then = m('(?:go|take (?:me|it)|travel|turn (?:it|time)|wind (?:it )?) ?back (?:in time )?(?:to |by )?(.{3,30}?)(?: in time)?') ?? m('(?:show me |what did |how did |what was |how was )?(?:the globe|the world|the map|the sky|it|this|the flights|the earthquakes)(?: look(?:ed)?(?: like)?)? (.{1,24}? ago|(?:at|around) .{3,14}?|this morning|last night|yesterday)');
+      if (then && (on || /globe|world|map|in time/i.test(s))) {
+        const ago = longAgo(then[1]!, this.now());
+        if (ago) return this.toTime(ago);
+      }
+      const tour = m('(?:(?:please )?(?:take|show|fly|guide|walk) me (?:a )?(?:round|around)|(?:(?:give|show) me|take me on|start|do|i(?:\'d like| want)|let(?:\'|’)s (?:do|have))(?: me)? (?:a |the )?(?:guided |quick |little |short )?(?:city )?tour(?: (?:of|through|around|round|in))?)(?: (.{2,120}?))?');
+      if (tour) {
+        const to = (tour[1] ?? '').replace(/^the (?:world|globe|earth)$/i, 'world');
+        if (/^(?:here|this (?:place|city|area))$/i.test(to) || (!to && on && (this.seen.middle?.km ?? 1e9) < 400)) return await this.showRound([]);
+        if (/^(?:the )?(?:seven |new )*(?:wonders?(?: of the world)?|world)$/i.test(to) || (!to && on)) return await this.showRound(WONDERS, 'Wonders of the world');
+        const many = names(to);
+        // "Show me around the settings" is about something else.
+        if (to && !/\b(?:jini|app|settings?|window|screen|workshop|terminal|house|office|code|repo|project)\b/i.test(to)) {
+          const at = await Promise.all(many.map((n) => this.place(n).catch(() => undefined)));
+          if (at.every((p) => p && p.sure !== false)) return await this.showRound(many);
+        }
+      }
       // How the earth looks, by the name of the look.
       let r = m('(?:(?:switch|change|turn|go|put)(?: the)?(?: globe| map| view| earth)?(?: back)? (?:to|on|into)|show(?: me)?(?: the)?(?: globe| map| earth)?(?: in)?|make (?:it|the globe|the map))(?: the)? (real(?:istic)?|satellite|normal|hologram|holo|thermal|heat|infrared|flir|night ?vision|crt|old screen|green screen)(?: (?:view|mode|look|style|vision|camera|globe|map|earth))?') ?? m('(thermal|night ?vision|satellite|hologram|flir|crt)(?: (?:view|mode|look|vision|on))?');
       if (r && (on || /globe|map|earth/i.test(s))) {
@@ -1116,10 +1239,11 @@ do "street": a photo taken on the street at places[0], to look about in. Without
 do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
 do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
 do "cameras": live pictures of up to six public cameras side by side, in one place or in several at once (${CAMERA_NAMES.join(', ')}). do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
+do "tour": shows the user round and tells about each sight: places is one city or area, or the sights themselves (up to 12, by the names of their English Wikipedia articles) when you choose them, none for the wonders of the world; with a tour going on, what is next, back, wait, go on or stop. do "time": the globe at another time of the last 24 hours, in what: "6 hours ago", "at 3 pm", "replay the last day", "pause", "faster" or "now".
 do "show": layers, with places to show them only there ("flights over Berlin and Tokyo"). add keeps what is on it.
 do "flight": one flight by its number, in what. do "satellite" and "passes": where one is, and when it can be seen from a place. do "sky": the sky over a place. do "outside": whether it is a good time for a run or a walk. do "off": take layers away, or everything without layers.
 The answer has the facts: say the one that matters in a sentence. Layers: ${LAYER_IDS.map((l) => `${l} (${LAYERS[l].label.toLowerCase()})`).join(', ')}.`,
-        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'ask', 'area', 'unmark', 'cameras', 'boxes', 'everything', 'before', 'look', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional(), name: z.string().max(40).optional().describe('For area'), km: z.number().min(0.05).max(5000).optional().describe('For area: from the middle to the edge'), colour: z.enum(['plain', 'amber', 'red', 'blue']).optional(), note: z.string().max(200).optional() }).strict(),
+        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'ask', 'area', 'unmark', 'cameras', 'boxes', 'everything', 'before', 'look', 'tour', 'time', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional(), name: z.string().max(40).optional().describe('For area'), km: z.number().min(0.05).max(5000).optional().describe('For area: from the middle to the edge'), colour: z.enum(['plain', 'amber', 'red', 'blue']).optional(), note: z.string().max(200).optional() }).strict(),
         mend: mendGlobe,
         examples: [
           { say: 'where is the Charminar', call: { do: 'find', places: ['Charminar, Hyderabad'] } },
@@ -1148,6 +1272,24 @@ The answer has the facts: say the one that matters in a sentence. Layers: ${LAYE
           if (a.do === 'area') return ((s) => (/^I could not|^Say /.test(s) ? notPossible(s) : ok(s)))(await this.addArea({ where: p[0], name: a.name, km: a.km, colour: a.colour, note: a.note }));
           if (a.do === 'unmark') return ok(this.removeArea(a.what ?? a.name));
           if (a.do === 'cameras') return ok(await this.watchCameras(p));
+          if (a.do === 'tour') {
+            if (this.tour.state && !p.length && a.what) {
+              if (/next|skip/i.test(a.what)) return ok(this.tour.go(1));
+              if (/back|previous/i.test(a.what)) return ok(this.tour.go(-1));
+              if (/wait|pause|hold/i.test(a.what)) return this.tour.hold(), ok('The tour waits.');
+              if (/stop|end/i.test(a.what)) return this.tour.end(), ok('The tour is over.');
+              return this.tour.hold(false), ok('The tour goes on.');
+            }
+            return ok(await this.showRound(p, p.length > 1 ? a.what : undefined));
+          }
+          if (a.do === 'time') {
+            const w = a.what ?? 'replay the last day';
+            if (/^(?:back to )?(?:now|live|present)/i.test(w)) return ok(this.toNow());
+            if (/pause|still|freeze/i.test(w)) return this.pace(0), ok('It stands still.');
+            if (/faster|slower/i.test(w)) return this.pace((this.state.time?.speed || 1440) * (/faster/i.test(w) ? 2.5 : 0.4)), ok('Done.');
+            const ago = longAgo(w, this.now()) ?? 24 * 3600_000;
+            return ok(this.toTime(ago, /replay|last|past|play|lapse/i.test(w) ? Math.max(60, ago / 60_000) : 0));
+          }
           if (a.do === 'boxes') return this.boxes(!/off/i.test(a.what ?? '')), ok(this.state.boxes ? 'Everything that moves is marked.' : 'The boxes are gone.');
           if (a.do === 'everything') return ok(await this.context(p[0]));
           if (a.do === 'before') return ok(this.backAsItWas());

@@ -29,7 +29,9 @@ export const NEWS: string[] = [
   'Mark the map: "draw a red circle around the airport with 50 km called No drones". Areas stay until you take them off, and work as places: "flights over No drones".',
   'The Globe looks like the earth now: satellite pictures, yesterday\'s clouds, city lights where it is night, stars behind it. Say "switch to thermal", "night vision", "hologram", "old screen" or "real", or choose under Layers. Light keeps it easy on a slow PC.',
   'Many eyes at once: "show me the cameras in London and Hong Kong at once" puts live road cameras side by side. New ones: Hong Kong, Toronto, British Columbia, Calgary, Norway, Iceland, San Francisco and San Diego.',
-  'Say "turn on detection boxes" to frame everything in view with its name, height and speed, and "the full picture of Tokyo" for all there is to know about a place. "Go back" brings your view back as it was.'
+  'Say "turn on detection boxes" to frame everything in view with its name, height and speed, and "the full picture of Tokyo" for all there is to know about a place. "Go back" brings your view back as it was.',
+  'Be shown round: "take me round Tokyo", "tour of the wonders of the world", or name the sights yourself. Jini flies from one to the next and tells you about it, with a live camera where there is one. Say "next", "wait", "tell me more" or "stop the tour".',
+  'Another time: "replay the last day" or "go back six hours" on the Globe. Earthquakes, satellites, day and night are of then, and planes as far as Jini watched them itself. Say "pause", "faster" or "back to now".'
 ];
 
 interface Seen {

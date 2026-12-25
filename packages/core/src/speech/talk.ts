@@ -22,6 +22,8 @@ export interface TalkDeps {
   /** Remembers how long this person thinks between two parts of a sentence. */
   pace?: { get(): number; set(k: number): void };
   /** Someone who goes on this soon after an answer was begun had not finished. */
+  /** The user said stop, and nothing else. */
+  stopped?(): void;
   goesOnMs?: number;
   holdMs?: number;
   /** Called by its name, it goes back to waiting after this long without a word. */
@@ -284,6 +286,7 @@ export class Talk {
     if (STOP.test(text)) {
       this.hush();
       if (this.open) this.d.cancel(this.session);
+      this.d.stopped?.();
       return this.set('listening');
     }
     if (before) {
