@@ -117,13 +117,29 @@ export function sayWeather(w: Weather): string {
 
 const plainText = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
 
-/** Free pictures from Wikimedia Commons, with who made them. */
-export async function picturesOf(what: string, f: Fetch, signal?: AbortSignal, wait = 600): Promise<Picture[]> {
+/** The same kind of pictures from Openverse, for when Wikimedia is busy. */
+async function openverse(what: string, f: Fetch, signal?: AbortSignal): Promise<Picture[]> {
+  const r = (await json(f, `https://api.openverse.org/v1/images/?q=${encodeURIComponent(what)}&page_size=12&mature=false`, signal)).results as { title?: string; creator?: string; license?: string; license_version?: string; foreign_landing_url?: string; thumbnail?: string }[] | undefined;
+  return (r ?? []).flatMap((p) => (p.thumbnail?.startsWith('https://api.openverse.org/') ? [{ title: p.title || what, src: p.thumbnail, by: [p.creator, p.license && `CC ${p.license.toUpperCase()} ${p.license_version ?? ''}`.trim()].filter(Boolean).join(', '), link: p.foreign_landing_url }] : []));
+}
+
+/** Free pictures, with who made them. */
+export async function picturesOf(what: string, f: Fetch, signal?: AbortSignal, wait = 500): Promise<Picture[]> {
+  let why: unknown;
+  const first = await commons(what, f, signal, wait).catch((e) => ((why = e), []));
+  if (first.length) return first;
+  const second = await openverse(what, f, signal).catch(() => []);
+  // Nothing found is an answer. Nobody answering is not.
+  if (!second.length && why) throw why;
+  return second;
+}
+
+async function commons(what: string, f: Fetch, signal?: AbortSignal, wait = 500): Promise<Picture[]> {
   const url = `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=16&gsrsearch=${encodeURIComponent(`${what} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata|mime&iiextmetadatafilter=Artist|LicenseShortName&iiurlwidth=1280`;
   type Answer = { error?: { code?: string; info?: string }; query?: { pages?: Record<string, { title: string; index?: number; imageinfo?: { thumburl?: string; descriptionurl?: string; mime?: string; extmetadata?: Record<string, { value?: string }> }[] }> } };
   let a = (await json(f, url, signal)) as Answer;
   // Its search is too busy for a moment now and then, and says so in a good answer.
-  for (let i = 0; i < 3 && a.error; i++) {
+  for (let i = 0; i < 2 && a.error; i++) {
     await new Promise((r) => setTimeout(r, wait * (i + 1)));
     a = (await json(f, url, signal)) as Answer;
   }
@@ -473,7 +489,7 @@ export class Cards {
       defineTool({
         name: 'pull_up',
         summary: 'Put something up for the user to look at, as a live card in your own window: weather, web results, pictures, videos, a file, reminders, agents at work, or a note you write.',
-        doc: `Use whenever the user says pull up, bring up, put up or show me, and also when they ask about the weather or for pictures. kind and about: weather (about = "Pune, India", left out for the place used last), web (about = what to search), pictures (about = a thing, gives free pictures from Wikimedia; or path = a folder or picture on this PC), videos (about = what to find on YouTube, they play on the card), file (path), reminders, agents, note (title and text in Markdown, for a list, a recipe, a comparison or a plan you worked out). You get back what is on it. Then say one short sentence, not the whole content. For your own screens use jini_screen, for programs open_app, and to play music in the browser play_video.`,
+        doc: `Use whenever the user says pull up, bring up, put up or show me, and also when they ask about the weather or for pictures. kind and about: weather (about = "Pune, India", left out for the place used last), web (about = what to search), pictures (about = a thing, gives free pictures; or path = a folder or picture on this PC), videos (about = what to find on YouTube, they play on the card), file (path), reminders, agents, note (title and text in Markdown, for a list, a recipe, a comparison or a plan you worked out). You get back what is on it. Then say one short sentence, not the whole content. For your own screens use jini_screen, for programs open_app, and to play music in the browser play_video.`,
         args: z
           .object({
             kind: z.enum(['weather', 'web', 'pictures', 'videos', 'file', 'reminders', 'agents', 'note']),

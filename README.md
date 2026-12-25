@@ -33,7 +33,7 @@ In the code: `packages/core/src/speech` (`turn.ts` decides when you have finishe
 
 ## Pull things up
 
-"Pull up the weather in Pune", "pull up my reminders", "pictures of red pandas", "videos about sourdough", "results for electric scooters", "what my agents are doing", or a file, a folder of pictures or a list Jini writes. Each comes up as a live card beside the genie. Go on by voice ("next", "open the second one", "bigger", "close the weather", "close everything") or with the mouse: drag it, double-click its top to make it big, Escape to put it away. Weather is from Open-Meteo, pictures from Wikimedia Commons, videos from YouTube, all without a key. A file on a card is shown to you, and is not sent to the language model (`packages/core/src/cards.ts`).
+"Pull up the weather in Pune", "pull up my reminders", "pictures of red pandas", "videos about sourdough", "results for electric scooters", "what my agents are doing", or a file, a folder of pictures or a list Jini writes. Each comes up as a live card beside the genie. Go on by voice ("next", "open the second one", "bigger", "close the weather", "close everything") or with the mouse: drag it, double-click its top to make it big, Escape to put it away. Weather is from Open-Meteo, pictures from Wikimedia Commons or Openverse, videos from YouTube, all without a key. A file on a card is shown to you, and is not sent to the language model (`packages/core/src/cards.ts`).
 
 Jini knows its own screens (`places.ts`) and what the last update brought (`news.ts`, also in Settings under Updates). A test fails when a screen of the window is missing from its list.
 

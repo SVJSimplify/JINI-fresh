@@ -345,7 +345,7 @@ function Pictures({ c }: { c: Of<"pictures"> }) {
         <span title={p.title}>{p.title}</span>
         {p.link && (
           <button className="card-from" onClick={() => open(p.link!)}>
-            {p.by || "Wikimedia Commons"}
+            {p.by || "Where it is from"}
           </button>
         )}
       </figcaption>

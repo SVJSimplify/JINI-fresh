@@ -57,10 +57,12 @@ describe('where it comes from', () => {
 
 it('asks again when the picture service is busy, and does not call that "nothing found"', async () => {
   let n = 0;
-  const busy = (until: number) => async (u: string) => (++n < until ? { ok: true, status: 200, text: async () => '{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}' } : fetchIt(u));
-  expect(await picturesOf('red panda', busy(3), undefined, 1)).toHaveLength(2);
+  const busy = (until: number, other = '{}') => async (u: string) => (u.includes('openverse') ? { ok: true, status: 200, text: async () => other } : ++n < until ? { ok: true, status: 200, text: async () => '{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}' } : fetchIt(u));
+  expect(await picturesOf('red panda', busy(2), undefined, 1)).toHaveLength(2);
   n = 0;
   await expect(picturesOf('red panda', busy(99), undefined, 1)).rejects.toThrow('too busy');
+  const other = JSON.stringify({ results: [{ title: 'Panda', creator: 'Ann', license: 'by-sa', license_version: '2.0', foreign_landing_url: 'https://flickr.example/1', thumbnail: 'https://api.openverse.org/v1/images/1/thumb/' }, { title: 'x', thumbnail: 'https://evil.example/1' }] });
+  expect(await picturesOf('red panda', busy(99, other), undefined, 1)).toEqual([{ title: 'Panda', src: 'https://api.openverse.org/v1/images/1/thumb/', by: 'Ann, CC BY-SA 2.0', link: 'https://flickr.example/1' }]);
 });
 
 describe('cards', () => {
