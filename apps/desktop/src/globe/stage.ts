@@ -6,7 +6,7 @@ import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { arc, dot, heading, KM, place, spot, sun, type Earth, type V3 } from "./earth";
 import { LEVELS, type Level } from "./levels";
-import { frames, type Box } from "./boxes";
+import { framed, frames, type Box } from "./boxes";
 import { Names, type Name } from "./names";
 import { clouds, Imagery, PICTURES_KM } from "./imagery";
 import { Lens, type LensId } from "./lens";
@@ -1133,7 +1133,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
       const mine = x.m.id === this.hot?.id || x.m.id === this.follow;
       const way = x.m.trip && (mine || km < 900) ? `  ${x.m.trip.from.code} to ${x.m.trip.to.code}` : "";
       const text = mine ? x.m.name + way : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name + way) : ""));
-      if (text && !(this.boxed && x.m.layer !== "pin")) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
+      if (text && !(this.boxed && framed(x.m.layer))) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
     }
     for (const a of this.zones) if (a.km < km * 2.5) add(onward(spot(a.lat, a.lon), heading(a.lat, a.lon, 0), a.km / KM)[0], { text: a.name, weight: 44, tone: "loud", on: true });
     const words = km < STREETS_KM ? this.streets.words(km) : [];

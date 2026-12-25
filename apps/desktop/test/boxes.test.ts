@@ -14,6 +14,8 @@ describe("the frames around what is in view", () => {
     const all = Array.from({ length: 50 }, (_, i) => ({ m: m({ id: `f:${i}`, name: `P${i}` }), x: i * 10, y: 50, loud: i === 49 }));
     const f = frames(all, 5, 100, 100);
     expect(f.map((b) => b.name)).toEqual(["P49", "P5", "P4", "P6", "P3"]);
+    const mixed = [{ m: m({ layer: "cameras", name: "Road" }), x: 50, y: 50, loud: false }, { m: m({}), x: 0, y: 0, loud: false }, { m: m({ layer: "weather" }), x: 50, y: 50, loud: false }];
+    expect(frames(mixed, 9, 100, 100).map((b) => b.name)).toEqual(["AIC302", "Road"]);
     expect(frames([{ m: m({ layer: "pin" }), x: 1, y: 1, loud: false }], 5, 9, 9)).toEqual([]);
   });
   it("draws four corners for what moves and two for what stands", () => {
