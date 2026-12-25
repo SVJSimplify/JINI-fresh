@@ -221,6 +221,16 @@ fn live_hide(app: AppHandle) {
     }
 }
 
+/// Brings Jini's own window up, when the user asked for one of its screens from somewhere else.
+#[tauri::command]
+fn main_show(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 /// Gives the keyboard back to the bar, if it is still open.
 #[tauri::command]
 fn live_focus(app: AppHandle) {
@@ -296,7 +306,7 @@ fn main() {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .invoke_handler(tauri::generate_handler![core_token, core_paths, live_show, live_hide, live_focus, live_size])
+        .invoke_handler(tauri::generate_handler![core_token, core_paths, live_show, live_hide, live_focus, live_size, main_show])
         .setup(|app| {
             let c = app.state::<Core>().inner().clone();
             if let Some(l) = resolve(app) {

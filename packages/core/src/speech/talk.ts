@@ -23,6 +23,7 @@ export interface TalkDeps {
   pace?: { get(): number; set(k: number): void };
   /** Someone who goes on this soon after an answer was begun had not finished. */
   goesOnMs?: number;
+  holdMs?: number;
   /** Called by its name, it goes back to waiting after this long without a word. */
   quietMs?: number;
 }
@@ -129,6 +130,8 @@ export class Talk {
   private fresh?: { text: string; at: number };
   /** The person speaks on after a pause that was taken for the end. The answer waits, and is given up once there are words. */
   private goesOn?: string;
+  private holding?: NodeJS.Timeout;
+  private byHand = false;
   private held: string[] = [];
   private readonly dropped = new Set<number>();
 
@@ -170,6 +173,8 @@ export class Talk {
     this.hush();
     clearTimeout(this.filler);
     clearTimeout(this.quiet);
+    clearTimeout(this.holding);
+    this.byHand = false;
     this.d.speech.post({ t: 'deaf' });
     this.d.speech.use(false);
     this.playing = false;
@@ -183,7 +188,12 @@ export class Talk {
       if (this.early.length > 500) this.early.shift();
     } else if (this.on()) this.d.speech.post({ t: 'pcm', pcm: b });
   }
+  /** The person pressed the check mark: that was all, whatever else can be heard. */
   commit(): void {
+    if (this.mode === 'talk' && this.state === 'hearing') {
+      this.byHand = true;
+      this.set('thinking');
+    }
     this.d.speech.post({ t: 'commit' });
   }
 
@@ -212,7 +222,7 @@ export class Talk {
       this.d.emit({ type: 'voice.error', message: m.message });
       if (/stopped by itself/.test(m.message)) this.stop();
       // What was said got lost on the way, so there is nothing to answer.
-      else if (this.state === 'hearing') this.set(this.open ? 'thinking' : 'listening');
+      else if (this.state === 'hearing' || (this.byHand && !this.open)) this.set(this.open ? 'thinking' : 'listening');
       return;
     }
     if (!this.on()) return;
@@ -224,9 +234,15 @@ export class Talk {
     }
     if (m.t === 'started') {
       if (this.playing) this.hush();
-      else if (this.mode === 'talk' && this.fresh && this.open <= 1 && Date.now() - this.fresh.at < (this.d.goesOnMs ?? 4000)) this.goesOn = this.fresh.text;
+      else if (this.mode === 'talk' && this.fresh && this.open <= 1 && Date.now() - this.fresh.at < (this.d.goesOnMs ?? 4000)) {
+        this.goesOn = this.fresh.text;
+        clearTimeout(this.holding);
+        // Something is heard, but no words come of it. An answer does not wait for that.
+        this.holding = setTimeout(() => this.letGo(), this.d.holdMs ?? 3500);
+      }
       this.set('hearing');
     } else if (m.t === 'partial') {
+      clearTimeout(this.holding);
       // The answer began while the person was still speaking.
       if (this.mode === 'talk' && this.playing) this.hush();
       this.d.emit({ type: 'voice.heard', text: m.text, final: false });
@@ -238,8 +254,12 @@ export class Talk {
     this.d.emit({ type: 'voice.heard', text, final: true });
     if (this.ducked) this.d.emit({ type: 'voice.duck', on: (this.ducked = false) });
     if (this.mode === 'dictate') return this.set('listening');
+    clearTimeout(this.holding);
+    const byHand = this.byHand;
+    this.byHand = false;
     const before = this.goesOn;
     this.goesOn = undefined;
+    if (byHand && !text) this.d.emit({ type: 'voice.error', message: 'I did not catch any words. Come a little closer to the microphone, or say it again.' });
     if (!text) {
       // It was only a noise, so the answer that waited is given.
       for (const s of this.held.splice(0)) this.say(s);
@@ -279,6 +299,14 @@ export class Talk {
     if (this.open && isNod(text)) return this.set('thinking');
     if (this.open && TURNS_ROUND.test(text)) this.d.cancel(this.session);
     void this.ask(text);
+    // Sent by hand, so it was finished.
+    if (byHand) this.fresh = undefined;
+  }
+
+  private letGo(): void {
+    if (!this.goesOn) return;
+    this.goesOn = undefined;
+    for (const s of this.held.splice(0)) this.say(s);
   }
 
   /** Cut off too early, it waits longer from now on. As long as that does not happen, it gets quicker again. */

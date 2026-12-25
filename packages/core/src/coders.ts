@@ -6,7 +6,7 @@ import { z } from 'zod/v4';
 import { AcpClient, AcpError, endTree, type AcpInit, type AcpOption, type AcpSpec, type AcpToolCall, type AcpUpdate } from './acp.js';
 import type { PermissionBroker } from './permissions.js';
 import type { Run, RunLog } from './runs.js';
-import { CoderView } from './coder-view.js';
+import { CoderView, innerCommand } from './coder-view.js';
 import { staysHere } from './terminal.js';
 import { realPlace } from './trust.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
@@ -491,7 +491,7 @@ export class Coders {
     const no = options.find((x) => x.kind === 'reject_once') ?? options.find((x) => /^reject/.test(x.kind));
     const name = this.known(id).name;
     const input = (call.rawInput ?? {}) as Record<string, unknown>;
-    const detail = [input.command, input.cmd, input.file_path, input.path, input.url].map((v) => (Array.isArray(v) ? v.join(' ') : v)).find((v) => typeof v === 'string' && v) as string | undefined;
+    const detail = [input.command && innerCommand(input.command), input.cmd, input.file_path, input.path, input.url].map((v) => (Array.isArray(v) ? v.join(' ') : v)).find((v) => typeof v === 'string' && v) as string | undefined;
     const files = (call.locations ?? []).map((l) => l.path).filter(Boolean);
     const what = (call.title ?? detail ?? call.kind ?? 'do something').replace(/\s+/g, ' ').slice(0, 300);
     const lines = [`${name} wants to: ${braces(what)}`];

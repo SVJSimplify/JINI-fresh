@@ -7,6 +7,7 @@ import type { DesktopCommand, DesktopController, DesktopResult } from '../deskto
 import { describeSchedule, type AutomationScheduler } from '../scheduler.js';
 import type { Workforce } from '../workforce.js';
 import type { AppIndex } from '../apps.js';
+import { placeNotApp } from '../places.js';
 import type { Thing } from '../fabric.js';
 import { hitList, SearchRefused, type WebSearch } from '../search.js';
 import { bestVideo, findVideos, pageTitle, sameTitle, startBrowser, videoId, videoName, type BrowserName, type Browsers, type OpenWindow, type PageCheck, type Video } from '../web.js';
@@ -33,6 +34,8 @@ export interface BuiltinDeps {
   apps?: AppIndex;
   onAppUsed?(app: Thing, sessionId?: string): void;
   /** Brings an app up that is already open. Its window title, or undefined when it is not open. */
+  /** Opens one of Jini's own screens. */
+  toPlace?(id: string): boolean;
   toFront?(app: string, signal: AbortSignal): Promise<string | undefined>;
   /** Whether a video link came from the user or a search, rather than out of the model's head. */
   videoKnown?(id: string, sessionId?: string): boolean;
@@ -264,6 +267,9 @@ export function builtinTools(deps: BuiltinDeps): ToolDef[] {
       async run({ app: asked, new_window }, ctx) {
         if (BROWSER_ALIASES.test(asked)) return openUrl('https://www.google.com/', {}, ctx.signal);
         const hit = await deps.apps?.find(asked);
+        // "The 3D workshop" is a room in Jini's own house, not some program with 3D in its name.
+        const ours = hit && 'app' in hit && hit.app.name.toLowerCase() === asked.trim().toLowerCase() ? undefined : placeNotApp(asked);
+        if (ours && deps.toPlace) return deps.toPlace(ours.id) ? ok(`${ours.label} is one of your own screens. It is open in Jini's window now.`) : notPossible(`${ours.label} is one of your own screens, not an app, and Jini's window is not open on the PC right now.`);
         if (hit && 'close' in hit && hit.close.length) return notPossible(`I am not sure which app "${asked}" is. On this PC there is: ${hit.close.map((a) => a.name).join(', ')}. Call open_app with one of these names if it is clear which one is meant, or ask the user.`);
         const known = hit && 'app' in hit ? hit.app : undefined;
         const app = known?.name ?? asked;

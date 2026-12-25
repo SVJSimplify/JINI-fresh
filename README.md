@@ -27,7 +27,7 @@ The first time you choose where that happens. **Online service:** paste a [Deepg
 
 Switch on **Hey Jini** in Settings and it listens for its name, so nothing has to be pressed. The microphone then stays open while Jini runs. A tiny model on this PC (17 MB) knows only that name, and nothing is kept or sent before you say it.
 
-With an online service, a small model on this PC (Silero, 0.6 MB) tells your voice from a fan or a keyboard, so only speech is sent. If you go on after a pause, both halves are answered as one, and Jini learns how long you like to think.
+With an online service, a small model on this PC (Silero, 0.6 MB) tells your voice from a fan or a keyboard, so only speech is sent. If you go on after a pause, both halves are answered as one, and Jini learns how long you like to think. Someone talking behind you, or a television, is told apart by how much quieter it is, and the check mark sends what you see at once.
 
 In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
 

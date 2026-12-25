@@ -90,7 +90,7 @@ export function VoiceBar() {
             <Square size={13} fill="currentColor" />
           </button>
         ) : (
-          <button className="round" onClick={() => void voice.commit()} disabled={v.state !== "hearing"} title="Send now" aria-label="Send now">
+          <button className="round" onClick={() => void voice.commit()} disabled={v.state !== "hearing" && !(v.state === "listening" && v.heard)} title="Send now" aria-label="Send now">
             <Check size={18} />
           </button>
         )}

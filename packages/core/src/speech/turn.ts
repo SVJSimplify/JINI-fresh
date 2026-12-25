@@ -28,6 +28,20 @@ const PIECE_S = 14;
 const BEFORE_S = 0.45;
 const AFTER_S = 0.35;
 const LONGEST_S = 28;
+/** Someone at the desk is much louder than a television or people behind them. Below this part of their loudness, it is not them. */
+const FAR = 0.2;
+/** So long it has to stay that quiet, in windows of 32 ms: the soft end of a word is not somebody else. */
+const FAR_FOR = 8;
+/** No new word for this long, although something can still be heard: that is not the person any more. */
+const SAME_MS = 2200;
+/** The button was pressed. Nobody waits longer than this for the last few words. */
+const SOON_MS = 2500;
+const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const rms = (w: Float32Array) => {
+  let sum = 0;
+  for (const x of w) sum += x * x;
+  return Math.sqrt(sum / Math.max(1, w.length));
+};
 
 const OPEN_END = /(?:^|\s)(?:and|or|but|so|because|the|a|an|my|your|his|her|their|to|of|with|from|into|if|uh|um|uhm|er|hmm|i'm|let's)[,.… ]*$/i;
 /** These also end a whole sentence ("turn it on."), so a full stop is believed. */
@@ -89,6 +103,15 @@ export class Turn {
   private peak = 0.02;
   private jini = false;
   private told = false;
+  private near = 0;
+  private voice = 0;
+  private farFor = 0;
+  /** How loud this person was the last time. Forgotten slowly, because people move. */
+  private usual = 0;
+  private same = '';
+  private grewAt = 0;
+  private stale = false;
+  private jump?: { from: number; n: number };
   /** To know whether to stop speaking, the words are needed soon, whatever that costs. */
   private every(): number {
     return this.jini ? 350 : (this.d.lookMs ?? 350);
@@ -112,8 +135,36 @@ export class Turn {
     return gain === 1 ? w : w.map((x) => Math.max(-1, Math.min(1, x * gain)));
   }
 
-  push(w: Float32Array, speech: boolean): void {
+  /** Is that the person, or something behind them? */
+  private isThem(loud: number, speech: boolean): boolean {
+    this.near += (loud - this.near) * 0.3;
+    // Someone much louder joins in: what was heard until now was somebody else, behind them.
+    if (speech && this.spoken > this.rate * 0.3 && this.near > (this.jump?.from ?? this.voice) / FAR) {
+      this.jump = { from: this.jump?.from ?? this.voice, n: (this.jump?.n ?? 0) + 1 };
+      if (this.jump.n >= 5) this.startOver();
+    } else this.jump = undefined;
+    // Rises over a few words, so a knock on the table is not taken for the voice.
+    if (speech) this.voice = this.near > this.voice ? this.voice + (this.near - this.voice) * 0.1 : this.voice * 0.9995;
+    else if (!this.spoken) this.usual *= 0.9993;
+    this.farFor = this.near < Math.max(this.voice, this.usual) * FAR ? this.farFor + 1 : 0;
+    return speech && this.farFor < (this.spoken ? FAR_FOR : 1);
+  }
+
+  private startOver(): void {
+    while (this.chunks.length > 1 && this.samples - this.chunks[0]!.length > this.rate * BEFORE_S) this.samples -= this.chunks.shift()!.length;
+    this.gen++;
+    this.covered = this.spoken = this.grewAt = 0;
+    this.nextLook = (this.rate * this.every()) / 1000;
+    this.done = this.latest = this.same = '';
+    this.voice = this.near;
+    this.stale = false;
+    this.jump = undefined;
+  }
+
+  /** `loud`: how loud it really was, when `w` has been made louder already. */
+  push(w: Float32Array, heard: boolean, loud = rms(w)): void {
     if (this.over) return;
+    const speech = this.isThem(loud, heard);
     this.chunks.push(w);
     this.samples += w.length;
     if (speech) {
@@ -146,7 +197,30 @@ export class Turn {
   commit(): void {
     if (this.over) return;
     if (!this.spoken) return this.d.on({ t: 'final', text: this.done, ms: 0 });
-    this.close();
+    const known = this.all();
+    // All but the last moment is on the screen already, so that is what is sent.
+    if (known && !isNoise(known) && this.samples - this.covered < this.rate * 0.5) return this.close(known);
+    const t0 = Date.now();
+    const samples = this.audio();
+    const before = this.done;
+    this.keepVoice();
+    this.reset();
+    let timer: NodeJS.Timeout | undefined;
+    // What can be read on the screen is never lost, also when the last look takes long, fails, or finds nothing.
+    void Promise.race([this.d.hear(samples).then((x) => [before, x].filter(Boolean).join(' ')), ...(isNoise(known) ? [] : [new Promise<string>((r) => (timer = setTimeout(() => r(known), SOON_MS)))])])
+      .catch((e: Error) => {
+        if (isNoise(known)) this.d.fail(e);
+        return known;
+      })
+      .then((text) => {
+        clearTimeout(timer);
+        const best = isNoise(text) || bare(text).length < bare(known).length * 0.6 ? known : text;
+        this.d.on({ t: 'final', text: isNoise(best) ? '' : best, ms: Date.now() - t0 });
+      });
+  }
+
+  private keepVoice(): void {
+    if (this.voice) this.usual = this.usual ? (this.usual + this.voice) / 2 : this.voice;
   }
 
   private tell(): void {
@@ -182,6 +256,11 @@ export class Turn {
         this.covered = upTo;
         this.latest = text;
         const all = this.all();
+        const now = isNoise(all) ? '' : bare(all);
+        if (now !== this.same) {
+          this.same = now;
+          this.grewAt = spokenThen;
+        } else if (this.speaking && spokenThen - this.grewAt > (this.rate * (now ? SAME_MS * (this.d.pace?.() ?? 1) : 4000)) / 1000) this.stale = true;
         if (!isNoise(all) && (!this.jini || !isNod(all))) {
           this.tell();
           this.d.on({ t: 'partial', text: all });
@@ -194,8 +273,9 @@ export class Turn {
       })
       .finally(() => {
         this.busy = false;
+        if (this.stale && gen === this.gen) return this.close(this.all());
         const took = Date.now() - t0;
-        this.nextLook = this.spoken + (this.rate * Math.max(this.every(), took * 1.6)) / 1000;
+        this.nextLook = this.spoken + (this.rate * Math.max(this.same && this.grewAt < spokenThen ? Math.min(1200, this.every()) : this.every(), took * 1.6)) / 1000;
         // Something was said while it was being read.
         if (this.asked && (gen !== this.gen || this.spoken > spokenThen) && !this.speaking) {
           this.asked = 0;
@@ -220,18 +300,22 @@ export class Turn {
     this.covered = 0;
   }
 
-  private close(): void {
+  /** `known`: these words are all there is, so nothing is looked at again. */
+  private close(known?: string): void {
     const t0 = Date.now();
     const samples = this.audio();
     const before = this.done;
     const fresh = this.quiet > 0 && !!this.latest && !this.busy;
     const nod = this.jini;
+    const loud = this.voice;
     this.reset();
     const end = (text: string) => {
       const all = [before, text].filter(Boolean).join(' ');
       if (isNoise(all) || (nod && isNod(all))) return this.d.on({ t: 'final', text: '', ms: Date.now() - t0 });
+      this.usual = this.usual ? (this.usual + loud) / 2 : loud;
       this.d.on({ t: 'final', text: all, ms: Date.now() - t0 });
     };
+    if (known !== undefined) return end(before && known.startsWith(before) ? known.slice(before.length).trim() : known);
     if (fresh) return end(this.lastText);
     void this.d.hear(samples).then(end).catch((e: Error) => this.d.fail(e));
   }
@@ -243,7 +327,9 @@ export class Turn {
     this.covered = 0;
     this.chunks = [];
     this.samples = this.quiet = this.spoken = this.asked = 0;
-    this.speaking = this.told = false;
+    this.speaking = this.told = this.stale = false;
+    this.voice = this.farFor = this.grewAt = 0;
+    this.same = '';
     this.done = this.latest = '';
     this.endAt = undefined;
   }

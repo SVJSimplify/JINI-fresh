@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { Turn, level, tidy, type Heard } from './turn.js';
+import { Turn, level, rms, tidy, type Heard } from './turn.js';
 
 /**
  * Listens and speaks, in a process of its own: recognising speech keeps a processor busy, and the rest of Jini
@@ -182,7 +182,7 @@ function pcm(raw: Uint8Array): void {
     const loud = turn.louder(w);
     vad.acceptWaveform(loud);
     while (!vad.isEmpty()) vad.pop();
-    turn.push(loud, vad.isDetected());
+    turn.push(loud, vad.isDetected(), rms(w));
     if (Date.now() - sentLevel > 60) {
       sentLevel = Date.now();
       send({ t: 'level', v: level(loud), speech: vad.isDetected() });

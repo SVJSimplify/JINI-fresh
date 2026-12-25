@@ -28,6 +28,7 @@ import { Settings } from "./screens/Settings";
 import { Tasks } from "./screens/Tasks";
 import { Yours } from "./screens/Yours";
 import { Visual } from "./screens/Visual";
+import { shell } from "./shell";
 import { Terminal } from "./screens/Terminal";
 import { Workshop } from "./screens/Workshop";
 import { want, type Show } from "./workshop/now";
@@ -93,7 +94,10 @@ function useNews() {
     else if (e.type === "workshop.show") (want(e as unknown as Show), go("workshop"));
     else if (e.type === "shell.opened") go("terminal");
     // "Use a better model" and the like: Jini opens the right screen.
-    else if (e.type === "ui.go") go(e.place === "model" ? "settings" : String(e.place));
+    else if (e.type === "ui.go") {
+      if (e.front && !document.hasFocus()) void shell("main_show").catch(() => undefined);
+      go(e.place === "model" ? "settings" : String(e.place));
+    }
   });
 }
 

@@ -50,6 +50,7 @@ import { z } from 'zod/v4';
 import { RunLog, type Run } from './runs.js';
 import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
+import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
 import { goesOn, isQuestion, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, namesFolder, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
 import { VoiceBox } from './speech/box.js';
@@ -194,7 +195,7 @@ const taken = (steps: Step[] = [], more = false): string => {
   return more ? "This takes a bit longer. I'll tell you as soon as I have it." : "I'll work on that in the background and tell you when it's done.";
 };
 /** Looking something up in Jini's own books is part of answering, however slow the model is. */
-const QUICK = new Set(['background_job', 'recall', 'remember', 'forget', 'list_agents', 'coding_agents', 'find_app', 'note_app', 'skill', 'result_query']);
+const QUICK = new Set(['background_job', 'recall', 'remember', 'forget', 'list_agents', 'coding_agents', 'find_app', 'note_app', 'skill', 'result_query', 'jini_screen']);
 const WORLD_MS = 5 * 60000;
 const modelId = (m: LanguageModel): string => (typeof m === 'string' ? m : m.modelId);
 export { nowText } from './plan.js';
@@ -563,6 +564,7 @@ export class Jini extends EventEmitter {
         search: this.search,
         ...(this.onWindows() ? { browsers: this.browsers, page: this.page, apps: this.apps } : {}),
         toFront: (app, signal) => this.toFront(app, signal),
+        toPlace: (id) => this.toPlace(id),
         onAppUsed: (app, sessionId) => this.appUsed(app.id, sessionId),
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
@@ -594,6 +596,7 @@ export class Jini extends EventEmitter {
     this.tools.register(eyesTool({ models: () => this.lookers(), desktop: this.desktop, broker: this.broker, where: (p) => this.pictureAt(p), trusted: (p) => this.trust.covers(p) }));
     if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker }));
     this.tools.register(this.undo.tool());
+    this.tools.register(placeTool((id) => this.toPlace(id)));
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
     this.live = new Live({
@@ -1045,13 +1048,23 @@ export class Jini extends EventEmitter {
     this.emitEvent({ type: 'goal.updated', goal: structuredClone(goal) });
   }
 
+  /** Opens one of Jini's own screens, when there is a window to open it in. */
+  toPlace(id: string): boolean {
+    if (!this.windowsOpen()) return false;
+    this.emitEvent({ type: 'ui.go', place: id, front: true });
+    return true;
+  }
+
   async handle(text: string, opts: HandleOptions = {}): Promise<HandleResult> {
     const clean = text.trim();
     if (!clean) throw new Error('empty request');
     // "Make this red", said while pointing at something in the workshop, is done before anybody has to think.
     if (opts.origin !== 'automation' && !opts.files?.length) {
       const says = this.shopTalk.quick(clean);
-      if (says) return this.say(opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession(), clean, says);
+      const session = () => (opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession());
+      if (says) return this.say(session(), clean, says);
+      const place = wantsPlace(clean);
+      if (place && this.toPlace(place.id)) return this.say(session(), clean, SAY_PLACE[place.id] ?? `${place.label} is open.`);
     }
     const model = await this.agentModel();
     if (model) return this.handleWithAgent(clean, model, opts);
@@ -1268,7 +1281,7 @@ export class Jini extends EventEmitter {
     ];
     const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
     const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}`;
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() : ''}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

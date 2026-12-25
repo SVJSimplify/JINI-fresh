@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { madeIn, namesFolder } from '../src/background.js';
-import { CoderView, plain } from '../src/coder-view.js';
+import { CoderView, innerCommand, plain } from '../src/coder-view.js';
 import { Coders, type CodersDeps } from '../src/coders.js';
 import { Jobs, type JobWork } from '../src/jobs.js';
 import { PermissionBroker } from '../src/permissions.js';
@@ -128,6 +128,24 @@ describe('watching a coding agent', () => {
     const seen = out.replace(/\u001b\[[0-9;]*m/g, '');
     expect(seen).toBe('$ ls\r\n  a.txt\r\n  b.txt\r\n\r\n● Edit index.html\r\n  - old\r\n  + new\r\n');
     expect(plain('\u001b[31mred\u001b[0m\u001b[10;10H')).toBe('\u001b[31mred\u001b[0m');
+  });
+  it('shows what a command prints while it prints it, the way Codex sends it', () => {
+    let out = '';
+    const v = new CoderView((s) => (out += s));
+    const seen = () => out.replace(/\u001b\[[0-9;]*m/g, '');
+    v.update({ sessionUpdate: 'tool_call', toolCallId: '1', kind: 'execute', title: 'npm test', status: 'in_progress', rawInput: { command: '/bin/bash -lc \'npm test\'' } });
+    v.update({ sessionUpdate: 'tool_call_update', toolCallId: '1', _meta: { terminal_output_delta: { data: 'one\ntw' } } });
+    expect(seen()).toBe('$ npm test\r\n  one\r\n');
+    v.update({ sessionUpdate: 'tool_call_update', toolCallId: '1', status: 'completed', _meta: { terminal_output_delta: { data: 'o\n' } } });
+    expect(seen()).toBe('$ npm test\r\n  one\r\n  two\r\n\r\n');
+  });
+  it('knows what the shell is really given', () => {
+    expect(innerCommand("/bin/bash -lc 'npm test'")).toBe('npm test');
+    expect(innerCommand('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "npm install"')).toBe('npm install');
+    expect(innerCommand(['bash', '-lc', 'ls && pwd'])).toBe('ls && pwd');
+    for (const c of ['npm test', 'node -c "x"', 'bash run.sh', "/bin/bash -lc 'a' && rm 'b'"]) if (c !== "/bin/bash -lc 'a' && rm 'b'") expect(innerCommand(c)).toBe(c);
+    // Whatever stands behind it is judged as well.
+    expect(innerCommand("/bin/bash -lc 'a' && rm 'b'")).toContain('rm');
   });
 });
 

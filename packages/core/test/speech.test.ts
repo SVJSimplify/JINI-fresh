@@ -161,6 +161,34 @@ describe('a spoken conversation', () => {
       await y.say('What time is it?');
       expect(y.asked[1]).toBe('What time is it?');
     });
+    it('noise without words does not hold the answer back for good', async () => {
+      const x = slow({ holdMs: 20 });
+      await x.t.start('talk', 's');
+      await x.say('What time is it?');
+      x.t.heard({ t: 'started' });
+      x.ends[0]!({ reply: 'It is nine.' });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(x.said()).toEqual(['It is nine.']);
+    });
+    it('the check mark says it is thinking at once, ends it there, and says so when there were no words', async () => {
+      const x = slow();
+      await x.t.start('talk', 's');
+      x.t.heard({ t: 'started' });
+      x.t.commit();
+      expect(x.t.state).toBe('thinking');
+      x.t.heard({ t: 'final', text: 'Open Notepad.', ms: 1 });
+      await tick();
+      // Something behind the person right after it is not the rest of the sentence.
+      await x.say('and in other news');
+      expect(x.asked).toEqual(['Open Notepad.', 'and in other news']);
+      const y = slow();
+      await y.t.start('talk', 's');
+      y.t.heard({ t: 'started' });
+      y.t.commit();
+      y.t.heard({ t: 'final', text: '', ms: 1 });
+      expect(y.t.state).toBe('listening');
+      expect(y.events.some((e) => e.type === 'voice.error' && /did not catch/.test(String(e.message)))).toBe(true);
+    });
     it('stop still means stop', async () => {
       const x = slow();
       await x.t.start('talk', 's');
@@ -233,6 +261,75 @@ it('says that the voice is missing instead of failing later', async () => {
   await expect(s.wake()).rejects.toThrow('not set up yet');
   expect(existsSync(s.dir)).toBe(false);
   s.close();
+});
+
+describe('when something else can still be heard', () => {
+  /** A turn fed with loudness only. What is "heard" depends on how much came in. */
+  const room = (o: { words?: (n: number) => string; late?: number; fail?: boolean } = {}) => {
+    const out: Heard[] = [];
+    let n = 0;
+    const waits: (() => void)[] = [];
+    const hear = (s: Float32Array): Promise<string> => {
+      const nth = n++;
+      if (o.fail && nth > 0) return Promise.reject(new Error('gone'));
+      const said = o.words?.(s.length / 16000) ?? '';
+      return o.late && nth > 1 ? new Promise((r) => waits.push(() => r(said))) : Promise.resolve(said);
+    };
+    const t = new Turn({ mode: 'talk', lookMs: 1000, hear, on: (h) => out.push(h), fail: () => undefined });
+    const play = async (seconds: number, level: number, speech = true) => {
+      for (let i = 0; i < seconds * 31.25; i++) {
+        t.push(new Float32Array(512).fill(level), speech);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+    };
+    return { t, out, play, waits, finals: () => out.flatMap((h) => (h.t === 'final' ? [h.text] : [])) };
+  };
+  it('someone talking on in the background does not keep the turn open', async () => {
+    const r = room({ words: () => 'What time is it now?' });
+    await r.play(2, 0.3);
+    await r.play(1.6, 0.02);
+    expect(r.finals()).toEqual(['What time is it now?']);
+    // And does not begin the next one either.
+    const n = r.out.length;
+    await r.play(3, 0.02);
+    expect(r.out).toHaveLength(n);
+    await r.play(1.6, 0.3);
+    expect(r.out.at(-1)).toMatchObject({ t: 'partial' });
+  });
+  it('what was said behind the person before they began is left out', async () => {
+    const lengths: number[] = [];
+    const r = room({ words: (s) => (lengths.push(s), 'Open the notes please.') });
+    await r.play(3, 0.02);
+    await r.play(1.5, 0.3);
+    await r.play(1.5, 0, false);
+    expect(r.finals()).toEqual(['Open the notes please.']);
+    expect(lengths.at(-1)).toBeLessThan(3.2);
+  });
+  it('as loud as the person, but no new words: it is over', async () => {
+    const r = room({ words: () => 'Play some music.' });
+    await r.play(7, 0.3);
+    expect(r.finals()[0]).toBe('Play some music.');
+  });
+  it('someone who goes on saying new things is not cut off', async () => {
+    const r = room({ words: (s) => Array.from({ length: Math.floor(s * 2) }, (_, i) => `word${i}`).join(' ') });
+    await r.play(12, 0.3);
+    expect(r.finals()).toEqual([]);
+  });
+  it('the check mark sends what can be read, also when nothing more comes back', async () => {
+    const gone = room({ words: () => 'Send this to my brother.', fail: true });
+    await gone.play(1.5, 0.3);
+    gone.t.commit();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(gone.finals()).toEqual(['Send this to my brother.']);
+    const slow = room({ words: () => 'Send this to my brother.', late: 1 });
+    await slow.play(1.8, 0.3);
+    slow.t.commit();
+    await new Promise((r) => setTimeout(r, 2700));
+    expect(slow.finals()).toEqual(['Send this to my brother.']);
+  }, 10000);
 });
 
 describe('telling a voice from other sounds', () => {
