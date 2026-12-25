@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OwnBrowser, pageText } from '../src/own-browser.js';
+import { OwnBrowser, pageText, type Doing, type Frame, type PageNow } from '../src/own-browser.js';
 import { PermissionBroker } from '../src/permissions.js';
 import { Store } from '../src/store.js';
 import type { ToolCtx, ToolReturn } from '../src/tools/types.js';
@@ -31,6 +31,8 @@ describe.skipIf(!exe)("Jini's own browser", () => {
   let at = '';
   let b: OwnBrowser;
   const asked: string[] = [];
+  const doing: Doing[] = [];
+  const pages: [string, PageNow | undefined][] = [];
   let yes = true;
   const ctx = (actor = 'jini'): ToolCtx => ({ signal: new AbortController().signal, actor, origin: 'user', sessionId: 's' });
   const use = (name: string, args: object, c = ctx()): Promise<ToolReturn> => b.tools().find((t) => t.name === name)!.run(args as never, c);
@@ -43,7 +45,7 @@ describe.skipIf(!exe)("Jini's own browser", () => {
     });
     await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
     at = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
-    b = new OwnBrowser({ dataDir: mkdtempSync(join(tmpdir(), 'own-')), browsers: { exe: () => undefined }, broker: new PermissionBroker(new Store(':memory:'), async (r) => (asked.push(r.action.description), yes)), more: () => false, personal: () => false, test: { exe: exe!, args: ['--no-sandbox'], local: true } });
+    b = new OwnBrowser({ dataDir: mkdtempSync(join(tmpdir(), 'own-')), browsers: { exe: () => undefined }, broker: new PermissionBroker(new Store(':memory:'), async (r) => (asked.push(r.action.description), yes)), more: () => false, personal: () => false, onDoing: (d) => doing.push(d), onPage: (k, p) => pages.push([k, p]), test: { exe: exe!, args: ['--no-sandbox'], local: true } });
   });
   afterAll(() => (b.close(), site.close()));
 
@@ -75,6 +77,69 @@ describe.skipIf(!exe)("Jini's own browser", () => {
     expect(await say(use('web_use', { steps: [{ do: 'click', on: 'Only in stock' }] }))).toMatch(/checkbox "Only in stock" \(on\)/);
     await use('web_use', { steps: [{ do: 'click', on: 'New tab' }] });
     await expect.poll(async () => say(use('web_open', {})), { timeout: 5000 }).toContain('I am the new tab');
+  }, 60000);
+
+  it('can be watched live, two pages at once, with where it presses', async () => {
+    const seen: Frame[] = [];
+    const other: Frame[] = [];
+    await use('web_open', { url: at });
+    const stop = b.watch('s', (f) => seen.push(f), 20);
+    const stop2 = b.watch('job:9', (f) => other.push(f), 20);
+    await expect.poll(() => seen.length, { timeout: 8000 }).toBeGreaterThan(0);
+    expect(seen[0]).toMatchObject({ key: 's', width: 1280, height: 800 });
+    expect(Buffer.from(seen[0]!.jpeg, 'base64').subarray(0, 2).toString('hex')).toBe('ffd8');
+    // The other page is watched before it is there.
+    await use('web_open', { url: `${at}/lamp` }, ctx('job:9'));
+    await expect.poll(() => other.length, { timeout: 8000 }).toBeGreaterThan(0);
+    const before = seen.length;
+    doing.length = 0;
+    await use('web_use', { steps: [{ do: 'click', on: 'Desk lamp' }] });
+    await expect.poll(() => seen.length, { timeout: 8000 }).toBeGreaterThan(before);
+    expect(doing.map((d) => d.say).filter((x) => x !== undefined)).toEqual(['Click “Desk lamp”', '']);
+    expect(doing.find((d) => d.x)!.y).toBeLessThan(800);
+    expect(pages.filter(([k]) => k === 's').at(-1)![1]).toMatchObject({ title: 'Desk lamp', url: `${at}/lamp`, held: false });
+    // And it goes on after one page has led to another, several times.
+    for (const url of [`${at}/new`, at, `${at}/lamp`]) {
+      const n0 = seen.length;
+      await use('web_open', { url });
+      await expect.poll(() => seen.length, { timeout: 8000 }).toBeGreaterThan(n0);
+    }
+    stop();
+    stop2();
+    await new Promise((r) => setTimeout(r, 300));
+    const n = seen.length;
+    await use('web_open', { url: at });
+    expect(seen.length).toBe(n);
+  }, 60000);
+
+  it('is taken over and given back, and Jini neither reads nor touches it meanwhile', async () => {
+    await use('web_open', { url: at });
+    await expect(b.hand('s', { do: 'text', text: 'x' })).rejects.toThrow('Take the page over first');
+    const box = async (sel: string) => {
+      const i = b as unknown as { live: { send(m: string, p: object, s: string): Promise<{ result: { value: { x: number; y: number } } }> }; tabs: Map<string, { session: string }> };
+      return (await i.live.send('Runtime.evaluate', { expression: `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`, returnByValue: true }, i.tabs.get('s')!.session)).result.value;
+    };
+    expect(b.hold('s', true)).toBe(true);
+    let read: string | undefined;
+    const waiting = say(use('web_open', {})).then((x) => (read = x));
+    const press = async (sel: string) => {
+      const at2 = await box(sel);
+      for (const type of ['move', 'down', 'up'] as const) await b.hand('s', { do: 'mouse', type, ...at2, button: 'left', clicks: 1 });
+    };
+    await press('input[type=password]');
+    await b.hand('s', { do: 'text', text: 'hunter2' });
+    await press('input[name=q]');
+    for (const c of 'oil') for (const type of ['down', 'up'] as const) await b.hand('s', { do: 'key', type, key: c, code: `Key${c.toUpperCase()}`, vk: c.toUpperCase().charCodeAt(0), text: c });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(read).toBeUndefined();
+    expect(b.hold('s', false)).toBe(true);
+    await waiting;
+    expect(read).toContain('had taken over this page');
+    expect(read).toContain('"Search" = "oil"');
+    expect(read).not.toContain('hunter2');
+    await expect(b.hand('s', { do: 'go', url: 'http://10.0.0.1/' })).rejects.toThrow('Take the page over');
+    b.shut('s');
+    expect(pages.at(-1)).toEqual(['s', undefined]);
   }, 60000);
 
   it('keeps jobs apart, and stays off the home network', async () => {

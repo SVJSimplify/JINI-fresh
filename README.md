@@ -35,6 +35,10 @@ In the code: `packages/core/src/speech` (`turn.ts` decides when you have finishe
 
 "Pull up the weather in Pune", "pull up my reminders", "pictures of red pandas", "videos about sourdough", "results for electric scooters", "what my agents are doing", or a file, a folder of pictures or a list Jini writes. Each comes up as a live card beside the genie. Go on by voice ("next", "open the second one", "bigger", "close the weather", "close everything") or with the mouse: drag it, double-click its top to make it big, Escape to put it away. Weather is from Open-Meteo, pictures from Wikimedia Commons or Openverse, videos from YouTube, all without a key. A file on a card is shown to you, and is not sent to the language model (`packages/core/src/cards.ts`).
 
+## Jini's own browser
+
+What Jini looks up or fills in on the web happens in a browser of its own, the Edge that comes with Windows, hidden and with a profile of its own. Your browser is left alone unless you ask for it. The page comes up as a live card: you see it scroll, click and type, as it happens. Press **Take over** (or say "let me take over") and mouse and keys go to the page, "carry on" gives it back. While you hold it, Jini neither reads nor touches it, and what you type goes to the page only. Pictures are sent only while somebody looks (`own-browser.ts`, `components/LivePage.tsx`).
+
 Jini knows its own screens (`places.ts`) and what the last update brought (`news.ts`, also in Settings under Updates). A test fails when a screen of the window is missing from its list.
 
 ## The workshop

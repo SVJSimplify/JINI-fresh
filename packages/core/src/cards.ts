@@ -6,6 +6,8 @@ import { wordsIn } from './attach.js';
 import { BYE, HEY, wantsUp } from './places.js';
 import type { SearchAnswer } from './search.js';
 import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
+import { pageKey, type PageNow } from './own-browser.js';
+import { normalizeUrl } from './tools/builtin.js';
 import { findVideos, type Video } from './web.js';
 
 /**
@@ -35,9 +37,11 @@ type Body =
   | { kind: 'note'; text: string }
   /** These two are always as things are right now, so the window fills them itself. */
   | { kind: 'reminders' }
+  /** A page in Jini's own browser, live. The window asks for its pictures. */
+  | { kind: 'browser'; page: string; url: string; held: boolean }
   | { kind: 'agents' };
 export type Card = Body & { id: string; title: string; big?: boolean; /** Which one of several is chosen. */ n: number; at: number };
-export type CardAct = 'next' | 'back' | 'pick' | 'bigger' | 'smaller' | 'close' | 'close_all';
+export type CardAct = 'next' | 'back' | 'pick' | 'bigger' | 'smaller' | 'close' | 'close_all' | 'take' | 'give';
 
 type Fetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export interface CardDeps {
@@ -53,6 +57,8 @@ export interface CardDeps {
   /** In words, for the model and to be said. */
   reminders(): string;
   agents(): string;
+  /** Jini's own browser, where there is one. */
+  browser?: { pages(): PageNow[]; open(page: string, url: string): Promise<void>; hold(page: string, on: boolean): boolean };
   now?(): number;
 }
 
@@ -159,15 +165,19 @@ async function commons(what: string, f: Fetch, signal?: AbortSignal, wait = 500)
 // ------------------------------------------------------------------ what is said
 
 export interface Wish {
-  what: 'weather' | 'reminders' | 'agents' | 'pictures' | 'videos' | 'web';
+  what: 'weather' | 'reminders' | 'agents' | 'pictures' | 'videos' | 'web' | 'browser';
   about?: string;
 }
 const ASKS_SKY = new RegExp(`${HEY}(?:what(?:'|’)?s|what is|how(?:'|’)?s|how is) the weather(?: like)?(?: (?:in|at|for) (.+?))?(?: (?:right now|today|outside|out there))?${BYE}`, 'i');
+
+/** "Show me what you are doing in the browser". The user's own browser is another one. */
+const WATCHES = new RegExp(`${HEY}(?:(?:open|show(?: me)?|pull up|bring up|let me see|let me watch) (?:your (?:own )?browser|jini(?:'|’)?s (?:own )?browser|what you(?:'|’)?re doing(?: in (?:the|your) browser)?|what you are doing(?: in (?:the|your) browser)?)|pull (?:your (?:own )?browser) up)${BYE}`, 'i');
 
 /** Wishes that need no thinking. Anything else is left to the model, which has the tool. */
 export function wantsCard(said: string): Wish | undefined {
   const sky1 = ASKS_SKY.exec(said.trim());
   if (sky1) return { what: 'weather', about: sky1[1] };
+  if (WATCHES.test(said.trim())) return { what: 'browser' };
   const all = wantsUp(said, 90);
   if (!all) return undefined;
   const w = all.replace(/^(?:the|my|our|some|a|an|today'?s|me)\s+/i, '');
@@ -187,12 +197,14 @@ export function wantsCard(said: string): Wish | undefined {
 }
 
 const COUNT: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
-const THING = "(?:it|that|this|(?:the |that |this )?(?:card|one|picture|photo|image|result|video|page|file|thing|weather|forecast|reminders?|agents?|note|search|pictures|photos|videos|results))";
+const THING = "(?:it|that|this|(?:the |that |this )?(?:card|one|picture|photo|image|result|video|page|file|thing|weather|forecast|reminders?|agents?|note|search|browser|pictures|photos|videos|results))";
 const SAYS: [CardAct, RegExp][] = [
   ['close_all', new RegExp(`${HEY}(?:close|clear|hide|dismiss|take down|put away|put|take) (?:everything|them all|them|all(?: of (?:it|them))?|(?:all )?the cards|all cards|the screen)(?: down| away)?${BYE}`, 'i')],
   ['close', new RegExp(`${HEY}(?:(?:close|hide|dismiss|remove) ${THING}|(?:take|put) ${THING} (?:down|away)|(?:take down|put away) ${THING})${BYE}`, 'i')],
   ['bigger', new RegExp(`${HEY}(?:(?:make |blow )?(?:${THING} )?(?:bigger|larger|up big|full ?screen)|enlarge ${THING}|(?:show )?(?:${THING} )?(?:in )?full ?screen)${BYE}`, 'i')],
   ['smaller', new RegExp(`${HEY}(?:make )?(?:${THING} )?(?:smaller|small again)${BYE}`, 'i')],
+  ['take', new RegExp(`${HEY}(?:(?:let me |i(?:'|’)?ll |i will |i want to )(?:take (?:it |this )?over|do (?:it|this)(?: myself)?|drive)|take over)${BYE}`, 'i')],
+  ['give', new RegExp(`${HEY}(?:(?:you can |you )?(?:take (?:it )?back|carry on|go on|continue)(?: now)?|(?:it(?:'|’)?s|all) yours(?: again)?|(?:i(?:'|’)?m|i am) done(?: here)?|give it back|your turn)${BYE}`, 'i')],
   ['next', new RegExp(`${HEY}(?:(?:go to |show me )?(?:the )?next(?: (?:one|picture|photo|image|result|video|card))?)${BYE}`, 'i')],
   ['back', new RegExp(`${HEY}(?:(?:go to |show me )?(?:the )?previous(?: (?:one|picture|photo|image|result|video))?|(?:the )?(?:one|picture|result) before|go back one)${BYE}`, 'i')]
 ];
@@ -201,17 +213,24 @@ const PICK = new RegExp(`${HEY}(?:open|show me|show|go to|pick|play|read me|read
 export function wantsAct(said: string): { act: CardAct; n?: number; about?: string } | undefined {
   const s = said.trim();
   // "Close the weather" or "play the second video" with three cards up.
-  const about = /\b(weather|forecast|reminder|agent|note|picture|photo|image|video|result|search|file)s?\b/i.exec(s)?.[1]?.toLowerCase();
+  const about = /\b(weather|forecast|reminder|agent|note|picture|photo|image|video|result|search|file|browser)s?\b/i.exec(s)?.[1]?.toLowerCase();
   const p = PICK.exec(s);
   if (p) return { act: 'pick', n: COUNT[(p[1] ?? p[2])!.toLowerCase()] ?? Number(p[2]), about: about ?? (/\bplay\b/i.test(s) ? 'video' : undefined) };
   const hit = SAYS.find(([, r]) => r.test(s));
   return hit && { act: hit[0], about };
 }
 
-const OF_KIND: Record<string, Card['kind']> = { weather: 'weather', forecast: 'weather', reminder: 'reminders', agent: 'agents', note: 'note', picture: 'pictures', photo: 'pictures', image: 'pictures', video: 'videos', result: 'web', search: 'web', file: 'file' };
+const OF_KIND: Record<string, Card['kind']> = { weather: 'weather', forecast: 'weather', reminder: 'reminders', agent: 'agents', note: 'note', picture: 'pictures', photo: 'pictures', image: 'pictures', video: 'videos', result: 'web', search: 'web', file: 'file', browser: 'browser' };
 
 // ------------------------------------------------------------------ the cards themselves
 
+const host = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
 const many = (c: Card): number => (c.kind === 'web' ? c.hits.length : c.kind === 'pictures' ? c.pictures.length : c.kind === 'videos' ? c.videos.length : 0);
 
 export class Cards {
@@ -230,15 +249,24 @@ export class Cards {
     return this.d.now?.() ?? Date.now();
   }
 
-  private put(title: string, body: Body, files?: string[]): Card {
-    const same = this.up.find((c) => c.kind === body.kind && (c.kind !== 'note' && c.kind !== 'file' ? true : c.title === title));
+  private put(title: string, body: Body, files?: string[], asked = true): Card {
+    const same = this.up.find((c) => (c.kind === 'browser' ? body.kind === 'browser' && c.page === body.page : c.kind === body.kind && (c.kind !== 'note' && c.kind !== 'file' ? true : c.title === title)));
     const card = { ...body, id: same?.id ?? randomUUID().slice(0, 8), title, big: same?.big, n: 0, at: this.clock() } as Card;
     if (files) this.behind.set(card.id, files);
     this.up = same ? this.up.map((c) => (c === same ? card : c)) : [...this.up, card];
     while (this.up.length > MOST) this.drop(this.up.reduce((a, b) => (a.at <= b.at ? a : b)).id);
     this.fetched.set(card.id, this.clock());
-    this.d.changed(this.up, card.id);
+    // What comes up by itself does not pull the window to the front.
+    this.d.changed(this.up, asked ? card.id : undefined);
     return card;
+  }
+
+  /** Put away by the user. A page they held goes back to Jini, who may still be at work on it. */
+  private leave(c: Card): void {
+    this.drop(c.id);
+    if (c.kind !== 'browser') return;
+    this.away.add(c.page);
+    if (c.held) this.d.browser?.hold(c.page, false);
   }
 
   private drop(id: string): void {
@@ -251,6 +279,50 @@ export class Cards {
     this.up = this.up.map((c) => (c.id === id ? ({ ...c, ...p, at: this.clock() } as Card) : c));
     this.d.changed(this.up);
     return this.up.find((c) => c.id === id);
+  }
+
+  // ---- pages in Jini's own browser
+
+  /** Pages whose card the user has put away. They do not come back by themselves. */
+  private readonly away = new Set<string>();
+
+  /** A page was opened, changed or closed. The first time it comes up as a card by itself. */
+  sees(page: string, now?: PageNow): void {
+    const c = this.up.find((x) => x.kind === 'browser' && x.page === page);
+    if (!now) {
+      this.away.delete(page);
+      if (!c) return;
+      this.drop(c.id);
+      return this.d.changed(this.up);
+    }
+    // An empty page is on its way somewhere.
+    if (!/^https?:/.test(now.url)) return;
+    if (!c) return void (!this.away.has(page) && this.d.isOpen() && this.show(now));
+    this.up = this.up.map((x) => (x === c ? ({ ...x, title: now.title || host(now.url), url: now.url, held: now.held } as Card) : x));
+    this.d.changed(this.up);
+  }
+
+  private show(p: PageNow, asked = false): Card {
+    this.away.delete(p.key);
+    const body: Body = { kind: 'browser', page: p.key, url: p.url, held: p.held };
+    return this.put(p.title || host(p.url), body, undefined, asked);
+  }
+
+  browser(): { say: string; text: string } {
+    const all = this.d.browser?.pages().filter((p) => /^https?:/.test(p.url)) ?? [];
+    if (!all.length) return { say: 'I have no page open in my browser right now.', text: 'No page is open.' };
+    for (const p of all.slice(-2)) this.show(p, true);
+    return { say: all.length === 1 ? 'Here is my browser.' : 'Here is what I am looking at.', text: all.map((p) => `${p.title} (${p.url})`).join('\n') };
+  }
+
+  /** The page behind a result, for real, to look at and to use. */
+  async live(page: string, url: string): Promise<boolean> {
+    if (!this.d.browser) return false;
+    this.away.delete(page);
+    await this.d.browser.open(page, url);
+    const c = this.up.find((x) => x.kind === 'browser' && x.page === page);
+    if (c) await this.act('bigger', { id: c.id });
+    return !!c;
   }
 
   /** The one that was used last. */
@@ -355,7 +427,7 @@ export class Cards {
   async act(act: CardAct, o: { id?: string; n?: number; kind?: Card['kind']; signal?: AbortSignal } = {}): Promise<string | undefined> {
     if (act === 'close_all') {
       if (!this.up.length) return undefined;
-      for (const c of this.up) this.drop(c.id);
+      for (const c of this.up) this.leave(c);
       this.d.changed(this.up);
       return 'All put away.';
     }
@@ -363,8 +435,14 @@ export class Cards {
     const some = this.up.filter((x) => many(x) > 1);
     const c = o.id ? this.up.find((x) => x.id === o.id) : (['next', 'back', 'pick'].includes(act) && !o.kind && some.length ? some.reduce((a, b) => (b.at >= a.at ? b : a)) : this.front(o.kind));
     if (!c) return undefined;
+    if (act === 'take' || act === 'give') {
+      const b = this.up.filter((x): x is Extract<Card, { kind: 'browser' }> => x.kind === 'browser' && (!o.id || x.id === o.id)).sort((x, y) => y.at - x.at)[0];
+      if (!b || (act === 'give' && !b.held) || !this.d.browser?.hold(b.page, act === 'take')) return undefined;
+      if (act === 'take') await this.act('bigger', { id: b.id });
+      return act === 'take' ? 'It is yours. Say "carry on" when I should go on.' : 'Thanks, I have it again.';
+    }
     if (act === 'close') {
-      this.drop(c.id);
+      this.leave(c);
       this.d.changed(this.up);
       return 'Closed.';
     }
@@ -436,7 +514,7 @@ export class Cards {
   /** Done at once, or undefined when it is not about a card. */
   async quick(said: string, signal?: AbortSignal): Promise<string | undefined> {
     const f = this.front();
-    const a = f && this.clock() - f.at < FRESH_MS ? wantsAct(said) : undefined;
+    const a = f && (this.clock() - f.at < FRESH_MS || this.up.some((c) => c.kind === 'browser' && c.held)) ? wantsAct(said) : undefined;
     if (a) {
       const kind = a.about ? OF_KIND[a.about] : undefined;
       const hit = await this.act(a.act, { n: a.n, kind: kind && this.up.some((c) => c.kind === kind) ? kind : undefined, signal });
@@ -461,6 +539,8 @@ export class Cards {
         return this.reminders();
       case 'agents':
         return this.agents();
+      case 'browser':
+        return this.browser();
       case 'pictures':
         return this.pictures(about, signal);
       case 'videos':
@@ -478,6 +558,7 @@ export class Cards {
       : c.kind === 'pictures' ? `pictures, ${c.title}, number ${c.n + 1} of ${c.pictures.length} (${c.pictures[c.n]?.title})`
       : c.kind === 'videos' ? `videos for "${c.title}": ${c.videos.map((v, i) => `${i + 1} ${v.title}`).join('; ')}`
       : c.kind === 'weather' ? `weather in ${c.title}, ${c.weather.now.temp}°${c.weather.unit}`
+      : c.kind === 'browser' ? `a page in your own browser, ${c.title} (${c.url})${c.held ? ', which the user has taken over' : ''}`
       : c.kind === 'file' ? `the file ${c.title}`
       : c.kind === 'note' ? `a note, "${c.title}"`
       : c.kind;
@@ -489,10 +570,10 @@ export class Cards {
       defineTool({
         name: 'pull_up',
         summary: 'Put something up for the user to look at, as a live card in your own window: weather, web results, pictures, videos, a file, reminders, agents at work, or a note you write.',
-        doc: `Use whenever the user says pull up, bring up, put up or show me, and also when they ask about the weather or for pictures. kind and about: weather (about = "Pune, India", left out for the place used last), web (about = what to search), pictures (about = a thing, gives free pictures; or path = a folder or picture on this PC), videos (about = what to find on YouTube, they play on the card), file (path), reminders, agents, note (title and text in Markdown, for a list, a recipe, a comparison or a plan you worked out). You get back what is on it. Then say one short sentence, not the whole content. For your own screens use jini_screen, for programs open_app, and to play music in the browser play_video.`,
+        doc: `Use whenever the user says pull up, bring up, put up or show me, and also when they ask about the weather or for pictures. kind and about: weather (about = "Pune, India", left out for the place used last), web (about = what to search), pictures (about = a thing, gives free pictures; or path = a folder or picture on this PC), videos (about = what to find on YouTube, they play on the card), file (path), reminders, agents, browser (about = an address: opens that site inside your own window, where the user can watch it and use it; without about: what you have open), note (title and text in Markdown, for a list, a recipe, a comparison or a plan you worked out). You get back what is on it. Then say one short sentence, not the whole content. For your own screens use jini_screen, for programs open_app, and to play music in the browser play_video.`,
         args: z
           .object({
-            kind: z.enum(['weather', 'web', 'pictures', 'videos', 'file', 'reminders', 'agents', 'note']),
+            kind: z.enum(['weather', 'web', 'pictures', 'videos', 'file', 'reminders', 'agents', 'browser', 'note']),
             about: z.string().min(1).max(200).optional(),
             path: z.string().min(1).max(500).optional(),
             title: z.string().min(1).max(80).optional(),
@@ -510,6 +591,11 @@ export class Cards {
           if (!this.d.isOpen()) return notPossible("Jini's window is not open on the PC right now, so there is nowhere to put it.");
           const need = (what: string) => notPossible(`Say ${what}.`);
           let r: { say: string; text: string } | { problem: string };
+          if (kind === 'browser' && about) {
+            if (!this.d.browser) return notPossible('There is no Edge, Chrome or Brave on this PC to do that with.');
+            const up = await this.live(pageKey(ctx), normalizeUrl(about));
+            return up ? ok(`${about} is up in Jini's window. The user can watch it and take over. web_use works on it.`) : notPossible('The page was opened, but it did not come up.');
+          }
           if (kind === 'file' || (kind === 'pictures' && path)) {
             if (!path) return need('which file, in path');
             r = await this.file(path);
@@ -527,7 +613,7 @@ export class Cards {
         name: 'card',
         summary: 'Do something with a card that is up: next, back, pick one of several, bigger, smaller, close.',
         doc: 'pick opens a result, plays a video or shows a picture by its number n. Without kind it is the card that was used last.',
-        args: z.object({ act: z.enum(['next', 'back', 'pick', 'bigger', 'smaller', 'close', 'close_all']), n: z.number().int().min(1).max(60).optional(), kind: z.enum(['weather', 'web', 'pictures', 'videos', 'file', 'reminders', 'agents', 'note']).optional() }).strict(),
+        args: z.object({ act: z.enum(['next', 'back', 'pick', 'bigger', 'smaller', 'close', 'close_all']), n: z.number().int().min(1).max(60).optional(), kind: z.enum(['weather', 'web', 'pictures', 'videos', 'file', 'reminders', 'agents', 'browser', 'note']).optional() }).strict(),
         examples: [
           { say: 'open the one from the BBC', call: { act: 'pick', n: 3 } },
           { say: 'put the forecast away', call: { act: 'close', kind: 'weather' } }

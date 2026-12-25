@@ -1,4 +1,5 @@
 import type { CardAct } from './cards.js';
+import type { Hand } from './own-browser.js';
 import { Sentences } from './speech/talk.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cpus, totalmem, freemem } from 'node:os';
@@ -135,6 +136,15 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     const s = getKindConfig(jini.store, k);
     return { configured: Boolean(s?.apiKey), baseUrl: s?.baseUrl ?? '', model: s?.model ?? '', apiKeyMasked: maskKey(s?.apiKey ?? '') };
   };
+
+  // Pages in Jini's own browser, as pictures. They go only to the window that looks on, never to a phone.
+  const looking = new Map<WebSocket, Map<string, { by: string; stop: () => void }>>();
+  const lookAway = (ws: WebSocket, key?: string) => {
+    const mine = looking.get(ws);
+    for (const [k, x] of mine ?? []) if (!key || k === key) (x.stop(), mine!.delete(k));
+    if (!mine?.size) looking.delete(ws);
+  };
+  jini.onDoing = (d) => looking.forEach((keys, ws) => keys.has(d.key) && send(ws, { event: { type: 'page.doing', ...d } }));
 
   // The window that has the microphone. Sound and what was heard go only there, never to a phone or another window.
   let mic: WebSocket | undefined;
@@ -517,6 +527,23 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'cards.act': (p) => jini.cards.act(need(p.act, 'act') as CardAct, { id: need(p.id, 'id'), n: typeof p.n === 'number' ? p.n : undefined }),
     'cards.shut': (p) => jini.cards.shut(need(p.id, 'id')),
     'cards.data': (p) => jini.cards.data(need(p.id, 'id'), typeof p.n === 'number' ? p.n : 0),
+    'page.watch': (p, from, ws) => {
+      if (from === 'phone' || !ws) throw new Error('This is shown on the PC only.');
+      const key = need(p.key, 'key');
+      const by = String(p.by ?? '');
+      // A small view that makes way for a big one says goodbye after the big one has begun. That one is not meant.
+      if (p.on !== true && looking.get(ws)?.get(key)?.by !== by) return false;
+      lookAway(ws, key);
+      if (p.on !== true) return false;
+      const stop = jini.own.watch(key, (f) => send(ws, { event: { type: 'page.frame', ...f } }), p.big === true ? 45 : 160);
+      looking.set(ws, (looking.get(ws) ?? new Map<string, { by: string; stop: () => void }>()).set(key, { by, stop }));
+      return true;
+    },
+    'page.hand': (p, from) => {
+      if (from === 'phone') throw new Error('This is done on the PC only.');
+      return jini.own.hand(need(p.key, 'key'), p.hand as Hand).then(() => true);
+    },
+    'page.live': (p) => jini.cards.live(jini.currentSession().id, need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),
     'link.open': (p) => jini.openLink(need(p.url, 'url'))
   };
@@ -610,6 +637,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       clearTimeout(authTimer);
       clients.delete(ws);
       micOff(ws);
+      lookAway(ws);
       if (ws === pointing) (pointing = undefined), jini.shopTalk.see();
       waitOff(ws);
       jini.browser.handleClose(ws);

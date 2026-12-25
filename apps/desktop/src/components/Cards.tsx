@@ -11,6 +11,7 @@ import { folderName, useBoard } from "../runs";
 import { showTerminal } from "../screens/Terminal";
 import { shell } from "../shell";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { LivePage } from "./LivePage";
 import { ease, when } from "./Page";
 
 /** What was pulled up, as cards over the window. The core keeps them, so voice, mouse and model share one state. */
@@ -29,7 +30,8 @@ type Body =
   | { kind: "file"; name: string; shows: "text" | "markdown" | "image" | "pdf" | "other"; text?: string }
   | { kind: "note"; text: string }
   | { kind: "reminders" }
-  | { kind: "agents" };
+  | { kind: "agents" }
+  | { kind: "browser"; page: string; url: string; held: boolean };
 export type Card = Body & { id: string; title: string; big?: boolean; n: number; at: number };
 type Of<K extends Card["kind"]> = Extract<Card, { kind: K }>;
 
@@ -174,6 +176,8 @@ function inside(c: Card): ReactNode {
       return <Reminders />;
     case "agents":
       return <Agents />;
+    case "browser":
+      return <LivePage id={c.id} page={c.page} url={c.url} held={c.held} big={!!c.big} />;
   }
 }
 
@@ -277,6 +281,9 @@ function Web({ c }: { c: Of<"web"> }) {
         <button className="card-from" onClick={() => open(h.url)}>
           {host(h.url)}
           <ExternalLink size={13} aria-hidden />
+        </button>
+        <button className="card-real" onClick={() => void client.call("page.live", { url: h.url }, 60000).catch(() => undefined)}>
+          See the real page here
         </button>
         {c.page.text ? c.page.text.split(/\n+/).map((p, i) => <p key={i}>{p}</p>) : <p className="shine">Opening it</p>}
       </div>

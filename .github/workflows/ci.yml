@@ -124,6 +124,10 @@ jobs:
       - name: Terminal, sound, clipboard and a picture of the screen, on real Windows
         shell: pwsh
         run: node packages/core/test/windows/hands.mjs
+      - name: Jini's own browser, watched live and taken over, with the real Edge
+        shell: pwsh
+        timeout-minutes: 3
+        run: node packages/core/test/windows/watch.mjs
       - name: Weather, pictures and videos for the cards, from the real services
         continue-on-error: true
         shell: pwsh

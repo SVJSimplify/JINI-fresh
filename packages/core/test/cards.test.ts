@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Cards, picturesOf, sayWeather, wantsAct, wantsCard, weatherAt, type Card } from '../src/cards.js';
 import { Jini } from '../src/orchestrator.js';
+import type { PageNow } from '../src/own-browser.js';
 
 const hours = Array.from({ length: 48 }, (_, i) => `2026-12-${25 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`);
 const forecast = {
@@ -168,10 +169,63 @@ describe('cards', () => {
     expect(await c.again(c.front()!.id)).toBe(true);
     expect(asked.length).toBeGreaterThan(n);
   });
+  it('shows a page of its own browser by itself, once, and lets it be taken over by a word', async () => {
+    const held: [string, boolean][] = [];
+    const pages: PageNow[] = [];
+    const see = (p: Partial<PageNow> & { key: string }) => {
+      const now2 = { title: 'Lamps', url: 'https://lamps.example/', held: false, ...p };
+      pages.splice(0, pages.length, ...pages.filter((x) => x.key !== p.key), now2);
+      c.sees(p.key, now2);
+    };
+    const d = { ...(c as unknown as { d: object }).d, browser: { pages: () => pages, open: async (key: string, url: string) => see({ key, url }), hold: (key: string, on: boolean) => (held.push([key, on]), see({ key, held: on }), true) } };
+    c = new Cards(d as never);
+    see({ key: 's', url: 'about:blank' });
+    expect(c.list()).toHaveLength(0);
+    see({ key: 's' });
+    see({ key: 's', title: 'Desk lamp' });
+    expect(c.list()).toMatchObject([{ kind: 'browser', title: 'Desk lamp', held: false }]);
+    expect(await c.quick('let me take over')).toContain('It is yours');
+    expect(c.front()).toMatchObject({ held: true, big: true });
+    now += 30 * 60_000;
+    expect(await c.quick('carry on')).toContain('I have it again');
+    expect(await c.quick('carry on')).toBeUndefined();
+    // Put away while held: Jini gets it back, and it does not come up again by itself.
+    now += 1;
+    await c.quick('show me your browser');
+    await c.quick('take over');
+    await c.quick('close it');
+    expect(held.at(-1)).toEqual(['s', false]);
+    see({ key: 's', title: 'Next' });
+    expect(c.list()).toHaveLength(0);
+    expect(await c.quick("show me what you're doing")).toBe('Here is my browser.');
+    expect(c.list()).toHaveLength(1);
+    c.sees('s', undefined);
+    expect(c.list()).toHaveLength(0);
+    expect(await c.live('s', 'https://x.example/')).toBe(true);
+    expect(c.front()).toMatchObject({ url: 'https://x.example/', big: true });
+  });
   it('says so when there is no window', async () => {
     open = false;
     expect(await c.quick('pull up my reminders')).toBeUndefined();
   });
+});
+
+it('leaves the browser of the user alone for a search they did not ask to see there', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cards-s-'));
+  const opened: string[] = [];
+  const j = new Jini({ dbPath: ':memory:', env: { HOME: dir }, dataDir: dir, launcher: async (u) => void opened.push(u), webFetch: fetchIt });
+  j.windowsOpen = () => 1;
+  j.search.search = async (q) => ({ by: 'Exa', results: [{ title: `About ${q}`, url: 'https://x.example/', snippet: '' }] });
+  const run = async (said: string) => {
+    j.broker.whyFor = () => said;
+    return j.tools.call('open_search', { query: 'electric scooters' }, { signal: AbortSignal.timeout(5000), actor: 'jini', origin: 'user' });
+  };
+  expect(JSON.stringify(await run('which electric scooter is the best'))).toContain('About electric scooters');
+  expect(opened).toEqual([]);
+  expect(j.cards.list()).toHaveLength(1);
+  await run('open a google search for electric scooters in my browser');
+  expect(opened).toHaveLength(1);
+  j.close();
 });
 
 it('works in Jini, from the word to the window', async () => {

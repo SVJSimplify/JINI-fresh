@@ -12,7 +12,8 @@ export const NEWS: string[] = [
   'Claude Code and Codex are shown live in the Terminal while they work, and you can go on in them yourself.',
   'Name a folder once, and coding agents work in it without asking each time.',
   'Say "open the workshop" or "pull the terminal up", and Jini opens its own screen.',
-  'Say "pull up the weather", "pull up my reminders", a file, pictures or a web search, and it comes up as a card. Then say "bigger", "next" or "close it", or use the mouse.'
+  'Say "pull up the weather", "pull up my reminders", a file, pictures or a web search, and it comes up as a card. Then say "bigger", "next" or "close it", or use the mouse.',
+  'Jini looks things up in a browser of its own, inside its window, and leaves yours alone. Watch it live on a card, press Take over to use the page yourself, and say "carry on" to give it back.'
 ];
 
 interface Seen {

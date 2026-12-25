@@ -61,7 +61,7 @@ import { Talk, type TalkDeps } from './speech/talk.js';
 import { spoken } from './voice.js';
 import { corrects, Experience, preferenceIn, preferenceText, PREFERS, record, repeats, sameScope } from './experience.js';
 import { Files } from './files.js';
-import { OwnBrowser } from './own-browser.js';
+import { OwnBrowser, type Doing } from './own-browser.js';
 import { Setup, whyNot } from './setup.js';
 import { hashOf, undoFile, UndoLog } from './undo.js';
 import { yesOrNo } from './permissions.js';
@@ -252,6 +252,8 @@ export class Jini extends EventEmitter {
   phones: () => number = () => 0;
   readonly attached: Attachments;
   readonly files: Files;
+  /** What Jini is doing on a page, for whoever looks on. */
+  onDoing?: (d: Doing) => void;
   /** Jini's own browser window, for work in the background. */
   readonly own: OwnBrowser;
   readonly setup: Setup;
@@ -482,7 +484,7 @@ export class Jini extends EventEmitter {
     this.apps.onChange = (added) => this.emitEvent({ type: 'apps.changed', added: added.length });
     this.browsers = new Browsers(this.env);
     this.page = new PageCheck(this.freefall);
-    this.own = new OwnBrowser({ dataDir: this.dataDir, browsers: this.browsers, broker: this.broker, more: () => this.asksMore(), personal: (t) => this.isPersonal(t), onState: () => this.emitEvent({ type: 'world.changed' }), ...opts.ownBrowser });
+    this.own = new OwnBrowser({ dataDir: this.dataDir, browsers: this.browsers, broker: this.broker, more: () => this.asksMore(), personal: (t) => this.isPersonal(t), onState: () => this.emitEvent({ type: 'world.changed' }), onPage: (k, p) => this.cards?.sees(k, p), onDoing: (d) => this.onDoing?.(d), ...opts.ownBrowser });
     this.coders = new Coders({
       dataDir: this.dataDir,
       runs: this.runs,
@@ -574,6 +576,10 @@ export class Jini extends EventEmitter {
         videoKnown: (id, sessionId) => this.videos.has(id) || (!!sessionId && this.sessions.messages(sessionId).some((m) => m.role === 'user' && m.parts.some((p) => p.type === 'text' && p.text.includes(id)))),
         mayPress: () => this.screenControlOn() && this.screenMode() !== 'look',
         asked: (actor) => this.broker.whyFor?.(actor),
+        lookUp: async (q, signal) => {
+          const r = this.windowsOpen() > 0 ? await this.cards.web(q, signal) : undefined;
+          return r && 'text' in r ? r.text : undefined;
+        },
         onScheduled: (id, ctx) => {
           const automation = this.scheduler.list().find((a) => a.id === id);
           if (automation) this.undo.add('schedule', `Set "${automation.name}"`, { automation, added: true });
@@ -613,7 +619,8 @@ export class Jini extends EventEmitter {
       changed: (cards, fresh) => this.emitEvent({ type: 'cards.changed', cards, fresh }),
       usualPlace: { get: () => this.store.getSetting<string>('cards.place'), set: (p) => this.store.setSetting('cards.place', p) },
       reminders: () => this.sayReminders(),
-      agents: () => this.sayAgents()
+      agents: () => this.sayAgents(),
+      ...(this.own.which() ? { browser: { pages: () => this.own.pages(), open: (k: string, url: string) => this.own.open(k, url), hold: (k: string, on: boolean) => this.own.hold(k, on) } } : {})
     });
     this.tools.registerAll(this.cards.tools());
     this.tools.register(this.setup.tool());
@@ -1314,7 +1321,7 @@ export class Jini extends EventEmitter {
 
   /** Which tool for which page, in a line. */
   private webWays(): string {
-    return this.tools.get('web_open') ? "\n- Pages: read_webpage reads an article. web_open and web_use work on a site in Jini's own hidden browser, best for looking things up and filling in forms while the user does something else. open_url shows a page to the user in their own browser." : '';
+    return this.tools.get('web_open') ? "\n- Pages: read_webpage reads an article. web_open and web_use work on a site in your own browser inside Jini, which the user can watch live and take over. That is the one for looking things up, comparing, checking and filling in forms. open_url, open_search and use_browser are for the user's own browser: only when they want something opened there, or it is about a page or a sign-in they have there. Never use their browser just to find something out." : '';
   }
 
   /** What is connected right now, so the model never guesses (re-read every turn). */

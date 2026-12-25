@@ -105,7 +105,46 @@ interface Tab {
   busy: number;
   moved: number;
   said?: string;
+  title: string;
+  url: string;
 }
+
+/** A picture of the page as it is right now, for a window that looks on. Sizes are those of the page, not of the picture. */
+export interface Frame {
+  key: string;
+  jpeg: string;
+  width: number;
+  height: number;
+}
+/** What Jini is about to do on a page, to be shown over the picture. An empty text: done. */
+export interface Doing {
+  key: string;
+  say?: string;
+  x?: number;
+  y?: number;
+}
+export interface PageNow {
+  key: string;
+  title: string;
+  url: string;
+  held: boolean;
+}
+/** What a person does on a page they have taken over. */
+export type Hand =
+  | { do: 'mouse'; type: 'move' | 'down' | 'up'; x: number; y: number; button?: 'left' | 'middle' | 'right' | 'none'; clicks?: number; mods?: number }
+  | { do: 'wheel'; x: number; y: number; dx: number; dy: number }
+  | { do: 'key'; type: 'down' | 'up'; key: string; code: string; vk: number; text?: string; mods?: number }
+  | { do: 'text'; text: string }
+  | { do: 'go'; url: string }
+  | { do: 'back' | 'forward' | 'reload' };
+
+/** How big the page is while somebody looks on. Otherwise it is taller, so that more of it loads at once. */
+const SEEN = { width: 1280, height: 800 };
+/** How long Jini waits for a page the person has taken over. */
+const HELD_MS = 70_000;
+
+/** Whose page it is: a job has its own, and so does each chat. */
+export const pageKey = (c: { actor: string; sessionId?: string }): string => /^job:\d+/.exec(c.actor)?.[0] ?? c.sessionId ?? 'jini';
 
 /** Roles worth a number, in the words the app reader uses too. */
 const ACTS: Record<string, string> = { button: 'button', link: 'link', textbox: 'field', searchbox: 'field', combobox: 'field', checkbox: 'checkbox', radio: 'option', switch: 'checkbox', tab: 'tab', menuitem: 'menu item', option: 'option', slider: 'slider', spinbutton: 'field', menuitemcheckbox: 'checkbox', menuitemradio: 'option', DisclosureTriangle: 'button', PopUpButton: 'dropdown', listbox: 'list' };
@@ -170,6 +209,9 @@ export function pageText(nodes: Ax[], find?: string): { text: string; items: Map
   return { text: hit.length ? all.filter((_, i) => near.has(i)).join('\n') : `Nothing on the page fits "${find}".`, items };
 }
 
+const middle = (q: number[]) => ({ x: (q[0]! + q[2]! + q[4]! + q[6]!) / 4, y: (q[1]! + q[3]! + q[5]! + q[7]!) / 4 });
+/** What Ctrl with a letter does in a field. A key alone does not do it from here. */
+const EDITS: Record<string, string> = { a: 'selectAll', z: 'undo', y: 'redo', c: 'copy', x: 'cut' };
 const KEYS: Record<string, [string, string, number, string?]> = { enter: ['Enter', 'Enter', 13, '\r'], tab: ['Tab', 'Tab', 9], escape: ['Escape', 'Escape', 27], esc: ['Escape', 'Escape', 27], backspace: ['Backspace', 'Backspace', 8], delete: ['Delete', 'Delete', 46], up: ['ArrowUp', 'ArrowUp', 38], down: ['ArrowDown', 'ArrowDown', 40], left: ['ArrowLeft', 'ArrowLeft', 37], right: ['ArrowRight', 'ArrowRight', 39], pagedown: ['PageDown', 'PageDown', 34], pageup: ['PageUp', 'PageUp', 33], space: [' ', 'Space', 32, ' '] };
 
 export interface OwnBrowserDeps {
@@ -179,6 +221,9 @@ export interface OwnBrowserDeps {
   more(): boolean;
   personal(text: string): boolean;
   onState?(s: OwnState): void;
+  /** A page was opened, went somewhere else, was taken over, or is gone. */
+  onPage?(key: string, page?: PageNow): void;
+  onDoing?(d: Doing): void;
   /** For tests: where the browser is, extra switches, and whether local pages may be opened. */
   test?: { exe: string; args: string[]; local: boolean };
 }
@@ -193,8 +238,128 @@ export class OwnBrowser {
   private visible = false;
   private readonly tabs = new Map<string, Tab>();
   private timer?: NodeJS.Timeout;
+  /** Who looks on, and at which page. */
+  private readonly eyes = new Map<string, { see: (f: Frame) => void; pace: number }>();
+  /** Pages the person has taken over, and what waits for them to be given back. */
+  private readonly held = new Map<string, (() => void)[]>();
 
   constructor(private readonly deps: OwnBrowserDeps) {}
+
+  // ---- looking on and taking over
+
+  pages(): PageNow[] {
+    return [...this.tabs.keys()].map((k) => this.page(k)!);
+  }
+
+  page(key: string): PageNow | undefined {
+    const t = this.tabs.get(key);
+    return t && { key, title: t.title, url: t.url, held: this.held.has(key) };
+  }
+
+  private named(key: string, i: { title: string; url: string }): void {
+    const t = this.tabs.get(key);
+    if (!t || (t.title === i.title && t.url === i.url)) return;
+    Object.assign(t, { title: i.title, url: i.url });
+    this.tellPage(key);
+  }
+
+  private tellPage(key: string): void {
+    this.deps.onPage?.(key, this.page(key));
+  }
+
+  /** Sends the page as pictures while it changes, until the answer is called. `pace` is the least time between two. */
+  watch(key: string, see: (f: Frame) => void, pace = 100): () => void {
+    const mine = { see, pace };
+    this.eyes.set(key, mine);
+    void this.look(key).catch(() => undefined);
+    return () => {
+      if (this.eyes.get(key) !== mine) return;
+      this.eyes.delete(key);
+      const t = this.tabs.get(key);
+      if (!t || !this.live) return;
+      void this.live.send('Page.stopScreencast', {}, t.session).catch(() => undefined);
+      void this.live.send('Emulation.clearDeviceMetricsOverride', {}, t.session).catch(() => undefined);
+      this.rest();
+    };
+  }
+
+  private async look(key: string): Promise<void> {
+    const t = this.tabs.get(key);
+    const p = this.live;
+    if (!t || !p || !this.eyes.has(key)) return;
+    this.rest();
+    await p.send('Emulation.setDeviceMetricsOverride', { ...SEEN, deviceScaleFactor: 1, mobile: false }, t.session).catch(() => undefined);
+    await p.send('Page.stopScreencast', {}, t.session).catch(() => undefined);
+    await p.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: SEEN.width, maxHeight: SEEN.height, everyNthFrame: 1 }, t.session);
+  }
+
+  /** The person works on the page themselves. Jini keeps its hands off, and does not read it, until it is given back. */
+  hold(key: string, on: boolean): boolean {
+    const t = this.tabs.get(key);
+    if (on) {
+      if (!t || this.held.has(key)) return !!t;
+      this.held.set(key, []);
+      this.deps.onDoing?.({ key, say: '' });
+    } else {
+      const waiting = this.held.get(key);
+      if (!waiting) return false;
+      this.held.delete(key);
+      if (t) t.said = 'The user had taken over this page for a while. Look at where it is now';
+      for (const go of waiting) go();
+    }
+    this.rest();
+    this.tellPage(key);
+    return true;
+  }
+
+  private async free(key: string): Promise<void> {
+    const waiting = this.held.get(key);
+    if (!waiting) return;
+    let timer: NodeJS.Timeout | undefined;
+    const back = await Promise.race([new Promise<boolean>((r) => waiting.push(() => r(true))), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), HELD_MS)))]);
+    clearTimeout(timer);
+    if (!back) throw new BrowserProblem('The user has taken over this page and is still working on it. Go on when they give it back');
+  }
+
+  /** What the person does on a page they hold. It goes straight to the page and is written down nowhere. */
+  async hand(key: string, h: Hand): Promise<void> {
+    const t = this.tabs.get(key);
+    const p = this.live;
+    if (!t || !p) throw new BrowserProblem('That page is closed');
+    if (!this.held.has(key)) throw new BrowserProblem('Take the page over first');
+    this.rest();
+    const send = (m: string, x: Json = {}) => p.send(m, x, t.session);
+    const n = (v: unknown, most = 5000) => Math.max(-most, Math.min(most, Number(v) || 0));
+    if (h.do === 'mouse') await send('Input.dispatchMouseEvent', { type: h.type === 'move' ? 'mouseMoved' : h.type === 'down' ? 'mousePressed' : 'mouseReleased', x: n(h.x), y: n(h.y), button: h.button ?? 'none', clickCount: n(h.clicks, 3), modifiers: n(h.mods, 15) });
+    else if (h.do === 'wheel') await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: n(h.x), y: n(h.y), deltaX: n(h.dx), deltaY: n(h.dy) });
+    else if (h.do === 'key') await send('Input.dispatchKeyEvent', { type: h.type === 'up' ? 'keyUp' : h.text ? 'keyDown' : 'rawKeyDown', key: String(h.key), code: String(h.code), windowsVirtualKeyCode: n(h.vk, 255), modifiers: n(h.mods, 15), ...(h.type === 'down' && h.text ? { text: String(h.text) } : {}), ...(h.type === 'down' && (n(h.mods) & 2) !== 0 && EDITS[String(h.key).toLowerCase()] ? { commands: [EDITS[String(h.key).toLowerCase()]] } : {}) });
+    else if (h.do === 'text') await send('Input.insertText', { text: String(h.text).slice(0, 20_000) });
+    else if (h.do === 'go') {
+      const url = normalizeUrl(h.url);
+      if (!this.allowed(url)) throw new BrowserProblem('That address is on your own network or PC. Open it in your own browser');
+      const r = (await p.send('Page.navigate', { url }, t.session, 45000)) as { errorText?: string };
+      if (r.errorText) throw new BrowserProblem('That page did not open');
+    } else if (h.do === 'reload') await send('Page.reload');
+    else {
+      const at = (await send('Page.getNavigationHistory')) as { currentIndex: number; entries: { id: number }[] };
+      const e = at.entries[at.currentIndex + (h.do === 'back' ? -1 : 1)];
+      if (e) await send('Page.navigateToHistoryEntry', { entryId: e.id });
+    }
+  }
+
+  /** Closes one page. What was working on it opens a new one if it needs to. */
+  shut(key: string): void {
+    const t = this.tabs.get(key);
+    if (t) void this.live?.send('Target.closeTarget', { targetId: t.target }).catch(() => undefined);
+    this.lose(key);
+  }
+
+  private lose(key: string): void {
+    if (!this.tabs.delete(key)) return;
+    for (const go of this.held.get(key) ?? []) go();
+    this.held.delete(key);
+    this.deps.onPage?.(key, undefined);
+  }
 
   which(): { name: string; exe: string } | undefined {
     if (this.deps.test) return { name: 'Test browser', exe: this.deps.test.exe };
@@ -211,8 +376,8 @@ export class OwnBrowser {
 
   private rest(): void {
     clearTimeout(this.timer);
-    // A window the person signs in with is theirs to close.
-    if (this.visible) return;
+    // A window the person signs in with is theirs to close, and so is a page somebody has before them.
+    if (this.visible || this.held.size || [...this.eyes.keys()].some((k) => this.tabs.has(k))) return;
     this.timer = setTimeout(() => this.close(), IDLE_CLOSE_MS);
     this.timer.unref?.();
   }
@@ -227,7 +392,7 @@ export class OwnBrowser {
     this.pipe = undefined;
     this.live = undefined;
     this.visible = false;
-    this.tabs.clear();
+    for (const k of [...this.tabs.keys()]) this.lose(k);
     this.deps.onState?.(this.state());
   }
 
@@ -261,7 +426,22 @@ export class OwnBrowser {
   private heard(method: string, p: Json, session?: string): void {
     if (method === 'Target.targetDestroyed') {
       const gone = (p as { targetId: string }).targetId;
-      for (const [k, t] of this.tabs) if (t.target === gone) this.tabs.delete(k);
+      for (const [k, t] of this.tabs) if (t.target === gone) this.lose(k);
+      return;
+    }
+    if (method === 'Target.targetInfoChanged') {
+      const i = p.targetInfo as { targetId: string; title: string; url: string };
+      for (const [k, t] of this.tabs) if (t.target === i.targetId) this.named(k, i);
+      return;
+    }
+    if (method === 'Page.screencastFrame') {
+      const [key, t] = [...this.tabs.entries()].find(([, x]) => x.session === session) ?? [];
+      const f = p as { data: string; sessionId: number; metadata: { deviceWidth: number; deviceHeight: number } };
+      const eye = key && this.eyes.get(key);
+      if (!eye) return;
+      eye.see({ key: key!, jpeg: f.data, width: f.metadata.deviceWidth, height: f.metadata.deviceHeight });
+      // The next one comes after this answer, so waiting with it is what keeps the pace.
+      setTimeout(() => void this.live?.send('Page.screencastFrameAck', { sessionId: f.sessionId }, t!.session).catch(() => undefined), eye.pace);
       return;
     }
     const tab = session ? [...this.tabs.values()].find((t) => t.session === session) : undefined;
@@ -269,11 +449,17 @@ export class OwnBrowser {
       // A page that opens another one: go on there.
       const i = p.targetInfo as { targetId: string; type: string; openerId?: string };
       const from = i.type === 'page' && i.openerId ? [...this.tabs.entries()].find(([, t]) => t.target === i.openerId) : undefined;
-      if (from) void this.attach(i.targetId).then((t) => this.tabs.set(from[0], t)).catch(() => undefined);
+      if (from) void this.attach(i.targetId).then((t) => (this.tabs.set(from[0], t), this.tellPage(from[0]), this.look(from[0]))).catch(() => undefined);
       return;
     }
     if (!tab) return;
     tab.moved = Date.now();
+    // The browser tells of a new address at once, but not of the name that comes with the page, and that can take a moment.
+    if (method === 'Page.loadEventFired')
+      for (const ms of [0, 600])
+        setTimeout(() => void this.live?.send('Target.getTargetInfo', { targetId: tab.target }).then((r) => [...this.tabs].forEach(([k, t]) => t === tab && this.named(k, r.targetInfo as { title: string; url: string }))).catch(() => undefined), ms);
+    // A page that goes somewhere else takes the picture stream with it, so it is asked for again.
+    if (method === 'Page.loadEventFired' || (method === 'Page.frameNavigated' && !(p.frame as { parentId?: string }).parentId)) for (const [k, t] of this.tabs) if (t === tab) void this.look(k).catch(() => undefined);
     if (method === 'Network.requestWillBeSent') tab.busy++;
     else if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') tab.busy = Math.max(0, tab.busy - 1);
     else if (method === 'Page.javascriptDialogOpening') {
@@ -286,25 +472,26 @@ export class OwnBrowser {
   private async attach(target: string): Promise<Tab> {
     const p = this.live!;
     const { sessionId } = (await p.send('Target.attachToTarget', { targetId: target, flatten: true })) as { sessionId: string };
-    const tab: Tab = { target, session: sessionId, items: new Map(), busy: 0, moved: Date.now() };
+    const tab: Tab = { target, session: sessionId, items: new Map(), busy: 0, moved: Date.now(), title: '', url: '' };
     for (const d of ['Page', 'Network', 'DOM', 'Accessibility']) await p.send(`${d}.enable`, {}, sessionId);
     return tab;
   }
 
   private async tab(key: string, make: boolean): Promise<{ p: Pipe; t: Tab }> {
+    await this.free(key);
     const p = await this.start(false);
     this.rest();
     let t = this.tabs.get(key);
     if (!t) {
       if (!make) throw new BrowserProblem('No page is open here yet. Open one with web_open first');
-      const { targetId } = (await p.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
+      const { targetId } = (await p.send('Target.createTarget', { url: 'about:blank', newWindow: true })) as { targetId: string };
       t = await this.attach(targetId);
       this.tabs.set(key, t);
+      await this.look(key).catch(() => undefined);
       // A few pages are enough. The oldest goes.
       if (this.tabs.size > 6) {
-        const [old, x] = this.tabs.entries().next().value!;
-        this.tabs.delete(old);
-        void p.send('Target.closeTarget', { targetId: x.target }).catch(() => undefined);
+        const old = [...this.tabs.keys()].find((k) => k !== key && !this.held.has(k)) ?? key;
+        this.shut(old);
       }
     }
     return { p, t };
@@ -328,9 +515,11 @@ export class OwnBrowser {
     if (!this.allowed(url)) throw new BrowserProblem('That address is on your own network or PC, so I do not open it by myself');
     const { p, t } = await this.tab(key, true);
     t.busy = 0;
+    this.deps.onDoing?.({ key, say: `Opening ${siteName(url) || url}` });
     const r = (await p.send('Page.navigate', { url }, t.session, 45000)) as { errorText?: string };
     if (r.errorText) throw new BrowserProblem(`The page did not open (${r.errorText.replace('net::ERR_', '').replace(/_/g, ' ').toLowerCase()})`);
     await this.settle(key);
+    this.deps.onDoing?.({ key, say: '' });
   }
 
   async read(key: string, find?: string): Promise<{ title: string; url: string; text: string }> {
@@ -342,6 +531,7 @@ export class OwnBrowser {
       await p.send('Page.navigate', { url: 'about:blank' }, t.session).catch(() => undefined);
       throw new BrowserProblem('The page led to an address on your own network or PC, so I left it');
     }
+    this.named(key, info);
     const { nodes } = (await p.send('Accessibility.getFullAXTree', {}, t.session, 30000)) as { nodes: Ax[] };
     const got = pageText(nodes, find);
     t.items = got.items;
@@ -386,13 +576,18 @@ export class OwnBrowser {
         await send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: 'function () { this.click() }', userGesture: true });
         return;
       }
-      const at = { x: (q[0]! + q[2]! + q[4]! + q[6]!) / 4, y: (q[1]! + q[3]! + q[5]! + q[7]!) / 4 };
+      const at = middle(q);
+      this.deps.onDoing?.({ key, ...at });
+      // Somebody who looks on gets to see where it goes before it is pressed.
+      if (this.eyes.has(key)) await wait(420);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
       for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
     };
     if (s.do === 'click') await click(s.item!.node);
     else if (s.do === 'type') {
       if (await this.secret(p, t, s.item!.node)) throw new BrowserProblem('That field is for a password, a code or a card number. Only the user fills those in');
+      const { quads } = (await send('DOM.getContentQuads', { backendNodeId: s.item!.node }).catch(() => ({ quads: [] }))) as { quads: number[][] };
+      if (quads[0]) this.deps.onDoing?.({ key, ...middle(quads[0]) });
       await send('DOM.focus', { backendNodeId: s.item!.node }).catch(() => click(s.item!.node));
       const mod = { modifiers: 2 };
       for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, ...mod, key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, ...(type === 'rawKeyDown' ? { commands: ['selectAll'] } : {}) });
@@ -433,7 +628,7 @@ export class OwnBrowser {
   }
 
   tools(): ToolDef[] {
-    const key = (c: { actor: string; sessionId?: string }) => /^job:\d+/.exec(c.actor)?.[0] ?? c.sessionId ?? 'jini';
+    const key = pageKey;
     const plain = async (f: () => Promise<string>) => {
       try {
         return ok(await f());
@@ -450,7 +645,7 @@ export class OwnBrowser {
       defineTool({
         name: 'web_open',
         summary: "Open a page in Jini's own hidden browser and read it as text, with a number on every link, button and field.",
-        doc: "For pages that need clicking, typing, scrolling or a sign-in, and for looking at a live site without disturbing the user. It does not appear on the user's screen; to show the user a page, use open_url. Leave url out to read the open page again, with find to look for something on it. For plain articles read_webpage is faster.",
+        doc: "For pages that need clicking, typing, scrolling or a sign-in, and for looking at a live site without disturbing the user. This is the one for looking anything up and for work on websites: it never touches the user's own browser. They can watch it live on a card in your window and take over. Leave url out to read the open page again, with find to look for something on it. For plain articles read_webpage is faster.",
         args: z.object({ url: z.string().max(2048).optional(), find: z.string().max(80).optional() }).strict(),
         examples: [
           { say: 'check the train times on the website', call: { url: 'https://www.irctc.co.in' } },
@@ -489,6 +684,7 @@ export class OwnBrowser {
                 const d = await this.deps.broker.request({ type: 'app.careful', description: `In Jini's own browser: ${stepWords(asked)}\nI ask about this one because ${why}. Page: “${now.title.slice(0, 100)}” ${now.url.slice(0, 120)}`, params: { app: "Jini's browser", title: now.title, steps: [stepWords(asked)] }, scopes: careScopes([asked], { app: "Jini's browser", exe: 'msedge', title: now.title, site: siteName(now.url) }, (t) => this.deps.personal(t)) }, ctx.actor, 'controlled', item?.name ?? '');
                 if (!d.approved) return deniedBy(`Not allowed: ${d.reason}${did.length ? `. Before that: ${did.join('; ')}` : ''}`);
               }
+              this.deps.onDoing?.({ key: k, say: stepWords(asked) });
               await this.act(k, { ...s, item });
               did.push(stepWords(asked));
               // Numbers belong to the page they were read from.
@@ -498,6 +694,8 @@ export class OwnBrowser {
           } catch (e) {
             if (e instanceof BrowserProblem) return notPossible(`${e.message}.${did.length ? ` Before that: ${did.join('; ')}.` : ''}`);
             throw e;
+          } finally {
+            this.deps.onDoing?.({ key: k, say: '' });
           }
         }
       }),
