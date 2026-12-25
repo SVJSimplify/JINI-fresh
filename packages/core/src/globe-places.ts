@@ -1,4 +1,4 @@
-import { CITIES } from './globe-cities.js';
+import { CITIES, cityOf } from './globe-cities.js';
 import { apart, json, type Get, type Place } from './globe-layers.js';
 
 /**
@@ -142,6 +142,7 @@ export function degrees(s: string): { lat: number; lon: number } | undefined {
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : undefined;
 }
 
+const airports = (tag: string) => tag.startsWith('aeroway:');
 /** Only what a town has one or a few of. "Hyde Park" is a name, and no park of Hyde. */
 const kindOfPlace = (q: string) => KINDS.find(([r, tag]) => /^(?:railway|aeroway):/.test(tag) && r.test(fold(q)));
 /** "Hyderabad railway station" is no name: it is the station of Hyderabad, whatever it is called, and not one in Pakistan that is. */
@@ -151,12 +152,14 @@ async function oneOf(get: Get, q: string, by?: { lat: number; lon: number }): Pr
   const town = kind && bare(q.replace(/,/g, ' ')).replace(new RegExp(`^${word} | ${word}$`), '').trim();
   if (!kind || !town || town === bare(q)) return undefined;
   // The town first. An airport is seldom in it by address, but it is always near it.
-  const t = await findPlace(get, town, by);
+  const known = cityOf(town);
+  const t = known && (!by || apart(by, known) < 800) ? known : await findPlace(get, town, by);
   if (!t) return undefined;
   const near = (f: Feature) => apart(t, { lat: f.geometry!.coordinates![1]!, lon: f.geometry!.coordinates![0]! }) < 70;
   const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) });
   let its = all.filter((f) => near(f) && ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
-  if (!its.length) its = await ask(get, 'reverse', { lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), radius: 60, limit: 20, lang: 'en', osm_tag: kind[1] });
+  // By name and not by a search around the town: one that wide is too much for a free service, and it stops answering.
+  if (!its.length) its = (await ask(get, 'api/', { q: airports(kind[1]) ? 'international airport' : 'station', limit: 12, lang: 'en', osm_tag: kind[1], lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) })).filter(near);
   const f = its.find((x) => bare(x.properties.name) === town) ?? its.find((x) => bare(x.properties.name).startsWith(`${town} `)) ?? its.find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
   const h = hitOf(f, q, its);
   return h && { ...h, sure: true };
@@ -217,12 +220,13 @@ export const kindWord = (what: string): string | undefined => KINDS.find(([r]) =
 export async function around(get: Get, what: string, p: { lat: number; lon: number }, km = 6): Promise<(Hit & { far: number })[]> {
   const kind = KINDS.find(([r]) => r.test(what.toLowerCase()));
   const at = { lat: p.lat.toFixed(5), lon: p.lon.toFixed(5), lang: 'en' };
-  const all = kind ? await ask(get, 'reverse', { ...at, radius: kind[1].startsWith('aeroway') ? 90 : km, limit: 20, osm_tag: kind[1] }) : await ask(get, 'api/', { ...at, q: what, limit: 20 });
+  const wide = kind && airports(kind[1]);
+  const all = wide ? await ask(get, 'api/', { ...at, q: 'airport', limit: 20, osm_tag: kind[1] }) : kind ? await ask(get, 'reverse', { ...at, radius: km, limit: 20, osm_tag: kind[1] }) : await ask(get, 'api/', { ...at, q: what, limit: 20 });
   const seen = new Set<string>();
   return all
     .flatMap((f) => (f.properties.name ? (hitOf(f, f.properties.name) ?? []) : []))
     .map((h) => ({ ...h, far: apart(p, h) }))
-    .filter((h) => h.far < (kind?.[1].startsWith('aeroway') ? 90 : km) && !seen.has(h.name) && seen.add(h.name))
+    .filter((h) => h.far < (wide ? 90 : km) && !seen.has(h.name) && seen.add(h.name))
     .sort((a, b) => a.far - b.far)
     .slice(0, 14);
 }

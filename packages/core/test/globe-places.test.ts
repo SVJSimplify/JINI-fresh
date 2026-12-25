@@ -18,6 +18,7 @@ const ALL = {
   'eiffel tower': [f(48.8582, 2.2945, { name: 'Eiffel Tower', osm_key: 'man_made', osm_value: 'tower', type: 'house', city: 'Paris', country: 'France', countrycode: 'FR' })],
   'ganges': [f(25.3, 83, { name: 'Ganges', osm_key: 'waterway', osm_value: 'river', type: 'other', country: 'India', extent: [78, 31, 91, 22] })]
 } as Record<string, ReturnType<typeof f>[]>;
+const NEAR_HYD = [f(17.45, 78.47, { name: 'Begumpet Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', country: 'India' }), f(17.24, 78.43, { name: 'Rajiv Gandhi International Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', country: 'India' })];
 let asked: URL[] = [];
 let deaf = false;
 const get = async (url: string) => {
@@ -28,8 +29,7 @@ const get = async (url: string) => {
     if (deaf) return { ok: false, status: 503, text: async () => '' };
     const q = fold(u.searchParams.get('q') ?? '');
     if (u.pathname === '/api/' && u.searchParams.get('osm_tag') === 'railway:station') body = { features: q === 'hyderabad' ? [f(17.43, 78.5, { name: 'Secunderabad Junction', osm_key: 'railway', osm_value: 'station', type: 'house', city: 'Hyderabad', country: 'India' }), f(17.392, 78.467, { name: 'Hyderabad Deccan', osm_key: 'railway', osm_value: 'station', type: 'house', city: 'Hyderabad', country: 'India' })] : [] };
-    else if (u.pathname === '/api/' && u.searchParams.get('osm_tag') === 'aeroway:aerodrome') body = { features: [f(25.32, 68.37, { name: 'Hyderabad Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', state: 'Sindh', country: 'Pakistan' })] };
-    else if (u.pathname === '/reverse' && u.searchParams.get('osm_tag') === 'aeroway:aerodrome') body = { features: [f(17.45, 78.47, { name: 'Begumpet Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', country: 'India' }), f(17.24, 78.43, { name: 'Rajiv Gandhi International Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', country: 'India' })] };
+    else if (u.pathname === '/api/' && u.searchParams.get('osm_tag') === 'aeroway:aerodrome') body = { features: q !== 'hyderabad' ? NEAR_HYD : [f(25.32, 68.37, { name: 'Hyderabad Airport', osm_key: 'aeroway', osm_value: 'aerodrome', type: 'house', state: 'Sindh', country: 'Pakistan' })] };
     else if (u.pathname === '/reverse') body = { features: u.searchParams.get('osm_tag') ? [f(17.365, 78.475, { name: 'Nimrah Cafe', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.362, 78.4749, { name: 'Shadab', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.3, 78.3, { osm_key: 'amenity', osm_value: 'cafe', type: 'house' }), f(18.9, 78.3, { name: 'Far off', osm_key: 'amenity', osm_value: 'cafe', type: 'house' })] : ALL.charminar!.slice(0, 1) };
     else body = { features: Object.entries(ALL).find(([k]) => q.replace(/^the /, '').startsWith(fold(k).replace(/^the /, '')))?.[1] ?? [] };
   } else if (u.hostname === 'geocoding-api.open-meteo.com') body = u.searchParams.get('name') === 'Solapur' ? { results: [{ name: 'Solapur', latitude: 17.67, longitude: 75.9, country: 'India', admin1: 'Maharashtra', timezone: 'Asia/Kolkata' }] } : {};
@@ -60,6 +60,9 @@ describe('finding a place', () => {
     const by = { lat: 17.385, lon: 78.4867 };
     expect(await findPlace(get, 'Hyderabad railway station', by)).toMatchObject({ name: 'Hyderabad Deccan', what: 'station', sure: true });
     expect(await findPlace(get, 'Hyderabad airport', by)).toMatchObject({ name: 'Rajiv Gandhi International Airport', sure: true });
+    // The free service stops answering when asked for everything in a wide circle.
+    expect(asked.every((u) => Number(u.searchParams.get('radius') ?? 0) <= 10)).toBe(true);
+    expect((await around(get, 'airport', by)).map((h) => h.name)).toEqual(['Begumpet Airport', 'Rajiv Gandhi International Airport']);
     expect(await findPlace(get, 'airport in Hyderabad', by)).toMatchObject({ name: 'Rajiv Gandhi International Airport' });
     expect(await findPlace(get, 'the railway station in Hyderabad', by)).toMatchObject({ name: 'Hyderabad Deccan' });
     expect(await findPlace(get, 'Hyderabad railway station', { lat: 25.4, lon: 68.3 })).toMatchObject({ lat: 25.38 });
