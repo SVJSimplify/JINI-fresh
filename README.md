@@ -51,6 +51,20 @@ Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named part
 
 What is built from parts costs nothing beyond your language model. For animals, faces and other soft shapes you can connect [Tripo](https://developers.tripo3d.com/en/keys) with your own key under Models. Each one uses credits there, so Jini asks first. `.glb` files open too.
 
+## The globe
+
+Say "show me flights over Berlin, Hyderabad and Tokyo", "earthquakes today", "where is the ISS", "track flight AI 302" or "show me the sky over Pune". The globe is drawn from numbers (country outlines, one light that is only arithmetic, planes that glide on the graphics card), so it is light: about one picture a second while nothing moves, and Light, Medium and Full under Layers, or Automatic, which steps down by itself on a slow PC. Nothing is fetched until you ask for it, and it is let go when you look away.
+
+Point at something, with the mouse or a hand, and ask "what is this?". Tell Jini where you live, where your people live and when you travel: it knows who is awake, tells you when to leave for the airport, and that the plane is down. "Tell me when the ISS comes over", "tell me about earthquakes near home", "is it safe to go for a run?" and "brief me" work too.
+
+Everything comes from free, open sources, asked straight from your PC: [adsb.lol](https://adsb.lol) and [adsb.fi](https://adsb.fi) (planes), [adsbdb](https://www.adsbdb.com) (routes), [CelesTrak](https://celestrak.org) (satellites), [USGS](https://earthquake.usgs.gov) (earthquakes), [NASA EONET](https://eonet.gsfc.nasa.gov) (storms, fires, volcanoes), [RainViewer](https://www.rainviewer.com) (rain), [Open-Meteo](https://open-meteo.com) (weather, air from CAMS, places), [The Space Devs](https://thespacedevs.com) (launches), [Fintraffic](https://www.digitraffic.fi) (ships in the Baltic, road cameras), [TfL](https://tfl.gov.uk), Singapore's data.gov.sg and Caltrans (road cameras), [Radio Browser](https://www.radio-browser.info), [GDELT](https://www.gdeltproject.org) (news) and [OSRM](https://project-osrm.org) (drives). Ships of the whole world need a free key from [aisstream.io](https://aisstream.io). It is for looking, not for navigation or safety.
+
+## Channels and scheduled work
+
+There is one main chat for everything, and channels for what goes on for longer, each with a purpose and a folder. They work side by side and know of each other: "tell #website to use the new logo" works from anywhere, and the answer comes back. A dot shows who works, who needs you and what is new. Older chats are kept under Earlier chats.
+
+"Brief me at 8 every morning" and "check that flight every hour" run by themselves, answer in the chat they were asked in, speak up only when something is new if you want that, and catch up when the PC was asleep. While something is scheduled, closing the window tucks Jini away beside the clock (Settings, When you close the window).
+
 ## Missions
 
 Give one bigger goal, and Jini divides it among Claude Code, Codex, your own agents and itself. When more than one of them has a part, the main screen shows all of them around the ring: what each does right now, who waits for whom, how long it takes, and the answer at the end. Parts that do not need each other are done at the same time. Back to the chat puts it away, Watch it on the card brings it back.

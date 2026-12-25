@@ -12,6 +12,7 @@ import { setMotion, stillByWindows, useMoves } from "../motion";
 import * as voice from "../voice";
 import { CloudKey, VoiceSetup } from "../components/Voice";
 import { ADVANCED, LOOK_BACK, YOURS } from "../nav";
+import { shell } from "../shell";
 import { lookForUpdate, restartToUpdate, useUpdates } from "../update";
 import { toolWords } from "../words";
 import { Links } from "./Advanced";
@@ -35,6 +36,7 @@ export function Settings() {
         <Offline />
       )}
       <Updates />
+      <Staying />
       <Section title="More" flush>
         <Links of={[YOURS, ...LOOK_BACK, ADVANCED]} />
       </Section>
@@ -72,6 +74,32 @@ function Updates() {
           </ul>
         </div>
       )}
+    </Section>
+  );
+}
+
+/** Scheduled work needs Jini to be there, and a window is not always wanted for that. */
+function Staying() {
+  const act = useAct();
+  const r = useRpc(() => client.call<{ mode: "auto" | "always" | "never"; on: boolean; why?: string }>("app.stay"), [], ["changed:schedule", "changed:settings", "automation.created"]);
+  const [boot, setBoot] = useState<boolean>();
+  useEffect(() => void shell("start_with_windows", { on: null }).then((on) => setBoot(on === true), () => undefined), []);
+  if (!isTauri() || !r.data) return null;
+  const set = (mode: string) => act(() => client.call("app.stay", { mode })).then(r.reload);
+  return (
+    <Section title="When you close the window" about="Tucked away beside the clock, Jini still runs what you scheduled, tells you what it watches for, and hears its name">
+      <div className="staying" role="radiogroup" aria-label="When you close the window">
+        {([["auto", "Stay while something is scheduled", r.data.why ? `Right now it stays: ${r.data.why}` : "Right now nothing is, so closing ends Jini"], ["always", "Always stay", "Quit it with a right click on the lamp beside the clock"], ["never", "End Jini", "What you scheduled is caught up on when you open it again"]] as const).map(([id, label, more]) => (
+          <button key={id} role="radio" aria-checked={r.data!.mode === id} onClick={() => void set(id)}>
+            <i aria-hidden />
+            <span>
+              {label}
+              <small>{more}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+      {boot !== undefined && <Switch label="Start with Windows" description="Jini starts tucked away, so an 8 o'clock briefing comes even when you have not opened it" value={boot} onChange={(on: boolean) => void act(async () => setBoot((await shell("start_with_windows", { on })) === true))} />}
     </Section>
   );
 }

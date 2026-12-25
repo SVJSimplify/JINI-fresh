@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { client } from "../api";
 import { plain, useCoreEvent, useOnline, useReducedMotion } from "../hooks";
 import { blend, paint, useLight, useLook } from "../look";
-import { LEVELS, type GlobeStage, type Layer, type Level, type Mark, type View } from "./stage";
+import { LEVELS, type Level } from "./levels";
+import type { GlobeStage, Layer, Mark, View } from "./stage";
 
 interface State {
   layers: string[];

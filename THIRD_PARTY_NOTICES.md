@@ -11,7 +11,11 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Claude Code plugin format](https://code.claude.com/docs/en/plugins) | Plugin layout read by `plugins.ts` (plugin.json, skills, commands, agents, hooks, .mcp.json) so existing plugins work as they are | Format compatibility only, no code copied |
 | [unslop](https://heydamir.design/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | Design method behind the UI pass; its direction is recorded in `apps/desktop/src/app.css` | CC BY 4.0 |
 | [Astryx](https://github.com/facebook/astryx) (`@astryxdesign/core`) with [StyleX](https://github.com/facebook/stylex) | Desktop interface components, themed in `apps/desktop/src/theme.ts` | MIT, Copyright (c) Meta Platforms, Inc. and affiliates |
-| [three.js](https://github.com/mrdoob/three.js) | Draws the ring on the first screen (`apps/desktop/src/hud/orb.ts`) and the workshop (`apps/desktop/src/workshop`) | MIT |
+| [three.js](https://github.com/mrdoob/three.js) | Draws the ring on the first screen (`apps/desktop/src/hud/orb.ts`) and the workshop (`apps/desktop/src/workshop`), and the globe (`apps/desktop/src/globe`) | MIT |
+| [world-atlas](https://github.com/topojson/world-atlas) with [topojson-client](https://github.com/topojson/topojson-client) by Mike Bostock | Country outlines on the globe, made from [Natural Earth](https://www.naturalearthdata.com) | ISC; map data in the public domain |
+| [satellite.js](https://github.com/shashwatak/satellite-js) | Where satellites are (`globe-sky.ts`, `apps/desktop/src/globe`) | MIT, Copyright (C) 2013 Shashwat Kandadai, UCSC Jack Baskin School of Engineering |
+| [Astronomy Engine](https://github.com/cosinekitty/astronomy) | Sun, moon and planets in the sky | MIT, Copyright (c) 2019-2025 Don Cross |
+| Star map of [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn, shortened to the brighter stars (`apps/desktop/src/globe/stars.json`) | Stars, their names and constellations | BSD 3-Clause, see below |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC |
 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | Interface typeface | SIL Open Font License 1.1 |
 | [Source Serif 4](https://github.com/adobe-fonts/source-serif) | Typeface for headings and answers | SIL Open Font License 1.1 |
@@ -32,6 +36,21 @@ Jini uses the following open-source software. Their licenses apply to those part
 | [Model Context Protocol SDK](https://github.com/modelcontextprotocol/typescript-sdk) | MCP server connections | MIT |
 
 The full license texts ship with each package under `node_modules/<package>/LICENSE`; the Cline SDK license is also in `licenses/Apache-2.0-cline.txt`. Apache-2.0 components are used unmodified as npm packages; files in this repository that follow their designs say so in their header comments.
+
+## d3-celestial (BSD 3-Clause)
+
+Copyright (c) 2015, Olaf Frohn
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## OpenCode (MIT)
 

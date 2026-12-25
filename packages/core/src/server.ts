@@ -558,6 +558,10 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'page.live': (p) => jini.cards.live(jini.currentSession().id, need(p.url, 'url')),
     // The globe. A layer is fetched only when the window asks for it.
     'globe.state': () => ({ state: jini.globe.state, home: jini.globe.home(), layers: Object.entries(LAYERS).map(([id, l]) => ({ id, label: l.label, keep: l.keep })), ships: maskKey(jini.store.getSetting<string>('globe.aisKey') ?? ''), towns: CITIES.map((c) => ({ name: c.name, lat: c.lat, lon: c.lon })) }),
+    'app.stay': (p) => {
+      if (p.mode === 'auto' || p.mode === 'always' || p.mode === 'never') jini.store.setSetting('app.stay', p.mode);
+      return jini.stay();
+    },
     'globe.mine': () => jini.globe.mine(),
     'globe.forget': (p) => (p.kind === 'person' ? jini.globe.removePerson(need(p.id, 'id')) : p.kind === 'trip' ? jini.globe.removeTrip(need(p.id, 'id')) : jini.globe.unwatch(need(p.id, 'id'))),
     'globe.data': (p) => jini.globe.data(layerId(p.layer), typeof p.most === 'number' ? p.most : undefined),

@@ -1476,6 +1476,14 @@ export class Jini extends EventEmitter {
 
   // ---- Work in the background ----
 
+  /** Whether closing the window should only put it away. By itself: while there is something to look after. */
+  stay(): { mode: 'auto' | 'always' | 'never'; on: boolean; why?: string } {
+    const mode = this.store.getSetting<'auto' | 'always' | 'never'>('app.stay') ?? 'auto';
+    const n = this.scheduler.list().filter((a) => a.enabled).length;
+    const why = n ? (n === 1 ? 'one thing is scheduled' : `${n} things are scheduled`) : this.globe.alerts().length || this.globe.trips().length ? 'it watches something for you' : this.jobs.open().some((j) => j.state === 'working') ? 'it is working' : undefined;
+    return { mode, on: mode === 'always' || (mode === 'auto' && !!why), why };
+  }
+
   /** What a chat is on right now, or what it waits for. */
   private chatBusy(id: string): { working?: string; needs?: string } | undefined {
     const short = (t: string) => t.split('\n')[0]!.replace(/\s+/g, ' ').slice(0, 110);

@@ -16,7 +16,9 @@ export const NEWS: string[] = [
   'Jini looks things up in a browser of its own, inside its window, and leaves yours alone. Watch it live on a card, press Take over to use the page yourself, and say "carry on" to give it back.',
   'The Globe: say "show me flights over Berlin, Hyderabad and Tokyo", "earthquakes", "where is the ISS" or "show me the sky". Point at something and ask "what is this".',
   'Say "brief me", tell Jini your trips and where your people live, or "tell me when the ISS is over my city", and it keeps an eye on it.',
-  'Hands: they no longer mix each other up when they cross, your arms are seen too, and under "Choose more movements" there are eight more to switch on.'
+  'Hands: they no longer mix each other up when they cross, your arms are seen too, and under "Choose more movements" there are eight more to switch on.',
+  'Channels: one main chat for everything, and channels for what goes on, each with its purpose and folder. Say "make a channel for the website", then "tell #website to use the new logo" from anywhere. Your older chats are all still there, under Earlier chats.',
+  'Scheduled work: "brief me at 8 every morning" or "check that flight every hour". It catches up after your PC was asleep, answers in the chat you asked in, and goes on beside the clock when you close the window.'
 ];
 
 interface Seen {

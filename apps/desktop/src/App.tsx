@@ -1,6 +1,6 @@
 import type { Run } from "./runs";
 import { PanelLeft } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { useToast } from "@astryxdesign/core/Toast";
 import { client } from "./api";
@@ -108,6 +108,23 @@ function useNews() {
   });
 }
 
+/** Tells the shell whether closing the window ends Jini or only puts it away. */
+const CHANGES = new Set(["automation.created", "automation.fired", "globe.changed", "job.updated"]);
+function useStay(online: boolean) {
+  const soon = useRef(0);
+  const look = () => {
+    window.clearTimeout(soon.current);
+    soon.current = window.setTimeout(() => void client.call<{ on: boolean }>("app.stay").then((s) => shell("keep_running", { on: s.on })).catch(() => undefined), 700);
+  };
+  useEffect(() => {
+    if (online) look();
+  }, [online]);
+  useCoreEvent((e) => {
+    const t = e.type === "changed" ? ((e.topics as string[] | undefined) ?? []) : [];
+    if (CHANGES.has(e.type) || t.includes("schedule") || t.includes("settings")) look();
+  });
+}
+
 export function App() {
   const at = usePlace();
   const online = useOnline();
@@ -129,6 +146,7 @@ export function App() {
     }
   }, [slim]);
   useCoreLink();
+  useStay(online);
   useNews();
 
   useEffect(() => {

@@ -1370,3 +1370,11 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .globe-card .card-from { position: absolute; left: 18px; bottom: 12px; margin: 0; color: #c9c8c1; }
 .card-big .globe-card { height: calc(100vh - 140px); }
 .card-big .globe-card canvas { height: 100%; aspect-ratio: auto; }
+
+.staying { display: grid; gap: 2px; margin: 0 -10px 10px; }
+.staying button { display: flex; align-items: flex-start; gap: 12px; padding: 8px 10px; border: 0; border-radius: calc(10px * var(--round)); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.staying button:hover { background: var(--color-overlay-hover); }
+.staying button:focus-visible { outline: 2px solid var(--flame); outline-offset: -2px; }
+.staying i { flex: none; box-sizing: border-box; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 50%; transition: border var(--quick) var(--ease); }
+.staying [aria-checked="true"] i { border: 5.5px solid var(--flame); }
+.staying small { display: block; color: var(--color-text-secondary); font-size: 13px; line-height: 18px; }

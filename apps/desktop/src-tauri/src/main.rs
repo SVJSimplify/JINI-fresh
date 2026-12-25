@@ -3,12 +3,16 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
 
 #[derive(Default, Clone)]
 struct Core {
@@ -16,7 +20,12 @@ struct Core {
     token: Arc<Mutex<Option<String>>>,
     stop: Arc<Mutex<bool>>,
     ext: Arc<Mutex<Option<String>>>,
+    /// There is something to look after while the window is closed: scheduled work, or something watched for.
+    stay: Arc<AtomicBool>,
 }
+
+/// Whether there is an icon beside the clock.
+struct Lamp(bool);
 
 #[tauri::command]
 fn core_token(core: State<'_, Core>) -> Option<String> {
@@ -190,6 +199,82 @@ fn kill(core: &Core) {
     }
 }
 
+/// Closing the window then only puts it away, beside the clock.
+#[tauri::command]
+fn keep_running(core: State<'_, Core>, on: bool) {
+    core.stay.store(on, Ordering::Relaxed);
+}
+
+const TUCKED: &str = "--tucked";
+
+/// Whether Windows starts Jini by itself. Given a value, it is changed first.
+#[tauri::command]
+fn start_with_windows(on: Option<bool>) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let reg = |args: &[&str]| Command::new("reg.exe").args(args).creation_flags(0x08000000).output().map_err(|e| e.to_string());
+        const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        match on {
+            Some(true) => {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let line = format!("\"{}\" {TUCKED}", plain(exe).to_string_lossy());
+                let out = reg(&["add", KEY, "/v", "Jini", "/t", "REG_SZ", "/d", &line, "/f"])?;
+                if !out.status.success() {
+                    return Err("Windows did not allow it".into());
+                }
+            }
+            Some(false) => {
+                // Not there already is just as well.
+                let _ = reg(&["delete", KEY, "/v", "Jini", "/f"])?;
+            }
+            None => {}
+        }
+        return Ok(reg(&["query", KEY, "/v", "Jini"])?.status.success());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Ok(false)
+    }
+}
+
+/// The little lamp beside the clock: opens Jini, or really ends it.
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Jini", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Jini", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let mut t = TrayIconBuilder::with_id("jini").tooltip("Jini").menu(&menu).show_menu_on_left_click(false);
+    if let Some(i) = app.default_window_icon() {
+        t = t.icon(i.clone());
+    }
+    t.on_menu_event(|app, e| match e.id.as_ref() {
+        "open" => main_show(app.clone()),
+        "quit" => app.exit(0),
+        _ => {}
+    })
+    .on_tray_icon_event(|t, e| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            main_show(t.app_handle().clone());
+        }
+    })
+    .build(app)?;
+    Ok(())
+}
+
+/// Puts the window away. The first time somebody hears where Jini went.
+fn tuck(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    let Ok(dir) = app.path().app_data_dir() else { return };
+    let told = dir.join("tucked.told");
+    if !told.exists() {
+        let _ = std::fs::write(&told, "1");
+        let _ = app.notification().builder().title("Jini is still here").body("It keeps going for what you scheduled. Open or quit it with the lamp beside the clock.").show();
+    }
+}
+
 const LIVE_W: f64 = 640.0;
 const LIVE_KEYS: &str = "ctrl+alt+j";
 
@@ -298,6 +383,8 @@ fn live_window(app: &tauri::App) {
 fn main() {
     let core = Core::default();
     let app = tauri::Builder::default()
+        // Has to be the first one. Starting Jini again brings up the one that runs.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| main_show(app.clone())))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
@@ -308,7 +395,7 @@ fn main() {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
-        .invoke_handler(tauri::generate_handler![core_token, core_paths, live_show, live_hide, live_focus, live_size, main_show])
+        .invoke_handler(tauri::generate_handler![core_token, core_paths, live_show, live_hide, live_focus, live_size, main_show, keep_running, start_with_windows])
         .setup(|app| {
             let c = app.state::<Core>().inner().clone();
             if let Some(l) = resolve(app) {
@@ -318,11 +405,23 @@ fn main() {
                 supervise(c, l);
             }
             live_window(app);
+            // Without the lamp nobody could bring a hidden window back, so then it is never hidden.
+            let lamp = tray(app).map_err(|e| eprintln!("tray: {e}")).is_ok();
+            app.manage(Lamp(lamp));
+            if lamp && std::env::args().any(|a| a == TUCKED) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building jini");
     app.run(move |h, e| match e {
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == "main" && core.stay.load(Ordering::Relaxed) && h.state::<Lamp>().0 => {
+            api.prevent_close();
+            tuck(h);
+        }
         // The bar is a window too, and hidden. Without this, closing Jini would leave it running unseen.
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == "main" => h.exit(0),
         RunEvent::Exit => kill(&core),
