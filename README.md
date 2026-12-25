@@ -156,7 +156,7 @@ Prerelease installers are published from `main` (tag `build-N`) and from `feat/j
 
 ## Updating Jini
 
-Run the new setup `.exe` from the latest release to upgrade Jini. After that it keeps itself up to date: it looks at the start and every hour, fetches the signed installer quietly, and offers Restart to update in the menu.
+Download `Jini-Setup.exe` from the release and press Install. The genie comes out of the lamp as far as the installation is, and then Jini opens. It is a small window (`apps/setup`) around the plain Windows setup, which travels inside it, does the work and is what updates use. `Jini-Setup.exe /S` installs without a window. After that it keeps itself up to date: it looks at the start and every hour, fetches the signed installer quietly, and offers Restart to update in the menu.
 
 Which builds an app sees is fixed when it is built (`Prepare build config` in `.github/workflows/ci.yml`): `feat/jini-autonomous` has a channel of its own, and preview builds of `feat/memory-upgrade` lead there too. Every other build looks at the newest release. Before anything is published, CI installs the finished installer and opens a terminal in it (`packages/core/test/windows/installed.mjs`).
 

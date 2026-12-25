@@ -288,6 +288,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       jini.setSearchKey(p.service, String(p.key ?? ''));
       return { exa: maskKey(jini.searchKeys().exa ?? ''), parallel: maskKey(jini.searchKeys().parallel ?? '') };
     },
+    news: () => jini.news(),
     'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
     'sessions.get': (p) => {
       const session = jini.sessions.get(need(p.id, 'id'));

@@ -201,11 +201,64 @@ jobs:
           if ($gone) { $gone | Select-Object -First 20; throw "$(@($gone).Count) files are missing from the installer" }
           & "$res/node.exe" packages/core/test/windows/installed.mjs $res
           if ($LASTEXITCODE -ne 0) { throw 'the installed Jini does not work' }
+          Add-Content -Path $env:GITHUB_ENV -Value "JINI_INSTALLED=$to"
+      - name: Build the setup people see, around the plain one
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe' | Select-Object -First 1
+          Push-Location apps/setup/src-tauri
+          cargo test --release
+          if ($LASTEXITCODE -ne 0) { throw 'the tests of the setup failed' }
+          cargo build --release --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw 'the setup does not compile' }
+          Pop-Location
+          node apps/setup/pack.mjs "$env:CARGO_TARGET_DIR/release/jini-setup.exe" $exe.FullName "0.1.$env:GITHUB_RUN_NUMBER" $env:JINI_INSTALLED Jini-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'the setup could not be packed' }
+      - name: Install Jini with it, first on a clean PC, then over itself
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $pics = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/setup-pictures"
+          function Picture($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($i)
+            $g.CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$pics/$name.png"); $g.Dispose(); $i.Dispose()
+          }
+          Start-Process "$env:JINI_INSTALLED/uninstall.exe" -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path "$env:JINI_INSTALLED/jini-desktop.exe"); $i++) { Start-Sleep 1 }
+          $home1 = Join-Path $env:LOCALAPPDATA 'Jini'
+          foreach ($round in 'first', 'update') {
+            $log = Join-Path $pics "$round.txt"
+            $p = Start-Process (Resolve-Path Jini-Setup.exe).Path -ArgumentList '--test', $log -PassThru
+            $n = 0
+            while (-not $p.HasExited -and $n -lt 120) { Start-Sleep -Milliseconds 1500; $n++; if ($n -le 30) { Picture "$round-$n" } }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; throw "the $round run did not end" }
+            if (-not (Test-Path $log)) { throw "the $round run did not get to installing" }
+            $t = Get-Content $log
+            Write-Output "$round run: $($t[0]), $($t[1]), wrote $($t[-1]) in $($t.Count - 2) steps, window ended with $($p.ExitCode)"
+            if ($t[0] -notmatch 'Some\(0\)') { throw "the $round run failed" }
+            if (-not (Get-ChildItem $home1 -Recurse -Filter 'jini-core.mjs')) { throw "after the $round run Jini is not in $home1" }
+            foreach ($l in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { Write-Output "$l : $((Get-ChildItem $l -Recurse -Filter 'Jini*.lnk').Name)" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: jini-setup-pictures
+          path: ${{ runner.temp }}/setup-pictures
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: jini-windows-installer
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            Jini-Setup.exe
           if-no-files-found: error
       - name: Stage updater release metadata (latest.json)
         id: upd
@@ -244,7 +297,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Jini ${{ github.ref == 'refs/heads/main' && 'build' || github.ref == 'refs/heads/feat/jini-upgrade' && 'upgrade build' || github.ref == 'refs/heads/feat/jini-autonomous' && 'autonomous build' || steps.prep.outputs.channel != '' && 'preview build' || 'jarvis-v2 build' }} ${{ github.run_number }}
           prerelease: true
-          files: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          files: |
+            Jini-Setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
       - name: Publish updater release v0.1.N
         if: steps.upd.outputs.exe != '' && steps.prep.outputs.channel == ''
         uses: softprops/action-gh-release@v2
@@ -255,6 +310,7 @@ jobs:
           prerelease: false
           make_latest: true
           files: |
+            Jini-Setup.exe
             ${{ steps.upd.outputs.exe }}
             ${{ steps.upd.outputs.sig }}
             ${{ steps.upd.outputs.json }}
@@ -264,9 +320,11 @@ jobs:
         with:
           tag_name: ${{ steps.prep.outputs.channel }}-latest
           name: ${{ steps.prep.outputs.channel }}, update channel
-          body: The app looks here for updates. To install Jini, take the newest ${{ steps.prep.outputs.channel }}-build.
+          body: The app looks here for updates. To install Jini, download Jini-Setup.exe. It is always the newest one.
           prerelease: true
-          files: ${{ steps.upd.outputs.json }}
+          files: |
+            ${{ steps.upd.outputs.json }}
+            Jini-Setup.exe
 
   android:
     runs-on: ubuntu-latest

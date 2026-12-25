@@ -25,10 +25,15 @@ export const PLACES: Place[] = [
   { id: 'reach', label: 'What Jini can use', about: 'connect services, plugins and sign-ins', names: /^(what (you|jini) can use|connections?|connectors?|plugins?|integrations?)$/ },
   { id: 'yours', label: 'Make it yours', about: 'colours, animations, the first screen, own buttons and how Jini talks', names: /^(make it yours|theme|appearance|look and feel|colou?rs|customi[sz]ation)$/ },
   { id: 'settings', label: 'Settings', about: 'the language model, the voice (Deepgram, ElevenLabs, Sarvam, an own service, or this PC), "Hey Jini", folders Jini may work in, how often it asks, updates', names: /^(voice|model|update|jini) (settings?|options|preferences)$/, shared: /^(settings?|options|preferences)$/ },
+  { id: 'advanced', label: 'Advanced', about: 'an own model address, rules, search keys and the engine that does coding work', names: /^advanced( settings?| options)?$|^(engine|rules)( settings?)?$/ },
   { id: 'activity', label: 'What Jini did', about: 'every action with its reason, and what can be put back', names: /^(what (you|jini) did|activity|history|audit( log)?)$/ },
   { id: 'tasks', label: 'Reminders and routines', about: 'what runs by itself, and when', names: /^(reminders?( and routines)?|routines?|automations?|scheduled? ?tasks?)$/, shared: /^tasks?$/ },
   { id: 'visual', label: 'Plan map', about: 'every step of a bigger job and how the steps hang together', names: /^(plan|mind|job) ?map$/ },
-  { id: 'devices', label: 'Phone', about: 'link the Android phone', names: /^(phone|devices?|pairing|qr( code)?)$/ }
+  { id: 'devices', label: 'Phone', about: 'link the Android phone', names: /^(phone|devices?|pairing|qr( code)?)$/ },
+  { id: 'integrations', label: 'Plugins and servers', about: 'add plugins, skills and MCP servers by address, from GitHub or by command', names: /^(plugins and servers|mcp( servers?)?|skills)$/ },
+  { id: 'browser', label: 'Browser extension', about: 'the optional extension that lets Jini work in the tabs the user has open', names: /^browser (extension|bridge)$/ },
+  { id: 'desktop', label: 'Apps and windows', about: 'which programs and windows are open, and which programs Jini found on this PC', names: /^apps and windows$/, shared: /^(apps|windows|programs)$/ },
+  { id: 'extensions', label: 'My tabs', about: 'small screens Jini made for the user', names: /^(my )?(own )?(tabs|extensions)$/ }
 ];
 
 /** Said when one is opened at once. */
@@ -58,10 +63,19 @@ export const placeNotApp = (name: string): Place | undefined => {
   return p && (p.id === 'workshop' || OURS.test(name)) ? p : undefined;
 };
 
-const GO = /^(?:(?:hey|ok|okay|so|jini|genie|please|can you|could you|now|and)[\s,]+)*(?:open(?: up)?|show(?: me)?|go to|go back to|take me to|bring up|switch to|launch|start|pull up)\s+(.{2,40}?)(?:\s+(?:please|now|for me|jini))*[.!?\s]*$/i;
+const HEY = '^(?:(?:hey|ok|okay|so|jini|genie|please|can you|could you|now|and)[\\s,]+)*';
+const BYE = '(?:\\s+(?:please|now|for me|jini))*[.!?\\s]*$';
+const GO = new RegExp(`${HEY}(?:open(?: up)?|show(?: me)?|go to|go back to|take me to|bring up|switch to|launch|start|pull up)\\s+(.{2,40}?)${BYE}`, 'i');
+/** "Pull the workshop up": the same with the word at the end. */
+const UP = new RegExp(`${HEY}(?:open|bring|pull|call|put)\\s+(.{2,40}?)\\s+(?:back )?up${BYE}`, 'i');
+/** What somebody wants to see, out of "pull up X", "pull X up", "show me X". */
+export const wantsUp = (said: string): string | undefined => {
+  const s = said.trim();
+  return (UP.exec(s) ?? GO.exec(s))?.[1];
+};
 /** "Open the workshop" and nothing more: done at once, without a language model. */
 export function wantsPlace(said: string): Place | undefined {
-  const what = GO.exec(said.trim())?.[1];
+  const what = wantsUp(said);
   if (!what) return undefined;
   const p = placeOf(what);
   // "Open the phone" or "show me the history" alone could be about anything.

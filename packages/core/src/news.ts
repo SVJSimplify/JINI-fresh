@@ -1,0 +1,53 @@
+import type { Store } from './store.js';
+
+/**
+ * What changed for the person, newest last. Whoever adds something people can use adds a line at the end: it is told to
+ * Jini after the update, and shown under Settings, Updates. Lines are never moved or removed, because what somebody has
+ * already seen is kept as a count.
+ */
+export const NEWS: string[] = [
+  'In the workshop, point at a part and say "make this red" or "what is this".',
+  'Several agents working on one goal are shown live around the genie, with their orders and results.',
+  'Sarvam can be the voice, for English and Indian languages. Choose it in Settings under Voice.',
+  'Claude Code and Codex are shown live in the Terminal while they work, and you can go on in them yourself.',
+  'Name a folder once, and coding agents work in it without asking each time.',
+  'Say "open the workshop" or "pull the terminal up", and Jini opens its own screen.',
+  'Say "pull up the weather", "pull up my reminders", a file, pictures or a web search, and it comes up as a card. Then say "bigger", "next" or "close it", or use the mouse.'
+];
+
+interface Seen {
+  version?: string;
+  count: number;
+  /** The last update that brought something: from where, when and what. */
+  last?: { from?: string; at: number; first: number };
+}
+export interface News {
+  version?: string;
+  from?: string;
+  at?: number;
+  items: string[];
+}
+
+const FRESH_MS = 14 * 86400_000;
+
+/** Called once at the start: notes whether this is a newer Jini than last time. */
+export function noteVersion(store: Pick<Store, 'getSetting' | 'setSetting'>, version: string | undefined, fresh: boolean, now = Date.now()): void {
+  const was = store.getSetting<Seen>('news.seen');
+  // A first start has nothing that is new against before.
+  const count = was?.count ?? (fresh ? NEWS.length : Math.max(0, NEWS.length - 2));
+  const last = NEWS.length > count ? { from: was?.version, at: now, first: count } : was?.last;
+  if (was && was.version === version && was.count === NEWS.length) return;
+  store.setSetting('news.seen', { version, count: NEWS.length, last } satisfies Seen);
+}
+
+export function newsOf(store: Pick<Store, 'getSetting'>, now = Date.now()): News {
+  const s = store.getSetting<Seen>('news.seen');
+  const l = s?.last && now - s.last.at < FRESH_MS ? s.last : undefined;
+  return { version: s?.version, from: l?.from, at: l?.at, items: l ? NEWS.slice(l.first) : [] };
+}
+
+/** For the model: which Jini this is and what came with the last update. */
+export function newsPage(n: News): string {
+  if (!n.version && !n.items.length) return '';
+  return `\n${n.version ? `This is Jini ${n.version}.` : ''}${n.items.length ? ` New for the user since the last update${n.from ? ` (before: ${n.from})` : ''}, to tell when asked what is new or what changed:\n${n.items.map((x) => `- ${x}`).join('\n')}` : ''}`;
+}

@@ -29,6 +29,7 @@ struct Launch {
     node: PathBuf,
     script: PathBuf,
     data: PathBuf,
+    version: String,
 }
 
 #[tauri::command]
@@ -59,6 +60,7 @@ fn dev_script() -> Option<PathBuf> {
 }
 
 fn resolve(app: &tauri::App) -> Option<Launch> {
+    let version = app.package_info().version.to_string();
     let data = plain(app.path().app_data_dir().ok()?);
     let _ = std::fs::create_dir_all(&data);
     if let Ok(res) = app.path().resource_dir() {
@@ -69,14 +71,14 @@ fn resolve(app: &tauri::App) -> Option<Launch> {
             if node.is_file() && script.is_file() {
                 let ext = Some(base.join("browser-extension")).filter(|p| p.is_dir());
                 let cf = Some(base.join("cloudflared.exe")).filter(|p| p.is_file());
-                return Some(Launch { ext, cf, node, script, data });
+                return Some(Launch { ext, cf, node, script, data, version });
             }
         }
     }
     dev_script().map(|script| {
         let ext = script.ancestors().map(|a| a.join("apps").join("browser-extension")).find(|p| p.is_dir());
         let cf = script.ancestors().map(|a| a.join("cloudflared.exe")).find(|p| p.is_file());
-        Launch { ext, cf, node: PathBuf::from("node"), script, data }
+        Launch { ext, cf, node: PathBuf::from("node"), script, data, version }
     })
 }
 
@@ -102,7 +104,7 @@ fn spawn_once(core: &Core, l: &Launch) -> bool {
     if let Some(c) = &l.cf {
         cmd.env("JINI_CLOUDFLARED", c);
     }
-    cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).current_dir(&l.data).stdout(Stdio::piped()).stderr(log_file(&l.data)).stdin(Stdio::piped()).env("JINI_PARENT_PIPE", "1");
+    cmd.arg(&l.script).env("JINI_DATA_DIR", &l.data).env("JINI_VERSION", &l.version).current_dir(&l.data).stdout(Stdio::piped()).stderr(log_file(&l.data)).stdin(Stdio::piped()).env("JINI_PARENT_PIPE", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

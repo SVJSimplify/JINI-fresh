@@ -1,0 +1,42 @@
+@font-face { font-family: "Jini Serif"; src: url(serif.woff2) format("woff2"); font-weight: 200 900; }
+@font-face { font-family: "Jini Sans"; src: url(sans.woff2) format("woff2"); font-weight: 400 700; }
+:root { --ground: #1a1a19; --ink: #f3f2ed; --soft: #b9b7ae; --quiet: #8f8d85; --flame: #5bff35; --ease: cubic-bezier(0.22, 0.8, 0.24, 1); }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: var(--ground); color: var(--ink); font: 15px/23px "Jini Sans", "Segoe UI", sans-serif; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--flame); outline-offset: 3px; border-radius: 6px; }
+.grip { position: absolute; inset: 0 0 auto 0; height: 48px; }
+.shut { position: absolute; z-index: 3; top: 12px; right: 12px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; color: var(--quiet); transition: color 160ms, background-color 160ms; }
+.shut:hover { color: var(--ink); background: #ffffff12; }
+main { position: absolute; z-index: 2; left: 48px; top: 0; bottom: 0; width: 330px; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding-bottom: 52px; }
+h1 { font: 400 46px/1.06 "Jini Serif", Georgia, serif; letter-spacing: -0.025em; text-wrap: balance; }
+#says { min-height: 46px; margin-top: 16px; color: var(--soft); font-variant-numeric: tabular-nums; }
+.go { margin-top: 26px; height: 46px; padding: 0 26px; border-radius: 23px; background: var(--flame); color: #0d2407; font-weight: 600; transition: filter 160ms, scale 160ms var(--ease), opacity 300ms; }
+.go:hover { filter: brightness(1.08); }
+.go:active { scale: 0.97; }
+.go:focus-visible { border-radius: 23px; }
+.where, .plain { margin-top: 18px; max-width: 100%; color: var(--quiet); font-size: 13px; line-height: 20px; }
+.where span { overflow-wrap: anywhere; }
+.where button, .plain { color: var(--soft); text-decoration: underline; text-decoration-color: #ffffff40; text-underline-offset: 3px; }
+.where button:hover, .plain:hover { color: var(--ink); }
+[hidden] { display: none; }
+
+#smoke { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.lamp-button { position: absolute; z-index: 1; right: 44px; bottom: 10px; width: 350px; height: 420px; cursor: default; }
+#echo { width: 100%; height: 100%; overflow: visible; display: block; }
+[data-at="ready"] .lamp { cursor: pointer; }
+.lamp { transition: filter 500ms; }
+[data-at="ready"] .lamp-button:hover .lamp { filter: drop-shadow(0 0 7px #39ff1470); }
+[data-at="ready"] .lamp-button:hover #echo { animation: rub 420ms ease-in-out infinite alternate; transform-origin: 40% 90%; }
+@keyframes rub { from { transform: rotate(-0.7deg); } to { transform: rotate(0.7deg); } }
+/* Still smoke, no face yet: the eyes open when it is out. */
+.genie { transform-box: view-box; transform-origin: 135px 191px; }
+.eyes { transform-box: fill-box; transform-origin: center; scale: 1 0.12; transition: scale 260ms var(--ease) 200ms; }
+[data-at="done"] .eyes { scale: 1; }
+[data-at="done"] .genie { animation: float 4.6s ease-in-out infinite 500ms; }
+@keyframes float { 50% { transform: translateY(-3px) rotate(-0.8deg); } }
+[data-at="busy"] main, [data-at="done"] main { padding-bottom: 116px; }
+[data-at="failed"] #echo { filter: grayscale(1) brightness(0.65); transition: filter 600ms; }
+main > * { transition: opacity 260ms; }
+main.turn > * { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

@@ -50,6 +50,7 @@ import { z } from 'zod/v4';
 import { RunLog, type Run } from './runs.js';
 import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
+import { newsOf, newsPage, noteVersion, type News } from './news.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
 import { goesOn, isQuestion, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, namesFolder, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
@@ -404,6 +405,7 @@ export class Jini extends EventEmitter {
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
     this.fabric = new Fabric(this.store.db, this.memory, this.sessions);
+    noteVersion(this.store, this.env.JINI_VERSION, !this.store.getSetting('facts.tidied'));
     if (!this.store.getSetting('facts.tidied')) {
       tidyFacts(this.memory);
       this.store.setSetting('facts.tidied', true);
@@ -1265,6 +1267,11 @@ export class Jini extends EventEmitter {
     return this.freefall.start();
   }
 
+  /** Which Jini this is, and what the last update brought. */
+  news(): News {
+    return newsOf(this.store);
+  }
+
   /** Which tool for which page, in a line. */
   private webWays(): string {
     return this.tools.get('web_open') ? "\n- Pages: read_webpage reads an article. web_open and web_use work on a site in Jini's own hidden browser, best for looking things up and filling in forms while the user does something else. open_url shows a page to the user in their own browser." : '';
@@ -1281,7 +1288,7 @@ export class Jini extends EventEmitter {
     ];
     const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
     const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() : ''}`;
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

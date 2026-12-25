@@ -1164,3 +1164,6 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 
 .update-row { display: flex; align-items: center; gap: 16px; }
 .update-row > .row-text { flex: 1; min-width: 0; }
+.update-news { margin-top: 18px; color: color-mix(in srgb, var(--ink) 72%, transparent); }
+.update-news p { color: var(--ink); margin-bottom: 6px; }
+.update-news ul { padding-left: 18px; display: grid; gap: 6px; }

@@ -45,6 +45,7 @@ export function Settings() {
 /** Which Jini this is, and whether there is a newer one. It looks by itself; this shows it, and looks at once. */
 function Updates() {
   const { state: s, version, lookedAt } = useUpdates();
+  const news = useRpc(() => client.call<{ items: string[] }>("news"));
   if (!isTauri()) return null;
   const says =
     s.kind === "looking" ? "Looking for a newer one"
@@ -61,6 +62,16 @@ function Updates() {
         <RowText title={version ? `Jini ${version}` : "Jini"} meta={says} />
         {has ? <Button label={s.kind === "error" ? "Try again" : "Restart to update"} size="sm" variant="primary" onClick={restartToUpdate} /> : <Button label="Check now" size="sm" onClick={() => void lookForUpdate()} isLoading={s.kind === "looking" || s.kind === "fetching"} isDisabled={s.kind === "waiting" || s.kind === "installing"} />}
       </div>
+      {!!news.data?.items.length && (
+        <div className="update-news">
+          <p>New since the last update</p>
+          <ul>
+            {[...news.data.items].reverse().map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Section>
   );
 }

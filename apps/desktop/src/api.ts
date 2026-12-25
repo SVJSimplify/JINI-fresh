@@ -96,6 +96,7 @@ export type RpcMethod =
   | "fabric.setNote"
   | "search.get"
   | "search.set"
+  | "news"
   | "sessions.list"
   | "sessions.get"
   | "sessions.new"
