@@ -119,7 +119,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
     // What stands in a terminal of the PC stays on the PC.
-    if (!e.type.startsWith('shell') && e.type !== 'cards.changed' && e.type !== 'globe.changed' && e.type !== 'active.changed') pairing?.broadcast({ event: e });
+    if (!e.type.startsWith('shell') && e.type !== 'cards.changed' && e.type !== 'globe.changed' && e.type !== 'active.changed' && e.type !== 'ui.ask') pairing?.broadcast({ event: e });
   });
 
   const bridgePort = (): number => {
@@ -193,7 +193,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
   };
 
   const methods: Record<string, (p: Record<string, unknown>, from?: 'pc' | 'phone', ws?: WebSocket) => Promise<unknown> | unknown> = {
-    handle: (p) => jini.handle(need(p.text, 'text'), { goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined, files: Array.isArray(p.files) ? p.files.map(String) : undefined }),
+    handle: (p, from) => jini.handle(need(p.text, 'text'), { mine: from !== 'phone', goalId: p.goalId as string | undefined, sessionId: typeof p.sessionId === 'string' ? p.sessionId : undefined, files: Array.isArray(p.files) ? p.files.map(String) : undefined }),
     'files.attach': (p) => jini.attached.add(need(p.name, 'name'), Buffer.from(need(p.data, 'data'), 'base64')),
     'files.detach': (p) => (jini.attached.drop(need(p.id, 'id')), true),
     // Work in the background and its plans.
@@ -589,7 +589,9 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       const at = p.at as { lat?: unknown; lon?: unknown } | undefined;
       return jini.globe.street(typeof at?.lat === 'number' && typeof at.lon === 'number' ? { lat: at.lat, lon: at.lon } : undefined);
     },
+    'globe.area': (p) => (p.what === 'off' ? jini.globe.removeArea(typeof p.id === 'string' ? p.id : undefined) : jini.globe.addArea({ name: typeof p.name === 'string' ? p.name : undefined, colour: ['amber', 'red', 'blue'].includes(String(p.colour)) ? (p.colour as 'red') : undefined })),
     'globe.photo': (p) => jini.globe.streetPicture(need(p.id, 'id')),
+    'ui.answer': (p, from) => from !== 'phone' && jini.pilot.answer(need(p.id, 'id'), p.answer as Parameters<typeof jini.pilot.answer>[1]),
     'globe.tile': (p) => jini.globe.tile(Number(p.z), Number(p.x), Number(p.y)),
     'globe.picture': (p) => jini.globe.picture(need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),

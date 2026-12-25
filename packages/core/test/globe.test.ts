@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { CITIES, cityOf } from '../src/globe-cities.js';
 import { apart, forget, type Mark } from '../src/globe-layers.js';
 import { passes, satOf, sunHeight, under, type Orbit } from '../src/globe-sky.js';
-import { Globe, type GlobeState } from '../src/globe.js';
+import { Globe, mendGlobe, type GlobeState } from '../src/globe.js';
 import { Jini } from '../src/orchestrator.js';
 
 const ISS: Orbit = { OBJECT_NAME: 'ISS (ZARYA)', OBJECT_ID: '1998-067A', EPOCH: '2026-12-24T17:39:05.014944', MEAN_MOTION: 15.49982212, ECCENTRICITY: 0.00066492, INCLINATION: 51.6325, RA_OF_ASC_NODE: 76.9731, ARG_OF_PERICENTER: 163.5751, MEAN_ANOMALY: 196.5455, EPHEMERIS_TYPE: 0, CLASSIFICATION_TYPE: 'U', NORAD_CAT_ID: 25544, ELEMENT_SET_NO: 999, REV_AT_EPOCH: 60129, BSTAR: 0.00012130604, MEAN_MOTION_DOT: 0.00006471, MEAN_MOTION_DDOT: 0 };
@@ -108,6 +108,44 @@ describe('the globe', () => {
     now += 5_000;
     await by();
     expect(asked.filter((u) => u.includes('adsbdb')).map((u) => u.split('/').at(-1)).sort()).toEqual(['IGO123', 'IGO9']);
+  });
+  it('knows everything about the planes over a place, also when it is not on the screen', async () => {
+    air = { X: [plane('a', 'IGO123', 17.6, 78.4), plane('b', 'AIC302', 17.9, 78.6, { alt_baro: 8000, baro_rate: -1200 }), plane('c', 'VTXYZ', 17.2, 78.4, { alt_baro: 'ground', gs: 0 }), plane('d', 'BAW9', 25, 60)] };
+    const all = await g.ask(['flights'], ['Hyderabad']);
+    expect(all).toContain('Flights, Hyderabad (within 100 km): 3 flights.');
+    expect(all).toMatch(/IGO123, an A320 \(VT-ABC\), IndiGo, from Hyderabad \(HYD\) to Delhi \(DEL\), 1,2\d\d km to go, lands in about 1 h \d+ min \(around .+\); 34,000 feet up, 830 kilometres an hour, flying east/);
+    expect(all).toContain('VTXYZ, an A320 (VT-ABC), route not known; It is on the ground');
+    expect(g.state.layers).toEqual([]);
+    const some = await g.ask(['flights'], ['Hyderabad', 'Berlin'], 'to Delhi');
+    expect(some).toContain('1 of 3 flights fit "to Delhi"');
+    expect(some).toContain('Flights, Berlin');
+    expect(await g.ask(['flights'], ['Hyderabad'], 'coming down')).toMatch(/1 of 3 flights fit[^]*AIC302/);
+    expect(await g.ask(['flights'], ['Hyderabad'], 'above 30000 feet')).toMatch(/1 of 3 flights fit[^]*IGO123/);
+    expect(await g.ask(['flights'], [])).toContain('say over which place');
+  });
+  it('and about what shakes, burns and flies elsewhere', async () => {
+    quakes = [{ id: 'a', mag: 6.1, at: T0, lat: 36, lon: 140 }, { id: 'b', mag: 3, at: T0, lat: 35.5, lon: 139 }, { id: 'c', mag: 5, at: T0, lat: -30, lon: -70 }];
+    expect(await g.ask(['quakes'], ['Tokyo'], 'stronger than 5')).toMatch(/1 of [12] earthquakes? fit[^]*magnitude 6\.1/);
+    expect(await g.ask(['quakes'], [])).toContain('the whole world: 3 earthquakes');
+    expect(await g.ask(['satellites'], ['Tokyo'])).toMatch(/Satellites, Tokyo/);
+  });
+  it('marks parts of the map, by voice and by tool, and uses them as places', async () => {
+    expect(await g.quick('draw a red circle around Hyderabad with 50 km called No drones')).toBe('Marked No drones, 50 kilometres around Hyderabad.');
+    expect(g.state.areas).toMatchObject([{ name: 'No drones', km: 50, colour: 'red', lat: expect.closeTo(17.4, 0) }]);
+    air = { X: [plane('a', 'IGO123', 17.6, 78.4), plane('b', 'IGO123', 18.2, 78.4)] };
+    expect(await g.ask(['flights'], ['No drones'])).toContain('No drones (within 50 km): 1 flight.');
+    expect(await g.addArea({ where: 'Hyderabad', name: 'no drones', km: 80, note: 'until Sunday' })).toBe('Changed no drones, 80 kilometres around Hyderabad.');
+    expect(g.state.areas).toHaveLength(1);
+    // Still there after Jini was closed.
+    expect(kept.get('globe.areas')).toMatchObject([{ km: 80, colour: 'red', note: 'until Sunday' }]);
+    expect(g.removeArea('beach')).toContain('No area is called beach');
+    expect(await g.quick('remove the no drones area')).toBe('no drones is off the map.');
+    expect(g.state.areas).toEqual([]);
+    expect(await g.quick('mark an area')).toBeUndefined();
+  });
+  it('understands how models ask for it', () => {
+    expect(mendGlobe({ action: 'circle', place: 'Pune', name: 'Work', radius: '12 km', color: 'orange' })).toEqual({ do: 'area', places: ['Pune'], name: 'Work', km: 12, colour: 'amber' });
+    expect(mendGlobe({ do: 'ask', layer: 'flights', place: 'Pune', what: 'to Delhi' })).toEqual({ do: 'ask', layers: ['flights'], places: ['Pune'], what: 'to Delhi' });
   });
   it('puts no more on it than the PC can take', async () => {
     air = { X: Array.from({ length: 200 }, (_, i) => plane(`x${i}`, `X${i}`, 52.4 + i / 1000, 13.2)) };

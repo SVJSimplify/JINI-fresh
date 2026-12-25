@@ -26,6 +26,7 @@ import { McpManager, type McpServerConfig } from './mcp.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } from './agent.js';
 import { contextSizes, languageModelFor, listModels } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
+import { Pilot } from './pilot.js';
 import { builtinTools, guardedFetch, isPrivateUrl } from './tools/builtin.js';
 import { mcpToolDefs, slug } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
@@ -141,6 +142,8 @@ export interface HandleOptions {
   sessionId?: string;
   /** Passed on by another chat, not said by the user just now: nothing here is a word to the window. */
   passed?: boolean;
+  /** The user's own words, in front of this PC. Only those may press what a model may not. Never set for what a routine, a schedule or a phone says. */
+  mine?: boolean;
   /** Files that go with the message, by the id they got when they were added. */
   files?: string[];
 }
@@ -207,7 +210,7 @@ const taken = (steps: Step[] = [], more = false): string => {
   return more ? "This takes a bit longer. I'll tell you as soon as I have it." : "I'll work on that in the background and tell you when it's done.";
 };
 /** Looking something up in Jini's own books is part of answering, however slow the model is. */
-const QUICK = new Set(['background_job', 'recall', 'remember', 'forget', 'list_agents', 'coding_agents', 'find_app', 'note_app', 'skill', 'result_query', 'jini_screen']);
+const QUICK = new Set(['background_job', 'recall', 'remember', 'forget', 'list_agents', 'coding_agents', 'find_app', 'note_app', 'skill', 'result_query', 'jini_screen', 'jini_window']);
 const WORLD_MS = 5 * 60000;
 const modelId = (m: LanguageModel): string => (typeof m === 'string' ? m : m.modelId);
 export { nowText } from './plan.js';
@@ -284,6 +287,7 @@ export class Jini extends EventEmitter {
   /** The world, live, and what Jini does with it for the user. */
   readonly globe: Globe;
   readonly active: Active;
+  readonly pilot: Pilot;
   readonly channels: Channels;
   private readonly ships = new Ships(() => this.store.getSetting<string>('globe.aisKey'));
   /** What the user has up to look at. */
@@ -458,7 +462,7 @@ export class Jini extends EventEmitter {
       speech: this.speech,
       handle: (text, sessionId, note) => {
         this.notes.set(sessionId, note);
-        return this.handle(text, { sessionId });
+        return this.handle(text, { sessionId, mine: true });
       },
       cancel: (id) => void this.cancelTurn(id),
       busy: (on) => this.setTalking(on),
@@ -708,6 +712,8 @@ export class Jini extends EventEmitter {
       changed: (items) => this.emitEvent({ type: 'active.changed', items })
     });
     this.tools.register(this.active.tool());
+    this.pilot = new Pilot({ isOpen: () => this.windowsOpen() > 0, send: (e) => this.emitEvent(e) });
+    this.tools.register(this.pilot.tool());
     this.tools.after = (name, args, o) => this.active.did(name, args, o);
     if (this.ownsStore) this.active.start();
     this.mainChat();
@@ -738,7 +744,7 @@ export class Jini extends EventEmitter {
         this.notes.set(chat, note);
         this.checks.set(chat, check);
         try {
-          return await this.handle(text, { sessionId: chat });
+          return await this.handle(text, { sessionId: chat, mine: true });
         } finally {
           if (this.checks.get(chat) === check) this.checks.delete(chat);
         }
@@ -1197,6 +1203,9 @@ export class Jini extends EventEmitter {
       if (world) return this.say(session(), clean, world);
       const shown = await this.cards.quick(clean, AbortSignal.timeout(9000));
       if (shown) return this.say(session(), clean, shown);
+      // Any button, switch or choice in this window, by the name that is written on it.
+      const pressed = opts.mine ? await this.pilot.quick(clean) : undefined;
+      if (pressed) return this.say(session(), clean, pressed);
     }
     const model = await this.agentModel();
     if (model) return this.handleWithAgent(clean, model, opts);

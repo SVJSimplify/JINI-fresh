@@ -3,7 +3,7 @@ import { client } from "../api";
 import { plain, useCoreEvent, useOnline, useReducedMotion } from "../hooks";
 import { blend, paint, useLight, useLook } from "../look";
 import { LEVELS, type Level } from "./levels";
-import type { GlobeStage, Layer, Mark, View } from "./stage";
+import type { Area, GlobeStage, Layer, Mark, View } from "./stage";
 
 export interface StreetPhoto {
   id: string;
@@ -28,6 +28,7 @@ interface State {
   layers: string[];
   places: { name: string; lat: number; lon: number }[];
   pins: Mark[];
+  areas: Area[];
   way?: { path: [number, number][]; car: boolean };
   focus?: View;
   follow?: string;
@@ -153,6 +154,8 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
   useEffect(() => {
     if (ready) stage.current?.put("pins", pins?.length ? { items: pins, from: "" } : undefined);
   }, [ready, pins]);
+  const areas = state?.areas;
+  useEffect(() => void (ready && stage.current?.areas(areas ?? [])), [ready, areas, flame]);
   const way = state?.way;
   useEffect(() => void (ready && stage.current?.route(way)), [ready, way, flame]);
 

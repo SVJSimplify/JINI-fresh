@@ -53,6 +53,17 @@ export interface View {
   /** How much one sees from top to bottom, in km. */
   km: number;
 }
+/** A part of the map that was marked (globe-know.ts in the core). */
+export interface Area {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  km: number;
+  colour: "plain" | "amber" | "red" | "blue";
+  note?: string;
+}
+const INK: Record<Area["colour"], string | undefined> = { plain: undefined, amber: "#f5c25c", red: "#ff6f57", blue: "#6fb6ff" };
 interface Tells {
   /** What is pointed at, or nothing. */
   onPoint(m?: Mark): void;
@@ -106,6 +117,8 @@ export class GlobeStage implements Hands3D {
   private readonly streets: Streets;
   private streetsAt = 0;
   private way?: Line2;
+  private readonly marked = new Group();
+  private zones: Area[] = [];
   private readonly ball: Mesh<SphereGeometry, ShaderMaterial>;
   private readonly halo: Mesh<PlaneGeometry, ShaderMaterial>;
   private readonly coasts = new Group();
@@ -240,7 +253,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     [this.ball.renderOrder, this.halo.renderOrder, this.ways.renderOrder, this.dots.renderOrder, this.arrows.renderOrder] = [0, 1, 4, 5, 6];
     this.scene.add(this.ball, this.halo, this.coasts, this.ways, this.dots, this.arrows);
     this.streets = new Streets((z, x, y) => this.tells.tile(z, x, y), this.u, () => this.wake(120));
-    this.scene.add(this.streets.group);
+    this.scene.add(this.streets.group, this.marked);
     this.fill();
     this.mouse();
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -342,6 +355,32 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.way.renderOrder = 4.5;
     this.way.frustumCulled = false;
     this.scene.add(this.way);
+    this.wake(300);
+  }
+  /** Circles on the ground, with a breath of colour inside. */
+  areas(all: Area[]): void {
+    for (const o of [...this.marked.children] as (Line2 | Mesh)[]) (this.marked.remove(o), o.geometry.dispose(), (o.material as ShaderMaterial).dispose());
+    this.zones = all;
+    for (const a of all) {
+      const c = INK[a.colour] ? rgb(INK[a.colour]!) : mix(this.u.uFlame.value, new Vector3(1, 1, 1), 0.25);
+      const [n, north, east] = [spot(a.lat, a.lon), heading(a.lat, a.lon, 0), heading(a.lat, a.lon, 90)];
+      const [r, steps] = [a.km / KM, 96];
+      const at = (i: number, k: number): V3 => {
+        const t = (i / steps) * Math.PI * 2;
+        const [s, q] = [Math.sin(r * k), Math.cos(r * k)];
+        return [0, 1, 2].map((j) => n[j]! * q + (north[j]! * Math.cos(t) + east[j]! * Math.sin(t)) * s) as V3;
+      };
+      const m = new LineMaterial({ linewidth: 2.2, transparent: true, depthTest: a.km > 400, depthWrite: false });
+      m.color.setRGB(c.x, c.y, c.z);
+      m.toneMapped = false;
+      const line = new Line2(new LineGeometry().setPositions(Array.from({ length: steps + 1 }, (_, i) => at(i, 1)).flat()), m);
+      // Rings of triangles, so that a wide one follows the round of the earth.
+      const [pos, how]: [number[], number[]] = [[], []];
+      const rings = Math.max(1, Math.min(10, Math.ceil(a.km / 300)));
+      for (let k = 0; k < rings; k++) for (let i = 0; i < steps; i++) for (const [x, y] of [[i, k], [i + 1, k + 1], [i, k + 1], [i, k], [i + 1, k], [i + 1, k + 1]] as const) (pos.push(...at(x, y / rings)), how.push(y / rings));
+      const fill = new Mesh(new BufferGeometry().setAttribute("position", new BufferAttribute(new Float32Array(pos), 3)).setAttribute("how", new BufferAttribute(new Float32Array(how), 1)), new ShaderMaterial({ transparent: true, depthWrite: false, depthTest: a.km > 400, side: 2, uniforms: { uC: { value: c }, uLift: this.u.uLift }, vertexShader: "attribute float how; uniform float uLift; varying float vH; void main(){ vH = how; gl_Position = projectionMatrix * modelViewMatrix * vec4(position * (1. + uLift * .3), 1.); }", fragmentShader: "uniform vec3 uC; varying float vH; void main(){ gl_FragColor = vec4(uC, .05 + .13 * vH * vH * vH); }" }));
+      for (const [o, order] of [[fill, 1.6], [line, 3.5]] as const) (o.renderOrder = order), (o.frustumCulled = false), this.marked.add(o);
+    }
     this.wake(300);
   }
   shown(): string[] {
@@ -894,6 +933,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.u.uMid.value.copy(n);
     this.u.uReach.value = (v.km / KM) * Math.max(1.6, this.box.w / this.box.h) * (this.lean > 0.15 ? 2.3 : 1.4);
     if (this.way) this.way.material.resolution.set(this.box.w, this.box.h);
+    for (const o of this.marked.children) if (o instanceof Line2) o.material.resolution.set(this.box.w, this.box.h);
     // The rough coast steps back for the real one.
     const back = this.streets.covers ? Math.min(1, Math.max(0, (v.km - 60) / 260)) : 1;
     [0.85, 0.32].forEach((a, i) => (this.inks[i]!.uniforms.uA!.value = a * back));
@@ -945,6 +985,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
       const text = mine ? x.m.name + way : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name + way) : ""));
       if (text) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
     }
+    for (const a of this.zones) if (a.km < km * 2.5) add(onward(spot(a.lat, a.lon), heading(a.lat, a.lon, 0), a.km / KM)[0], { text: a.name, weight: 44, tone: "loud", on: true });
     const words = km < STREETS_KM ? this.streets.words(km) : [];
     for (const w of words) add(spot(w.lat, w.lon), { text: w.text, weight: w.weight, tone: w.tone, on: true });
     // The map knows its towns better, where it is there.
@@ -973,6 +1014,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.sky?.close();
     this.radar();
     this.route();
+    this.areas([]);
     this.streets.clear();
     for (const o of [this.ball, this.halo, this.arrows, this.dots, this.ways, ...(this.coasts.children as LineSegments[])]) (o as Mesh).geometry.dispose();
     for (const m of [this.ball.material, this.halo.material, this.arrows.material, this.dots.material, this.ways.material, ...this.inks]) m.dispose();

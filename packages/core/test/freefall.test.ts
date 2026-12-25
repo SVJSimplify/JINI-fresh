@@ -163,7 +163,7 @@ describe('in Jini', () => {
       expect(jini.tools.names()).toEqual(expect.arrayContaining(['look_at_app', 'use_app']));
       expect(jini.tools.names()).not.toContain('click_control');
       await jini.setScreenControl(false);
-      expect(jini.tools.names().filter((n) => /app|window|control|send_keys/.test(n))).toEqual(['open_app']);
+      expect(jini.tools.names().filter((n) => /app|window|control|send_keys/.test(n) && n !== 'jini_window')).toEqual(['open_app']);
       await jini.setScreenControl(true, 'background');
       expect(jini.screenMode()).toBe('background');
       expect(jini.tools.names()).toContain('use_app');

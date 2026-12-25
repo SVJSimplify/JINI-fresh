@@ -524,6 +524,11 @@ dialog::backdrop { background: var(--veil); backdrop-filter: var(--mist); }
 
 /* ---------- chat ---------- */
 .home { position: relative; height: 100%; display: grid; grid-template-rows: 46px minmax(0, 1fr) auto; }
+.voice-float { position: absolute; z-index: 15; bottom: 22px; left: calc(50% + 138px); translate: -50% 0; width: min(560px, calc(100% - 330px)); }
+.shell-slim .voice-float { left: 50%; width: min(560px, calc(100% - 40px)); }
+.voice-float .voice { box-shadow: 0 12px 40px -8px #000000a6; background: color-mix(in srgb, var(--ink) 7%, var(--ground)); }
+.pilot-mark { position: fixed; z-index: 90; border: 2px solid var(--flame); border-radius: calc(12px * var(--round)); pointer-events: none; animation: pilot-mark 900ms ease-out both; }
+@keyframes pilot-mark { 0% { opacity: 0; scale: 1.12; } 18% { opacity: 1; scale: 1; } 70% { opacity: 1; } 100% { opacity: 0; } }
 .home-scene { isolation: isolate; }
 .scene { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; transition: opacity calc(900ms / var(--pace)) var(--ease); }
 .scene-dim { opacity: 0.3; }
@@ -1407,6 +1412,13 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .globe-light { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; margin-top: 4px; }
 .globe-light button { height: 30px; padding: 0 9px; border: 0; border-radius: calc(8px * var(--round)); background: none; color: var(--color-text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
 .globe-light button[aria-checked="true"] { background: #ffffff1f; color: #fff; }
+.globe-area { display: flex; align-items: center; gap: 6px; }
+.globe-area > button:first-child { flex: 1; display: flex; align-items: baseline; gap: 9px; min-width: 0; height: 34px; padding: 0 0 0 11px; border: 0; border-left: 3px solid var(--flame); background: none; color: #e2e1db; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.globe-area[data-colour="amber"] > button:first-child { border-color: #f5c25c; }
+.globe-area[data-colour="red"] > button:first-child { border-color: #ff6f57; }
+.globe-area[data-colour="blue"] > button:first-child { border-color: #6fb6ff; }
+.globe-area > button:first-child:hover { color: #fff; }
+.globe-area small { color: var(--quiet); font-size: 12px; }
 .globe-home { display: flex; gap: 8px; margin-top: 4px; }
 .globe-home input { flex: 1; min-width: 0; height: 34px; padding: 0 11px; border: 1px solid var(--edge); border-radius: calc(10px * var(--round)); outline: 0; background: #ffffff0d; color: inherit; font: inherit; font-size: 13.5px; }
 .globe-home input:focus { border-color: var(--flame); }

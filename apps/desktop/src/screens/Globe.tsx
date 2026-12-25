@@ -7,7 +7,7 @@ import { Echo } from "../components/Echo";
 import { HandsCam } from "../components/HandsCam";
 import { ease, Offline } from "../components/Page";
 import { VoiceBar, VoiceTrouble } from "../components/Voice";
-import type { Mark } from "../globe/stage";
+import type { Area, Mark } from "../globe/stage";
 import { StreetView } from "../globe/StreetView";
 import { useGlobe, type Doing as Going } from "../globe/useGlobe";
 import { useAct, useOnline, useRpc } from "../hooks";
@@ -32,7 +32,7 @@ const GROUPS: [string, string[]][] = [
 const RAD = Math.PI / 180;
 const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => 6371 * Math.acos(Math.min(1, Math.sin(a.lat * RAD) * Math.sin(b.lat * RAD) + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((a.lon - b.lon) * RAD)));
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
-const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa"];
+const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
 
 /** The world right now, drawn from numbers. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
@@ -151,6 +151,7 @@ export function GlobeScreen() {
                 </section>
               ))}
               {state && (state.layers.length > 0 || state.pins.length > 0) && <button className="globe-clear" onClick={() => void act(() => client.call("globe.do", { what: "clear" }))}>Clear the globe</button>}
+              <Areas all={state?.areas ?? []} go={(a) => stage.current?.go({ lat: a.lat, lon: a.lon, km: a.km * 2.9 })} />
               <Mine />
               <section>
                 <h2>How much it may ask of this PC</h2>
@@ -243,6 +244,27 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
       {play && radio?.state === "failed" && <p>This station does not answer right now</p>}
       {!m.picture && wrong && <p>{wrong}</p>}
     </motion.aside>
+  );
+}
+
+/** Parts of the map somebody marked. */
+function Areas({ all, go }: { all: Area[]; go: (a: Area) => void }) {
+  const act = useAct();
+  const [name, setName] = useState("");
+  return (
+    <section>
+      <h2>Marked areas</h2>
+      {all.map((a) => (
+        <div key={a.id} className="globe-area" data-colour={a.colour}>
+          <button onClick={() => go(a)} title={a.note}>{a.name}<small>{a.km < 10 ? a.km.toFixed(1) : Math.round(a.km)} km around</small></button>
+          <button className="mini" onClick={() => void act(() => client.call("globe.area", { what: "off", id: a.id }))} aria-label={`Take ${a.name} off the map`}><X size={14} /></button>
+        </div>
+      ))}
+      <form className="globe-home" onSubmit={(e) => (e.preventDefault(), void act(() => client.call("globe.area", { name: name.trim() || undefined })).then(() => setName("")))}>
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name for what is in the middle now" aria-label="Name of the area" maxLength={40} />
+        <button type="submit">Mark it</button>
+      </form>
+    </section>
   );
 }
 

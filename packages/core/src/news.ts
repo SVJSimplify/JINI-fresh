@@ -23,7 +23,10 @@ export const NEWS: string[] = [
   'The Globe finds any place in the world, down to the building: say "where is Charminar", "find coffee near me", "route from home to the airport" or "how far is Goa". Close up there are streets, water and houses now.',
   'Street view on the Globe: come close and press Street view, or say "street view of the Eiffel Tower". Look about in photos people took on the street, drive on with the arrows, or open Google Street View from there.',
   'Every flight on the Globe shows where it comes from and where it goes. Point at one for its airline, how far it has come and when it lands. News of them comes every four seconds, and they glide instead of jumping.',
-  'Eight dark roads to put behind the first screen, or your own picture, and snow if you like. Say "put a foggy highway behind you and let it snow", or look under Make it yours, First screen.'
+  'Eight dark roads to put behind the first screen, or your own picture, and snow if you like. Say "put a foggy highway behind you and let it snow", or look under Make it yours, First screen.',
+  'Hands-free: everything in Jini\'s window works by its name. Say "turn on snow", "open settings", "start with Windows on", "press Layers", "scroll down" or "go back". The conversation goes on beside every screen. Passwords, keys and what Jini may do by itself stay yours.',
+  'Jini knows what is in every layer of the Globe, over one place or several: "which flights over Hyderabad go to Delhi, and when do they land", "what lands next", "earthquakes near Tokyo stronger than 5".',
+  'Mark the map: "draw a red circle around the airport with 50 km called No drones". Areas stay until you take them off, and work as places: "flights over No drones".'
 ];
 
 interface Seen {

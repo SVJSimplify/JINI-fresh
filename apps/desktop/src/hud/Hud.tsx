@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, Keyboard, MessageSquareText } from "lucide-react";
+import { AudioLines, Ear, Keyboard, MessageSquareText } from "lucide-react";
 import * as chats from "../chat";
 import { client } from "../api";
 import type { Chat } from "../chat";
@@ -122,6 +122,12 @@ export function Hud({ chat, typing, onType, onTalk, onChat }: { chat: Chat; typi
                 <Keyboard size={18} strokeWidth={1.7} aria-hidden />
                 {v.waiting ? "or type, or say “Hey Jini”" : "or just start typing"}
               </button>
+              {v.setup?.state === "ready" && !v.setup.wake?.on && v.setup.wake?.state !== "getting" && (
+                <button className="hud-type" onClick={() => void voice.setWake(true).catch(() => undefined)} disabled={!online} title="The microphone then stays open while Jini runs. Only its name is listened for, on this PC, and nothing is kept or sent until you say it">
+                  <Ear size={18} strokeWidth={1.7} aria-hidden />
+                  Listen for “Hey Jini”
+                </button>
+              )}
             </motion.div>
           )}
           {onChat && talking && (

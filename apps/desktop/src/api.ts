@@ -103,6 +103,8 @@ export type RpcMethod =
   | "active.list"
   | "active.do"
   | "globe.mine"
+  | "ui.answer"
+  | "globe.area"
   | "globe.tile"
   | "globe.trip"
   | "globe.street"

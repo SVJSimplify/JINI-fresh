@@ -33,9 +33,9 @@ export function Page({ title, about, actions, children, wide }: { title: string;
   );
 }
 
-export function Section({ title, about, actions, children, flush }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean }) {
+export function Section({ title, about, actions, children, flush, guard }: { title: string; about?: ReactNode; actions?: ReactNode; children: ReactNode; flush?: boolean; /** Decides what Jini may do, so a model may not touch it. */ guard?: boolean }) {
   return (
-    <section className="section" aria-label={title}>
+    <section className="section" aria-label={title} data-guard={guard || undefined}>
       <header className="section-head">
         <div>
           <h2>{title}</h2>

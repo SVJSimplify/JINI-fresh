@@ -78,9 +78,10 @@ export const wantsUp = (said: string, longest = 40): string | undefined => {
 export function wantsPlace(said: string): Place | undefined {
   const what = wantsUp(said);
   if (!what) return undefined;
-  const p = placeOf(what);
+  // Said to Jini, these two are Jini's own. Those of Windows are called "Windows settings" and "PowerShell".
+  const p = placeOf(what) ?? PLACES.find((x) => ['settings', 'terminal'].includes(x.id) && x.shared?.test(tidyName(what)));
   // "Open the phone" or "show me the history" alone could be about anything.
-  return p && (['workshop', 'globe', 'agents', 'memory', 'visual', 'yours'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
+  return p && (['workshop', 'globe', 'terminal', 'agents', 'memory', 'visual', 'yours'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
 }
 
 export const placesPage = (): string =>

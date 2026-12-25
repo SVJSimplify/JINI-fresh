@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { factsOf, inside, sift, sums, type Area } from './globe-know.js';
 import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
 import { passes, satOf, sunHeight, under, type Orbit, type Pass } from './globe-sky.js';
@@ -24,6 +25,8 @@ export interface GlobeState {
   way?: { path: [number, number][]; car: boolean };
   /** A photo taken on the street, in front of everything. `at`: where was asked, also when there is none. */
   street?: { name: string; at: { lat: number; lon: number }; photo?: Photo; google: string };
+  /** What was marked on the map, by the user or by Jini. It stays until it is taken off. */
+  areas: Area[];
   /** One thing the view stays with. */
   follow?: string;
   /** Turned inside out: the sky over a place. */
@@ -80,7 +83,7 @@ export interface GlobeDeps {
   now?(): number;
 }
 
-const EMPTY: GlobeState = { layers: [], places: [], pins: [], n: 0, at: 0 };
+const EMPTY: GlobeState = { layers: [], places: [], pins: [], areas: [], n: 0, at: 0 };
 const PLACE = z.string().min(2).max(80);
 const list = (l: string[]): string => (l.length < 2 ? (l[0] ?? '') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
 const clock = (t: number, tz?: string): string => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
@@ -94,13 +97,14 @@ export function mendGlobe(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object') return raw;
   const { place, location, query, name, city, address, from, to, destination, origin, action, layer, ...a } = raw as Record<string, unknown>;
   const text = (v: unknown): string[] => (typeof v === 'string' && v.trim() ? [v.trim()] : Array.isArray(v) ? v.flatMap(text) : v && typeof v === 'object' && typeof (v as { name?: unknown }).name === 'string' ? [(v as { name: string }).name] : []);
-  const at = [...text(a.places), ...text(from ?? origin), ...text(to ?? destination), ...[place, location, address, name, query, city].flatMap(text)].filter((x, i, l) => l.indexOf(x) === i);
+  const at = [...text(a.places), ...text(from ?? origin), ...text(to ?? destination), ...[place, location, address, ...(/^(?:area|unmark|mark|circle)$/i.test(String(a.do ?? action ?? '')) ? [] : [name, query]), city].flatMap(text)].filter((x, i, l) => l.indexOf(x) === i);
   const doing = String(a.do ?? action ?? '').toLowerCase();
-  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
+  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', know: 'ask', query: 'ask', list: 'ask', info: 'ask', mark: 'area', circle: 'area', add_area: 'area', remove_area: 'unmark', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
   const l = [...text(a.layers), ...text(layer)];
   // "Show Charminar" has no layer: then it is the place itself that is meant.
+  const extra = Object.fromEntries((['area', 'unmark'].includes(did) ? ['name', 'km', 'colour', 'note'] : []).flatMap((k) => ((v) => (v === undefined || v === null || v === '' ? [] : [[k, k === 'km' ? Number(String(v).replace(/[^\d.]/g, '')) : k === 'colour' ? ({ green: 'plain', yellow: 'amber', orange: 'amber' } as Record<string, string>)[String(v)] ?? v : v]]))(k === 'name' ? name : (raw as Record<string, unknown>)[k] ?? (k === 'km' ? (raw as Record<string, unknown>).radius : k === 'colour' ? (raw as Record<string, unknown>).color : undefined))));
   const known = Object.fromEntries(['what', 'add'].flatMap((k) => (a[k] === undefined || a[k] === null ? [] : [[k, k === 'what' ? String(a[k]) : a[k] === true || a[k] === 'true']])));
-  return { ...known, do: did === 'show' && !l.length && at.length ? 'find' : did, ...(at.length ? { places: at.slice(0, 8) } : {}), ...(l.length ? { layers: l } : {}) };
+  return { ...known, ...extra, do: did === 'show' && !l.length && at.length ? 'find' : did, ...(at.length ? { places: at.slice(0, 8) } : {}), ...(l.length ? { layers: l } : {}) };
 }
 
 export class Globe {
@@ -114,6 +118,7 @@ export class Globe {
   private readonly photos: Street;
   constructor(private readonly d: GlobeDeps) {
     this.photos = new Street(d.get);
+    this.state.areas = d.kept.get<Area[]>('globe.areas') ?? [];
   }
 
   private now(): number {
@@ -133,6 +138,9 @@ export class Globe {
     }
     const who = this.people().find((p) => p.who.toLowerCase() === key.replace(/'s$/, ''));
     if (who) return Promise.resolve(own(who, `where ${who.who} lives`));
+    // A part of the map that was marked is a place like any other.
+    const area = this.state.areas.find((a) => a.name.toLowerCase() === key.replace(/^(?:the )?(?:area )?/, '').replace(/ area$/, '') || a.name.toLowerCase() === key);
+    if (area) return Promise.resolve({ ...own(area, 'marked area')!, km: area.km * 2.4 });
     const city = cityOf(name);
     if (city) return Promise.resolve(own(city, 'city'));
     // Of two by one name, the one closer to what is being looked at, or to home, is meant.
@@ -268,6 +276,7 @@ export class Globe {
     if (old && this.now() - old.at < LAYERS[layer].keep * 1000) return old.layer;
     const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships }).then((l) => (layer === 'flights' ? this.withPlane(l).then((x) => this.withTrips(x)) : l));
     this.had.set(key, { at: this.now(), layer: got });
+    void got.then((l) => this.shownNow.set(layer, l.items), () => undefined);
     got.catch(() => this.had.get(key)?.layer === got && this.had.delete(key));
     // What nobody has looked at for a while is let go.
     if (this.had.size > 24) this.had.delete(this.had.keys().next().value!);
@@ -477,6 +486,113 @@ export class Globe {
   }
   streetPicture(id: string): Promise<string> {
     return this.photos.picture(id);
+  }
+
+  // ---- what there is to know
+
+  /** Everything about what a layer has in one place or in several, whether it is on the screen or not. */
+  async ask(layers: LayerId[], names: string[], what = ''): Promise<string> {
+    const m = this.seen.middle;
+    const where: (Place & { km: number })[] = [];
+    const lost: string[] = [];
+    for (const n of names.slice(0, 6)) {
+      const a = this.state.areas.find((x) => x.name.toLowerCase() === n.trim().toLowerCase());
+      const h = a ?? (await this.place(n).catch(() => undefined));
+      if (!h) lost.push(n);
+      // A city's sky is wider than its streets.
+      else where.push({ name: h.name, lat: h.lat, lon: h.lon, km: a ? a.km : Math.max(layers.some((l) => ['flights', 'military', 'ships'].includes(l)) ? 100 : 60, Math.min(3000, (h as Hit).km * 0.6)) });
+    }
+    if (names.length && !where.length) return `I could not find ${list(lost)} on the map.`;
+    const shown = this.state.places.map((p) => ({ ...p, km: 160 }));
+    const areas = where.length ? where : shown.length ? shown : this.seen.on && m && m.km < 6000 ? [{ name: 'the view', lat: m.lat, lon: m.lon, km: m.km * 0.6 }] : [{ name: 'the whole world', lat: 0, lon: 0, km: 21_000 }];
+    const out: string[] = [];
+    for (const layer of layers.length ? layers : this.state.layers) out.push(...(await this.askOne(layer, areas, what).catch((e: Error) => [`${LAYERS[layer].label}: ${e.message}.`])));
+    if (lost.length) out.push(`I could not find ${list(lost)}.`);
+    return out.join('\n') || 'No layer is on. Say which one: flights, ships, earthquakes, storms and so on.';
+  }
+  private async askOne(layer: LayerId, areas: (Place & { km: number })[], what: string): Promise<string[]> {
+    const label = LAYERS[layer].label;
+    const world = areas[0]!.km > 20_000;
+    if (layer === 'rain') return Promise.all((world ? [this.home() ?? areas[0]!] : areas).map(async (a) => `Rain, ${a.name}: ${(await this.d.weather(a.name).catch(() => undefined))?.say ?? 'not known'}`));
+    if (layer === 'flights' && world) return ['Flights: say over which place, or come closer to one.'];
+    const lines: string[] = [];
+    for (const a of areas) {
+      let all: Mark[];
+      if (layer === 'people' || layer === 'mine') all = (await this.data(layer)).items;
+      else if (layer === 'satellites') {
+        const l = await this.data('satellites');
+        all = (l.orbits ?? []).flatMap((o): Mark[] => {
+          const u = under(satOf(o), new Date(this.now()));
+          return u ? [{ id: String(o.NORAD_CAT_ID), layer, name: String(o.OBJECT_NAME), lat: u.lat, lon: u.lon, up: u.km, info: `${String(o.OBJECT_NAME)}, ${round(u.km, 1)} km up, ${Math.round(u.kmh).toLocaleString('en-US')} km/h` }] : [];
+        });
+      } else {
+        const key = `ask ${layer} ${LAYERS[layer].needsPlace || layer === 'air' || layer === 'weather' ? `${a.lat.toFixed(2)},${a.lon.toFixed(2)},${Math.round(a.km)}` : ''}`;
+        const old = this.had.get(key);
+        const got = old && this.now() - old.at < Math.max(20, LAYERS[layer].keep) * 1000 ? old.layer : fetchLayer(layer, this.d.get, { places: world ? [] : [a], km: Math.min(460, a.km), most: 400 }, { sky: this.d.sky, ships: this.d.ships });
+        this.had.set(key, { at: old && got === old.layer ? old.at : this.now(), layer: got });
+        got.catch(() => this.had.delete(key));
+        let l = await got;
+        if (layer === 'flights') {
+          // The answer is only whole with the routes, so here they are waited for.
+          for (let i = 0; i < 8; i++) {
+            l = await this.withTrips(l);
+            if (this.asking) await this.asking;
+            else if (!l.items.some((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !this.routed.has(m.call))) break;
+          }
+          l = await this.withTrips(l);
+        }
+        all = l.items;
+        if (!all.length && l.note) (lines.push(`${label}, ${a.name}: ${l.note}`), (all = []));
+        if (!all.length && l.note) continue;
+      }
+      const rows = inside(a, all);
+      const got = what ? sift(rows, what, this.now()) : rows;
+      const n = (x: number) => `${x} ${x === 1 ? label.toLowerCase().replace(/(?:(o)e)?s$/, '$1') : label.toLowerCase()}`;
+      lines.push(`${label}, ${a.name}${world ? '' : ` (within ${Math.round(a.km)} km)`}: ${what ? `${got.length} of ${n(rows.length)} fit "${what}"` : n(rows.length)}.${sums(layer, got)}`);
+      lines.push(...got.slice(0, areas.length > 2 ? 14 : 28).map((r) => `- ${factsOf(r.m, this.now())}${world ? '' : `; ${Math.round(r.far)} km from the middle`}`));
+      if (got.length > 28) lines.push(`- and ${got.length - 28} more`);
+    }
+    return lines;
+  }
+  /** What the layers on the screen have in them right now, for a model that is asked about "these". */
+  private digest(): string {
+    const out: string[] = [];
+    for (const layer of this.state.layers) {
+      const last = this.shownNow.get(layer);
+      if (!last?.length) continue;
+      const near = [...last].sort((a, b) => Number(!!b.trip) - Number(!!a.trip) || (b.size ?? 0) - (a.size ?? 0));
+      out.push(`${LAYERS[layer].label}: ${last.length}. ${near.slice(0, layer === 'flights' ? 16 : 6).map((m) => (m.trip ? `${m.name} ${m.trip.from.name} to ${m.trip.to.name}${m.trip.left ? ` lands in ${m.trip.left} min` : ''}` : m.name)).join('; ')}`);
+    }
+    return out.length ? ` Shown right now. ${out.join('. ')}. For all of it, for other places and for details use globe with do "ask".` : '';
+  }
+  private readonly shownNow = new Map<LayerId, Mark[]>();
+
+  // ---- marking the map
+
+  private setAreas(areas: Area[], focus?: GlobeState['focus'], go = true): void {
+    this.d.kept.set('globe.areas', areas);
+    this.set({ areas, ...(focus ? { focus, follow: undefined, sky: undefined } : {}) }, go);
+  }
+  async addArea(p: { where?: string; name?: string; km?: number; colour?: Area['colour']; note?: string }): Promise<string> {
+    const m = this.seen.on ? this.seen.middle : undefined;
+    const here = !p.where || /^(?:this|here|that|the view)$/i.test(p.where);
+    const at = here ? (m ? { name: '', lat: m.lat, lon: m.lon, km: m.km } : undefined) : await this.place(p.where!);
+    if (!at) return here ? 'Say around which place.' : `I could not find ${p.where} on the map.`;
+    const km = Math.min(5000, Math.max(0.05, p.km ?? (here ? at.km * 0.28 : Math.max(0.4, at.km * 0.55))));
+    const name = (p.name ?? at.name ?? '').trim().slice(0, 40) || (await whatIsAt(this.d.get, at).catch(() => undefined))?.name || `Area ${this.state.areas.length + 1}`;
+    const old = this.state.areas.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const area: Area = { id: old?.id ?? randomUUID().slice(0, 8), name, lat: at.lat, lon: at.lon, km, colour: p.colour ?? old?.colour ?? 'plain', note: p.note?.slice(0, 200) ?? old?.note };
+    this.setAreas([...this.state.areas.filter((a) => a !== old), area].slice(-40), here ? undefined : { lat: at.lat, lon: at.lon, km: km * 2.9 });
+    return `${old ? 'Changed' : 'Marked'} ${name}, ${km < 10 ? km.toFixed(1) : Math.round(km)} kilometres around${at.name && at.name !== name ? ` ${at.name}` : ''}.`;
+  }
+  removeArea(name?: string): string {
+    const all = this.state.areas;
+    if (!all.length) return 'Nothing is marked on the map.';
+    const key = name?.toLowerCase().replace(/^(?:the )?(?:area )?/, '').replace(/ area$/, '').trim();
+    const gone = key ? all.filter((a) => a.id === name || a.name.toLowerCase() === key || a.name.toLowerCase().includes(key)) : all;
+    if (!gone.length) return `No area is called ${name}. There ${all.length === 1 ? 'is' : 'are'} ${list(all.map((a) => a.name))}.`;
+    this.setAreas(all.filter((a) => !gone.includes(a)), undefined, false);
+    return `${list(gone.map((a) => a.name))} ${gone.length === 1 ? 'is' : 'are'} off the map.`;
   }
 
   // ---- satellites and flights
@@ -827,6 +943,11 @@ export class Globe {
       if (r) return await this.way(r[1]!, r[2]!);
       r = m('(?:show me |open |pull up |bring up |go to |let me see )?(?:the )?street ?(?:view|level|photos?)(?: (?:of|at|in|near|for|around) (.{2,80}?))?') ?? m('(?:show me|let me see) (.{2,80}?) (?:from|in) (?:the )?street(?: ?(?:view|level))?') ?? m('what does (.{2,80}?) look like(?: from the street| on the street)');
       if (r && (r[1] || on)) return await this.street(/^(?:this|that|it|here)$/i.test(r[1] ?? '') ? undefined : r[1]);
+      const size = '(?: (?:of|with|by) (\\d+(?:\\.\\d+)?) ?(km|kilomet(?:re|er)s?|miles?|m|met(?:re|er)s?))?(?: (?:radius|around it|wide))?';
+      r = m(`(?:mark|add|draw|make|put|set up|create)(?: me)? (?:an?|the) (?:(red|amber|yellow|orange|blue) )?(?:area|circle|zone|region)(?: (?:around|over|on|at|for|in) (.{2,60}?))?${size}(?:(?: and)? (?:called|named|and call it|call it) (.{2,40}?))?`);
+      if (r && (r[2] || on)) return await this.addArea({ where: r[2], km: r[3] ? Number(r[3]) * (/^mi/i.test(r[4]!) ? 1.609 : /^m(?:$|et)/i.test(r[4]!) ? 0.001 : 1) : undefined, name: r[5], colour: r[1] ? ({ red: 'red', blue: 'blue' } as const)[r[1].toLowerCase() as 'red'] ?? 'amber' : undefined });
+      r = m('(?:remove|delete|take off|clear|erase)(?: the)? (?:(all(?: the)?|every) )?(?:area|circle|zone|region)s?(?: (?:called |around |over )?(.{2,40}?))?') ?? m('(?:remove|delete|take off|clear|erase) the (.{2,40}?) (?:area|circle|zone)');
+      if (r && this.state.areas.length) return this.removeArea(r.length > 2 ? r[2] : r[1]);
       if (this.state.street && on) {
         if (m('(?:go |drive |move )?(?:on|forward|ahead|further|next(?: one)?)')) return (await this.streetStep(1)) ? 'Further along.' : 'The drive ends here.';
         if (m('(?:go |drive |move )?(?:back|backwards?|previous(?: one)?)')) return (await this.streetStep(-1)) ? 'Back a bit.' : 'The drive starts here.';
@@ -877,7 +998,7 @@ export class Globe {
     const at = this.seen.on && this.seen.at && this.now() < this.seen.until ? this.seen.at : undefined;
     const know = [this.home() ? `Home is ${this.home()!.name}.` : '', this.people().length ? `People on the globe: ${this.people().map((p) => `${p.who} in ${p.name}`).join(', ')}.` : '', this.trips().length ? `Trips: ${this.trips().map((t) => `${t.to.name} on ${t.date}${t.flight ? ` with ${t.flight}` : ''} (id ${t.id})`).join('; ')}.` : '', this.alerts().length ? `Watching for the user: ${this.alerts().map((a) => `${a.name} (id ${a.id})`).join('; ')}.` : ''].filter(Boolean).join(' ');
     if (!this.seen.on) return know ? `\n${know}` : '';
-    return `\nThe user is looking at your globe${s.sky ? `, at the sky over ${s.sky.name}` : ''}. On it: ${s.layers.map((l) => LAYERS[l].label).join(', ') || 'nothing yet'}${s.places.length ? `, over ${list(s.places.map((p) => p.name))}` : ''}.${s.street ? ` In front of it: a photo of the street at ${s.street.name}${s.street.photo ? '' : ' (none was found)'}.` : ''}${s.pins.length ? ` Needles in: ${s.pins.slice(0, 8).map((p) => p.name).join(', ')}.` : ''}${!s.sky && this.seen.middle ? ` The middle of the view is ${this.whereabouts(this.seen.middle)}, and it is about ${round(this.seen.middle.km, this.seen.middle.km < 30 ? 1 : 10)} km from top to bottom.` : ''}${at ? ` They point at: ${at.info}` : ''} ${know}`;
+    return `\nThe user is looking at your globe${s.sky ? `, at the sky over ${s.sky.name}` : ''}. On it: ${s.layers.map((l) => LAYERS[l].label).join(', ') || 'nothing yet'}${s.places.length ? `, over ${list(s.places.map((p) => p.name))}` : ''}.${s.street ? ` In front of it: a photo of the street at ${s.street.name}${s.street.photo ? '' : ' (none was found)'}.` : ''}${s.areas.length ? ` Marked areas: ${s.areas.map((a) => `${a.name} (${Math.round(a.km)} km around ${a.lat.toFixed(2)}, ${a.lon.toFixed(2)}${a.note ? `, ${a.note}` : ''})`).join('; ')}.` : ''}${s.pins.length ? ` Needles in: ${s.pins.slice(0, 8).map((p) => p.name).join(', ')}.` : ''}${!s.sky && this.seen.middle ? ` The middle of the view is ${this.whereabouts(this.seen.middle)}, and it is about ${round(this.seen.middle.km, this.seen.middle.km < 30 ? 1 : 10)} km from top to bottom.` : ''}${at ? ` They point at: ${factsOf(at, this.now())}.` : ''}${this.digest()} ${know}`;
   }
 
   // ---- tools
@@ -893,15 +1014,19 @@ do "find": put a needle in one or more places and go there, close enough to see 
 do "near": what (cafes, pharmacies, cash machines, petrol stations, hotels, stations ...) around places[0], or around the user's home.
 do "route": the way by car from places[0] to places[1], with length and time. do "distance": the straight line.
 do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
+do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
+do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
 do "show": layers, with places to show them only there ("flights over Berlin and Tokyo"). add keeps what is on it.
 do "flight": one flight by its number, in what. do "satellite" and "passes": where one is, and when it can be seen from a place. do "sky": the sky over a place. do "outside": whether it is a good time for a run or a walk. do "off": take layers away, or everything without layers.
 The answer has the facts: say the one that matters in a sentence. Layers: ${LAYER_IDS.map((l) => `${l} (${LAYERS[l].label.toLowerCase()})`).join(', ')}.`,
-        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional() }).strict(),
+        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'ask', 'area', 'unmark', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional(), name: z.string().max(40).optional().describe('For area'), km: z.number().min(0.05).max(5000).optional().describe('For area: from the middle to the edge'), colour: z.enum(['plain', 'amber', 'red', 'blue']).optional(), note: z.string().max(200).optional() }).strict(),
         mend: mendGlobe,
         examples: [
           { say: 'where is the Charminar', call: { do: 'find', places: ['Charminar, Hyderabad'] } },
           { say: 'find a pharmacy near Banjara Hills', call: { do: 'near', what: 'pharmacy', places: ['Banjara Hills, Hyderabad'] } },
           { say: 'show me the street view of Charminar', call: { do: 'street', places: ['Charminar, Hyderabad'] } },
+          { say: 'which flights over Hyderabad go to Delhi, and when do they land', call: { do: 'ask', layers: ['flights'], places: ['Hyderabad'], what: 'to Delhi' } },
+          { say: 'mark 50 km around the airport in red, as no drones', call: { do: 'area', places: ['Hyderabad airport'], km: 50, colour: 'red', name: 'No drones' } },
           { say: 'how do I drive from Pune to Goa', call: { do: 'route', places: ['Pune, India', 'Panaji, Goa'] } },
           { say: 'show me the flights over Berlin, Hyderabad and Tokyo', call: { do: 'show', layers: ['flights'], places: ['Berlin', 'Hyderabad', 'Tokyo'] } },
           { say: 'when can I see the space station from Pune', call: { do: 'passes', what: 'ISS', places: ['Pune, India'] } }
@@ -919,6 +1044,9 @@ The answer has the facts: say the one that matters in a sentence. Layers: ${LAYE
             if (!hits.length) return notPossible(`Neither map service knows ${list(lost)}. Try the name people there use for it, or add the town and the country.`);
             return ok(`${hits.map((h) => `${h.label}: ${h.what}, at ${h.lat.toFixed(4)}, ${h.lon.toFixed(4)}${h.sure ? '' : '. CAREFUL: its name is not what was asked for, so say what it is'}${h.others?.length ? `. Others found: ${h.others.join('; ')}` : ''}`).join('\n')}${lost.length ? `\nNot found: ${list(lost)}.` : ''}\nThe globe shows ${hits.length === 1 ? 'it' : 'them'} with a needle.`);
           }
+          if (a.do === 'ask') return ok(await this.ask(a.layers ?? [], p, a.what));
+          if (a.do === 'area') return ((s) => (/^I could not|^Say /.test(s) ? notPossible(s) : ok(s)))(await this.addArea({ where: p[0], name: a.name, km: a.km, colour: a.colour, note: a.note }));
+          if (a.do === 'unmark') return ok(this.removeArea(a.what ?? a.name));
           if (a.do === 'street') return ok(await this.street(p[0]));
           if (a.do === 'near') return a.what ? ok(await this.nearby(a.what, p[0])) : notPossible('Say what to look for, in what.');
           if (a.do === 'route' || a.do === 'distance') return p[0] ? ok(p[1] ? await this.way(p[0], p[1], a.do === 'route') : await this.way('home', p[0], a.do === 'route')) : notPossible('Say from where to where, in places.');

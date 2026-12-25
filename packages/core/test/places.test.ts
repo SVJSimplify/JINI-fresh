@@ -19,7 +19,7 @@ describe("Jini's own screens", () => {
   });
   it('a plain wish is done at once, more than that is left to the model', () => {
     for (const s of ['Open the 3D workshop.', 'hey Jini, can you open the workshop please', 'show me the workshop', 'Go to your terminal', 'take me to the agents']) expect([s, !!wantsPlace(s)]).toEqual([s, true]);
-    for (const s of ['open the workshop and build me a car', 'open 3D Viewer', 'open settings', 'open the terminal', 'show me the phone', 'what is the workshop', 'build a workshop in 3D', 'open']) expect([s, !!wantsPlace(s)]).toEqual([s, false]);
+    for (const s of ['open the workshop and build me a car', 'open 3D Viewer', 'open Windows settings', 'open Windows Terminal', 'show me the phone', 'what is the workshop', 'build a workshop in 3D', 'open']) expect([s, !!wantsPlace(s)]).toEqual([s, false]);
   });
   it('tells the model about every one of them', () => {
     for (const p of PLACES) expect(placesPage()).toContain(`(${p.id})`);

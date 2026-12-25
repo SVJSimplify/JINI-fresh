@@ -59,7 +59,7 @@ function Updates() {
     : lookedAt ? `This is the newest one. Checked ${when(lookedAt)}` : "Jini looks for a newer one by itself";
   const has = s.kind === "ready" || (s.kind === "error" && !!s.version);
   return (
-    <Section title="Updates" about="Jini looks every hour, fetches a new version quietly, and puts it in when you restart it">
+    <Section guard title="Updates" about="Jini looks every hour, fetches a new version quietly, and puts it in when you restart it">
       <div className="update-row">
         <RowText title={version ? `Jini ${version}` : "Jini"} meta={says} />
         {has ? <Button label={s.kind === "error" ? "Try again" : "Restart to update"} size="sm" variant="primary" onClick={restartToUpdate} /> : <Button label="Check now" size="sm" onClick={() => void lookForUpdate()} isLoading={s.kind === "looking" || s.kind === "fetching"} isDisabled={s.kind === "waiting" || s.kind === "installing"} />}
@@ -117,7 +117,7 @@ function Thinks() {
     setOpen(false);
   };
   return (
-    <Section title="Language model" about="What Jini thinks with" actions={model ? !open && <Button label="Change" size="sm" onClick={() => setOpen(true)} /> : undefined}>
+    <Section guard title="Language model" about="What Jini thinks with" actions={model ? !open && <Button label="Change" size="sm" onClick={() => setOpen(true)} /> : undefined}>
       {model && (
         <p title={model}>
           <Dot tone="ok">
@@ -135,7 +135,7 @@ function Asking() {
   const r = useRpc(() => client.call<{ more: boolean }>("approvals.style"), [], ["approvals.style", "changed:settings"]);
   if (!r.data) return null;
   return (
-    <Section title="Asking first" about="Jini does everyday things by itself. It asks before it runs a command that changes something, sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
+    <Section guard title="Asking first" about="Jini does everyday things by itself. It asks before it runs a command that changes something, sends, pays, deletes, installs, changes security or account settings, takes a photo or gives out your details">
       <Switch label="Ask me more often, also before Jini uses an app" value={r.data.more} changeAction={async (more) => void (await act(() => client.call("approvals.style", { more }), more ? "Jini asks more often" : "Jini only asks about the serious things").then(r.reload))} />
     </Section>
   );
@@ -148,7 +148,7 @@ function Trusted() {
   const [folder, setFolder] = useState("");
   const add = () => void act(() => client.call("trust.add", { folder: folder.trim() }), "Jini works there by itself now").then((ok) => ok && (setFolder(""), r.reload()));
   return (
-    <Section title="Folders Jini may work in by itself" about="In here it changes files and runs commands without asking, and Claude Code and Codex do too. Deleting a lot, sending, publishing and anything outside the folder is still asked about">
+    <Section guard title="Folders Jini may work in by itself" about="In here it changes files and runs commands without asking, and Claude Code and Codex do too. Deleting a lot, sending, publishing and anything outside the folder is still asked about">
       {!!r.data?.length && (
         <Rows items={r.data} id={(x) => x}>
           {(x) => (
@@ -190,7 +190,7 @@ function Allowed() {
   const r = useRpc(() => client.call<Rule[]>("permissions.rules"), [], ["changed:settings"]);
   const rules = (r.data ?? []).filter((x) => x.effect === "allow");
   return (
-    <Section title="Always allowed" about="What you answered with “Always allow”. Paying, passwords and security are asked about every time" flush>
+    <Section guard title="Always allowed" about="What you answered with “Always allow”. Paying, passwords and security are asked about every time" flush>
       {rules.length ? (
         <Rows items={rules} id={(x) => x.id}>
           {(x) => (
@@ -259,6 +259,7 @@ function Speaks() {
   const options = [...(cloud?.voice && !voices.some((x) => x.id === cloud.voice) ? [{ value: cloud.voice, label: "The usual voice" }] : []), ...voices.map((x) => ({ value: x.id, label: x.about ? `${x.name}, ${x.about}` : x.name }))];
   return (
     <Section
+      guard
       title="Voice"
       about={now ? `Talk with Jini, or dictate. What you say goes to ${service?.name}, which turns it into text and speaks the answers` : "Talk with Jini, or dictate. It is recognised on this PC, and no sound is sent anywhere"}
       actions={s.state === "ready" ? !changing && <Button label="Change" size="sm" onClick={() => setChanging(true)} /> : s.state !== "getting" ? <Button label="Set up" size="sm" onClick={() => voice.askSetup("aloud")} /> : undefined}
@@ -325,7 +326,7 @@ function ScreenControl() {
   const on = f.enabled !== false;
   const set = (p: Record<string, unknown>) => act(() => client.call("freefall.set", { enabled: on, ...p }, 60000)).then(r.reload);
   return (
-    <Section title="Your apps" about="Jini reads your apps as text, then clicks and types in them. While it uses the mouse or keyboard, press any key or click to take over" actions={<Dot tone={tone}>{word}</Dot>}>
+    <Section guard title="Your apps" about="Jini reads your apps as text, then clicks and types in them. While it uses the mouse or keyboard, press any key or click to take over" actions={<Dot tone={tone}>{word}</Dot>}>
       <div className="stack">
         <Switch label="Let Jini see and use your apps" value={on} changeAction={async (v) => void (await set({ enabled: v }))} />
         {on && (

@@ -14,7 +14,10 @@ import { toggleFullscreen } from "./fullscreen";
 import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
 import * as chats from "./chat";
 import { Now } from "./components/Now";
-import { go, here, usePlace } from "./nav";
+import { VoiceBar } from "./components/Voice";
+import { listen as pilot } from "./pilot";
+import { useVoice } from "./voice";
+import { go, usePlace } from "./nav";
 import { notify } from "./notify";
 import { Activity } from "./screens/Activity";
 import { Advanced } from "./screens/Advanced";
@@ -95,8 +98,8 @@ function useNews() {
     } else if (e.type === "extension.changed") void remoteExtensions.refresh();
     // Called by its name: the conversation is in the chat.
     else if (e.type === "voice.woke") {
-      // In the workshop and on the globe one goes on pointing while talking.
-      if (!["workshop", "globe"].includes(here()) || !e.ready) go("home");
+      // One goes on where one is: what is said may be about this very screen. Only setting the voice up belongs to the chat.
+      if (!e.ready) go("home");
     }
     // What Jini builds, and the terminal it opens, come to the front.
     else if (e.type === "workshop.show") (want(e as unknown as Show), go("workshop"));
@@ -146,6 +149,8 @@ export function App() {
       /* only a convenience */
     }
   }, [slim]);
+  const v = useVoice();
+  useEffect(pilot, []);
   useCoreLink();
   useStay(online);
   useNews();
@@ -198,6 +203,7 @@ export function App() {
           <Cards />
         </ErrorBoundary>
       </main>
+      {!["home", "workshop", "globe"].includes(at) && v.state !== "off" && v.mode === "talk" && <div className="voice-float"><VoiceBar /></div>}
       {slim && <Now tab />}
       <Palette isOpen={find} onOpenChange={setFind} />
       {/* In the chat the question stands above the message box. Everywhere else it comes as a card in the corner. */}

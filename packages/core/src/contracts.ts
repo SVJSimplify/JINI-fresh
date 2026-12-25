@@ -217,6 +217,7 @@ export type JiniEvent =
   /** Something that is kept has changed. `topics` says what, so only the screens that show it look again. */
   | { type: 'changed'; topics: string[] }
   /** Jini opens one of its own screens for the user. */
+  | ({ type: 'ui.ask'; id: string } & import('./pilot.js').Asked)
   | { type: 'ui.go'; place: string; /** Asked for by the user, who may be in another window. */ front?: boolean }
   | { type: 'undo.changed' }
   | { type: 'browser.status'; connected: boolean; tabs: { id: number; url: string; title: string; owned?: boolean }[] }
