@@ -1381,3 +1381,5 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 
 /* The camera's picture needs its corner. */
 .shop-watched .shop-foot { grid-template-columns: minmax(0, 1fr) minmax(280px, 540px) minmax(224px, 1fr); }
+
+.tool-chat { display: inline-flex; width: auto; padding: 0 10px; gap: 7px; color: var(--color-text-secondary); font: inherit; font-size: 13px; }

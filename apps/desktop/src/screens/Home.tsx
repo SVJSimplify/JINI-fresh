@@ -5,7 +5,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Markdown } from "@astryxdesign/core/Markdown";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
-import { ArrowDown, ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ListChecks, Mic, Minus, Paperclip, PanelRight, Pencil, Plus, RotateCcw, Slash, Sparkles, Square, Trash2, Volume2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, AudioLines, Check, ChevronDown, ChevronRight, Copy, Ellipsis, ListChecks, Mic, Minus, Paperclip, PanelRight, Pencil, Plus, RotateCcw, Slash, Sparkles, Square, Trash2, Volume2, X, MessageSquare, Orbit } from "lucide-react";
 import { client, type PermissionRequest } from "../api";
 import * as chats from "../chat";
 import type { Chat, Line, Live, Mode, Todo } from "../chat";
@@ -84,7 +84,17 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   const watched = useMission(jobs, current, talking);
   const mission = !fresh && !asChat ? watched : undefined;
   const side = can && !shut && !empty && !mission;
-  const hud = !fresh && (!!mission || empty || (talking && !asChat));
+  // The main chat never ends, so after a while without a word the ring is back, with the chat one press away.
+  const [view, setView] = useState<"" | "ring" | "chat">("");
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const said = chat.lines.at(-1)?.at ?? 0;
+  useEffect(() => setView(""), [current, chat.lines.length]);
+  const calm = session?.kind === "main" && !live && !empty && chat.loaded && (view === "ring" || (view === "" && Date.now() - said > 20 * 60_000));
+  const hud = !fresh && (!!mission || empty || calm || (talking && !asChat));
   // Once it is over, the next thing said belongs to the chat again.
   const asks = chat.lines.filter((l) => l.role === "you").length;
   const over = !!mission && !isOpen(mission);
@@ -116,6 +126,16 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
           </>
         )}
         <span className="grow" />
+        {calm && !talking && !mission && (
+          <button className="tool tool-chat" onClick={() => setView("chat")}>
+            <MessageSquare size={16} aria-hidden /> Show the chat
+          </button>
+        )}
+        {session?.kind === "main" && !empty && !hud && !fresh && (
+          <button className="tool" onClick={() => setView("ring")} title="Back to the ring" aria-label="Back to the ring">
+            <Orbit size={17} />
+          </button>
+        )}
         {can && !empty && !mission && (
           <button className={`tool tool-side${side ? " on" : ""}`} onClick={flip} aria-pressed={side} title={side ? "Hide what is going on" : "Show what is going on"} aria-label="What is going on">
             <PanelRight size={17} />
@@ -128,7 +148,7 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
             {mission.answer && <Words text={mission.answer} />}
           </Mission>
         ) : hud ? (
-          <Hud key="hud" chat={chat} typing={box.open || boxed} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => setAsChat(true)} />
+          <Hud key="hud" chat={chat} typing={box.open || boxed} onType={box.show} onTalk={() => window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }))} onChat={empty ? undefined : () => (setAsChat(true), setView("chat"))} />
         ) : empty ? (
           <motion.div key="hero" className="hero" exit={{ opacity: 0, y: -16 }} transition={{ duration: t(0.44), ease }}>
             <Hero mood={mood} hasModel={hasModel} puff={puff} />
