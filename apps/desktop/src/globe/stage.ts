@@ -398,7 +398,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.ball.geometry = new SphereGeometry(1, LEVELS[l].round, LEVELS[l].round / 2);
     this.resize(this.box.w, this.box.h, this.box.right);
     this.streets.coarser = l === "low" ? 1 : 0;
-    this.streets.fine = l === "high" ? 1024 : 512;
+    // Twice as fine only where the screen can show it. It costs four times the memory.
+    this.streets.fine = l === "high" && this.gl.getPixelRatio() > 1.4 ? 1024 : 512;
     this.pictures.coarser = l === "low" ? 1 : 0;
     this.pictures.kept = l === "low" ? 40 : l === "medium" ? 80 : 140;
     if (this.style !== "holo") {
@@ -1025,6 +1026,9 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
       if (now - this.photosAt > 160) (this.photosAt = now), this.pictures.look(this.flight && this.flight.t < 0.6 ? this.flight.to : v, this.box.w, this.box.h, this.lean);
       if (this.pictures.step()) this.wake(140);
     }
+    // Far away again for a while: the pieces of the ground are let go.
+    if (now - this.streetsAt > 20_000 && this.streetsAt) (this.streetsAt = 0), this.streets.clear();
+    if (now - this.photosAt > 20_000 && this.photosAt) (this.photosAt = 0), this.pictures.clear();
     if (this.skyAt) this.sky!.step(Date.now());
     else if (v.km < STREETS_KM) {
       if (now - this.streetsAt > 160) (this.streetsAt = now), this.streets.look(this.flight && this.flight.t < 0.6 ? this.flight.to : v, this.box.w, this.box.h, this.lean);

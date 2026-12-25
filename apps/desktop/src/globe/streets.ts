@@ -296,9 +296,10 @@ void main(){ vec3 m = texture2D(uMap, vUv).rgb; float far = uIn * (1. - smoothst
     return !!this.want[0] && this.tiles.get(this.want[0])?.state === "here";
   }
   private tidy(): void {
-    if (this.tiles.size <= KEPT) return;
+    const kept = this.px > 512 ? Math.round(KEPT / 2) : KEPT;
+    if (this.tiles.size <= kept) return;
     const set = new Set(this.want);
-    for (const t of [...this.tiles.values()].filter((t) => !set.has(t.key) && t.state !== "asked").sort((a, b) => a.used - b.used).slice(0, this.tiles.size - KEPT)) this.lose(t);
+    for (const t of [...this.tiles.values()].filter((t) => !set.has(t.key) && t.state !== "asked").sort((a, b) => a.used - b.used).slice(0, this.tiles.size - kept)) this.lose(t);
   }
   private lose(t: Tile): void {
     this.tiles.delete(t.key);
