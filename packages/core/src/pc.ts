@@ -54,7 +54,7 @@ try { "Brightness: $((Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorB
 Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { "Drive $($_.DeviceID) $([math]::Round($_.FreeSpace/1GB)) GB free of $([math]::Round($_.Size/1GB))" }
 $n=Get-NetConnectionProfile -ErrorAction SilentlyContinue | Select-Object -First 1; if ($n) { "Network: $($n.Name)" } else { 'Network: not connected' }`;
 
-export function pcTools(d: { broker: Pick<PermissionBroker, 'request'>; run?: RunPs; platform?: NodeJS.Platform }): ToolDef[] {
+export function pcTools(d: { broker: Pick<PermissionBroker, 'request'>; /** Presses the button of what plays, and tells what it was. Undefined: nobody knows of anything that plays. */ player?: (what: keyof typeof MEDIA) => Promise<string | undefined>; run?: RunPs; platform?: NodeJS.Platform }): ToolDef[] {
   const ps = d.run ?? runPs;
   const windows = (d.platform ?? process.platform) === 'win32';
   const only = () => notPossible('This only works on Windows.');
@@ -97,6 +97,8 @@ $m=Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | 
             return ok('Locked the PC.');
           }
           if (what === 'status') return ok(await ps(SOUND + STATUS, '', ctx.signal));
+          const did = await d.player?.(what);
+          if (did) return ok(did);
           await ps(PRESS(MEDIA[what]), '', ctx.signal);
           return ok(`Pressed ${what.replace('_', ' or ')}. This only sends the key, so I did not see whether something was playing.`);
         } catch (e) {

@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from freefall_control.control import Control
 from freefall_control.inputs import parse_keys
+from freefall_control.media import changed
 from freefall_control.reader import Item, Problem, tidy
 from freefall_control.win32 import Win, match
 
@@ -88,6 +89,18 @@ class Text(unittest.TestCase):
             with self.assertRaises(Problem) as e:
                 c._plan(bad, items())
             self.assertIn("Nothing was done", str(e.exception))
+
+
+class Media(unittest.TestCase):
+    def test_only_news_is_told(self):
+        a = dict(app="x", title="Song", state="playing", at=10.0, speed=1.0, art="")
+        self.assertFalse(changed([a], [a | dict(at=15.2)], 5))  # it simply went on
+        self.assertTrue(changed([a], [a | dict(at=80.0)], 5))  # somebody jumped
+        self.assertTrue(changed([a], [a | dict(state="paused", at=15.0)], 5))
+        self.assertTrue(changed([a], [a | dict(art="data:x", at=15.0)], 5))  # the picture came later
+        self.assertTrue(changed([a], [], 1))
+        p = a | dict(state="paused")
+        self.assertFalse(changed([p], [p], 600))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import { useGlobe, type Doing as Going } from "../globe/useGlobe";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { change, t, type Look } from "../look";
 import { go } from "../nav";
+import { listen, quiet, useRadio } from "../radio";
 import * as voice from "../voice";
 import { stepWords } from "../words";
 import type { Doing } from "../workshop/gestures";
@@ -168,11 +169,9 @@ function Switch({ label, on, d, onClick }: { label: string; on: boolean; d?: Goi
 function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onFollow: (id?: string) => void; onClose: () => void }) {
   const [picture, setPicture] = useState<string>();
   const [wrong, setWrong] = useState("");
-  const [play, setPlay] = useState(false);
   useEffect(() => {
     setPicture(undefined);
     setWrong("");
-    setPlay(false);
     if (!m.picture) return;
     let live = true;
     const get = () => void client.call<string>("globe.picture", { url: m.picture }, 20_000).then((p) => live && setPicture(p), (e: Error) => live && setWrong(e.message));
@@ -185,6 +184,8 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
       window.clearInterval(again);
     };
   }, [m.id]);
+  const radio = useRadio();
+  const play = radio?.id === m.id;
   const moves = /^[fos]:/.test(m.id);
   return (
     <motion.aside className="shop-part globe-point" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -6 }} transition={{ duration: t(0.3), ease }}>
@@ -193,13 +194,13 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
       {m.picture && (picture ? <img src={picture} alt={`What the camera at ${m.name} sees`} /> : <span className="globe-wait">{wrong || "Getting the picture"}</span>)}
       {(m.sound || m.link || moves) && (
         <div>
-          {m.sound && <button className="shop-btn" onClick={() => setPlay(!play)}>{play ? <VolumeX size={15} aria-hidden /> : <Volume2 size={15} aria-hidden />} {play ? "Stop" : "Listen"}</button>}
+          {m.sound && <button className="shop-btn" onClick={() => (play ? quiet() : listen({ id: m.id, name: m.name, url: m.sound! }))}>{play ? <VolumeX size={15} aria-hidden /> : <Volume2 size={15} aria-hidden />} {play ? "Stop" : "Listen"}</button>}
           {moves && <button className="shop-btn" aria-pressed={follow === m.id} onClick={() => onFollow(follow === m.id ? undefined : m.id)}>{follow === m.id ? "Let go" : "Follow"}</button>}
           {m.link && <button className="shop-btn" onClick={() => void client.call("link.open", { url: m.link })}><ExternalLink size={14} aria-hidden /> Read more</button>}
           <button className="shop-btn shop-icon" onClick={onClose} aria-label="Close"><X size={15} /></button>
         </div>
       )}
-      {play && m.sound && <audio src={m.sound} autoPlay onError={() => (setPlay(false), setWrong("This station does not answer right now"))} />}
+      {play && radio?.state === "failed" && <p>This station does not answer right now</p>}
       {!m.picture && wrong && <p>{wrong}</p>}
     </motion.aside>
   );

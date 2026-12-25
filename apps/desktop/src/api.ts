@@ -100,6 +100,8 @@ export type RpcMethod =
   | "workshop.keep"
   | "globe.data"
   | "app.stay"
+  | "active.list"
+  | "active.do"
   | "globe.mine"
   | "globe.forget"
   | "globe.point"

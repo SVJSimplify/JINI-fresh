@@ -1,3 +1,4 @@
+import type { ActiveDo } from './active.js';
 import type { CardAct } from './cards.js';
 import { CITIES } from './globe-cities.js';
 import { LAYERS, type LayerId } from './globe-layers.js';
@@ -118,7 +119,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
     // What stands in a terminal of the PC stays on the PC.
-    if (!e.type.startsWith('shell') && e.type !== 'cards.changed' && e.type !== 'globe.changed') pairing?.broadcast({ event: e });
+    if (!e.type.startsWith('shell') && e.type !== 'cards.changed' && e.type !== 'globe.changed' && e.type !== 'active.changed') pairing?.broadcast({ event: e });
   });
 
   const bridgePort = (): number => {
@@ -558,6 +559,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'page.live': (p) => jini.cards.live(jini.currentSession().id, need(p.url, 'url')),
     // The globe. A layer is fetched only when the window asks for it.
     'globe.state': () => ({ state: jini.globe.state, home: jini.globe.home(), layers: Object.entries(LAYERS).map(([id, l]) => ({ id, label: l.label, keep: l.keep })), ships: maskKey(jini.store.getSetting<string>('globe.aisKey') ?? ''), towns: CITIES.map((c) => ({ name: c.name, lat: c.lat, lon: c.lon })) }),
+    'active.list': () => jini.active.items(),
+    'active.do': (p) => jini.active.act(need(p.id, 'id'), need(p.do, 'do') as ActiveDo, typeof p.to === 'number' ? p.to : undefined).then(() => true),
     'app.stay': (p) => {
       if (p.mode === 'auto' || p.mode === 'always' || p.mode === 'never') jini.store.setSetting('app.stay', p.mode);
       return jini.stay();

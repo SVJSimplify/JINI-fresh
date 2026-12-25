@@ -147,7 +147,7 @@ export const pageTitle = (t: string) =>
     .replace(/^\(\d+\)\s*/, '')
     .trim();
 /** Shown while a page is still on its way. */
-const NOT_YET = /^(new tab|untitled|about:blank|loading\W*|https?:\/\/.*|[\w-]+(\.[\w-]+)+(\/\S*)?)$/i;
+export const NOT_YET = /^(new tab|untitled|about:blank|loading\W*|https?:\/\/.*|[\w-]+(\.[\w-]+)+(\/\S*)?)$/i;
 
 export class PageCheck {
   constructor(

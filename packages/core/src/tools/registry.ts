@@ -64,6 +64,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, signal: AbortSignal, asking?:
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDef>();
 
+  /** Told of every call that is over, whoever made it. */
+  after?: (name: string, args: unknown, o: ToolOutcome) => void;
+
   constructor(
     private readonly broker: Broker,
     private readonly outputs?: ToolOutputStore
@@ -120,6 +123,7 @@ export class ToolRegistry {
       const keepWhole = !this.outputs || name === 'result_query';
       const out = { ...o, data: keepWhole ? clip(o.data) : this.outputs!.offload(name, o.data) };
       hooks.onFinish?.(out, ctx.callId);
+      this.after?.(name, raw, out);
       return out;
     };
 

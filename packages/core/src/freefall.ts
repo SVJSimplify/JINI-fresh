@@ -26,7 +26,7 @@ export function defaultFreefallExe(env: NodeJS.ProcessEnv = process.env): string
 /** Something the helper explains in plain words, as opposed to a crash. */
 export class AppProblem extends Error {}
 
-type Reply = { id?: number; ready?: boolean; ok?: boolean; kind?: string; error?: string; result?: unknown };
+type Reply = { event?: string; id?: number; ready?: boolean; ok?: boolean; kind?: string; error?: string; result?: unknown };
 type Waiting = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
 const STOP_GRACE_MS = 3000;
@@ -38,6 +38,8 @@ export interface FreefallOptions {
   args?: string[];
   platform?: NodeJS.Platform;
   onStatus?: (s: FreefallStatus) => void;
+  /** Something the helper says without being asked: what plays has changed. */
+  onEvent?: (e: { event: string; playing?: unknown[] }) => void;
   startTimeoutMs?: number;
   restartDelayMs?: number;
 }
@@ -96,6 +98,7 @@ export class FreefallBridge {
           if (this.child === child) resolve(this.set({ state: 'ready' }));
           return;
         }
+        if (m.event) return void (this.child === child && this.opts.onEvent?.(m as { event: string; playing?: unknown[] }));
         const w = this.waiting.get(m.id ?? -1);
         if (!w) return;
         this.waiting.delete(m.id!);
@@ -139,7 +142,7 @@ export class FreefallBridge {
   }
 
   /** One request. Cancelling tells the helper to let go at once, and ends it if it does not. */
-  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'idle' | 'dictate' | 'window' | 'pointer', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
+  async call<T>(op: 'windows' | 'look' | 'check' | 'act' | 'camera' | 'photo' | 'media' | 'media_watch' | 'media_do' | 'idle' | 'dictate' | 'window' | 'pointer', params: Record<string, unknown> = {}, signal?: AbortSignal, timeoutMs = 30000): Promise<T> {
     if (signal?.aborted) throw new Error('cancelled');
     if (this.status.state !== 'ready') await this.start();
     const child = this.child;

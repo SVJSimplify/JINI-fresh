@@ -13,6 +13,7 @@ import { ADVANCED, ALL, go, LOOK_BACK, SETTINGS, usePlace, YOURS, type Place } f
 import { LIVE_KEYS, shell } from "../shell";
 import { useUpdater } from "../update";
 import { useChatDialogs } from "./ChatDialogs";
+import { Now } from "./Now";
 import { Dot, ease } from "./Page";
 import { t, useLook } from "../look";
 
@@ -166,6 +167,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           )}
         </AnimatePresence>
       </div>
+      <Now />
       <AnimatePresence initial={false}>
         {working && (
           <motion.button key="stop" className="side-stop" title="Stop everything (Ctrl .)" onClick={() => void act(() => client.call("stop.everything"), "Everything is stopped")} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: t(0.34), ease }}>

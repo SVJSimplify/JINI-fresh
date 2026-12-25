@@ -37,7 +37,7 @@ import { learn, learnAtOnce, recap, tidyFacts } from './learn.js';
 import { Attachments, type Attached } from './attach.js';
 import { groupOf, sentence, sift, type Group } from './worth.js';
 import { htmlToText, parseSearchResults, WebSearch, type SearchKeys } from './search.js';
-import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName } from './web.js';
+import { Browsers, LABEL, PageCheck, usualBrowser, videoIdsIn, type BrowserName, type OpenWindow } from './web.js';
 import { defaultFreefallExe, appTools, cameraTool, FreefallBridge, OLD_WINDOW_TOOLS, type FreefallOptions, type ScreenMode } from './freefall.js';
 import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import { generateText, type LanguageModel } from 'ai';
@@ -53,6 +53,7 @@ import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { newsOf, newsPage, noteVersion, type News } from './news.js';
 import { Cards, sayWeather, sky, weatherAt } from './cards.js';
+import { Active, type Player } from './active.js';
 import { Channels } from './channels.js';
 import { Globe } from './globe.js';
 import { Ships } from './globe-ships.js';
@@ -282,6 +283,7 @@ export class Jini extends EventEmitter {
   readonly sculptor: Sculptor;
   /** The world, live, and what Jini does with it for the user. */
   readonly globe: Globe;
+  readonly active: Active;
   readonly channels: Channels;
   private readonly ships = new Ships(() => this.store.getSetting<string>('globe.aisKey'));
   /** What the user has up to look at. */
@@ -418,7 +420,11 @@ export class Jini extends EventEmitter {
         if (!this.pointerOn()) this.tellPointer({ on: false });
         this.offerAppTools();
         this.emitEvent({ type: 'freefall.status', status });
-      }
+        // The one that knows what plays has just come, or gone.
+        if (status.state === 'ready') this.listenToMedia();
+        else if (status.state !== 'starting') this.active?.deaf();
+      },
+      onEvent: (e) => e.event === 'media' && this.active?.media((e.playing ?? []) as Player[])
     });
     this.memory = new MemoryGraph(this.store.db);
     this.memory.maintain();
@@ -618,7 +624,7 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(this.workshop.tools());
     this.tools.register(this.sculptor.tool());
     this.tools.register(eyesTool({ models: () => this.lookers(), desktop: this.desktop, broker: this.broker, where: (p) => this.pictureAt(p), trusted: (p) => this.trust.covers(p) }));
-    if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker }));
+    if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker, player: (what) => this.active.key(what) }));
     this.tools.register(this.undo.tool());
     this.tools.register(placeTool((id) => this.toPlace(id)));
     this.cards = new Cards({
@@ -676,6 +682,34 @@ export class Jini extends EventEmitter {
       changed: () => this.emitEvent({ type: 'changed', topics: ['chats'] })
     });
     this.tools.registerAll(this.channels.tools());
+    const front = (w: 'timer' | 'command' | 'browser' | 'helper', id: string) => {
+      if (w === 'browser') return void this.cards.quick('show your browser', AbortSignal.timeout(5000)).catch(() => undefined);
+      const c = w === 'command' ? this.terminal.list().find((x) => x.id === id) : undefined;
+      if (c) return void this.toPlace('terminal');
+      this.toPlace(w === 'timer' ? 'tasks' : 'agents');
+    };
+    this.active = new Active({
+      ready: () => this.freefall.getStatus().state === 'ready',
+      windows: () => this.freefall.call<OpenWindow[]>('windows', {}, undefined, 8000),
+      window: async (pid, act) => void (await this.freefall.call('window', { pid, do: act }, undefined, 9000)),
+      player: async (act, app, to) => (await this.freefall.call<{ did: boolean }>('media_do', { what: act, app, ...(to === undefined ? {} : { to }) }, undefined, 8000)).did,
+      timers: () => this.scheduler.list().flatMap((a) => (a.enabled && a.schedule.kind === 'once' ? [{ id: a.id, name: a.name, due: a.schedule.at, createdAt: a.createdAt ?? 0 }] : [])),
+      commands: () => this.terminal.running(),
+      browsing: () => this.own.pages().map((p) => ({ id: p.key, title: p.title, url: p.url })),
+      helpers: () => [...this.runs.running().map((x) => ({ id: x.id, name: x.name, task: x.task, startedAt: x.startedAt })), ...this.jobs.open().filter((j) => j.state === 'working').map((j) => ({ id: `job:${j.id}`, name: 'Jini', task: j.goal, startedAt: j.createdAt }))],
+      stop: (kind, id) => {
+        if (kind === 'timer') this.scheduler.cancel(id);
+        else if (kind === 'command') this.terminal.kill(id);
+        else if (kind === 'browser') void this.own.shut(id);
+        else if (id.startsWith('job:')) this.jobs.stop(id.slice(4));
+        else this.stopRun(id);
+      },
+      go: (kind, id) => (kind === 'helper' && id.startsWith('job:') ? void this.toPlace('visual') : front(kind, id)),
+      changed: (items) => this.emitEvent({ type: 'active.changed', items })
+    });
+    this.tools.register(this.active.tool());
+    this.tools.after = (name, args, o) => this.active.did(name, args, o);
+    if (this.ownsStore) this.active.start();
     this.mainChat();
     this.globe.run();
     this.tools.register(this.setup.tool());
@@ -1106,6 +1140,7 @@ export class Jini extends EventEmitter {
     this.speech.close();
     this.wake.rest();
     this.own.close();
+    this.active.close();
     this.globe.stop();
     this.ships.stop();
     this.freefall.stop();
@@ -1132,6 +1167,10 @@ export class Jini extends EventEmitter {
     this.emitEvent({ type: 'goal.updated', goal: structuredClone(goal) });
   }
 
+  private listenToMedia(): void {
+    void this.freefall.call('media_watch', { on: true }, undefined, 8000).catch(() => undefined);
+  }
+
   /** Opens one of Jini's own screens, when there is a window to open it in. */
   toPlace(id: string): boolean {
     if (!this.windowsOpen()) return false;
@@ -1147,6 +1186,8 @@ export class Jini extends EventEmitter {
       const says = this.shopTalk.quick(clean);
       const session = () => (opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession());
       if (says) return this.say(session(), clean, says);
+      const song = await this.active.quick(clean);
+      if (song) return this.say(session(), clean, song);
       const channel = await this.channels.quick(clean, session());
       if (channel) return this.say(session(), clean, channel);
       const place = wantsPlace(clean);
@@ -1420,7 +1461,7 @@ export class Jini extends EventEmitter {
     ];
     const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
     const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}${has('card') ? this.cards.page() : ''}${has('globe') ? this.globe.page() : ''}`;
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}${has('card') ? this.cards.page() : ''}${has('globe') ? this.globe.page() : ''}${has('going_on') ? this.active.words() : ''}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

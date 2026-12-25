@@ -13,6 +13,7 @@ import { remoteExtensions, useRemoteExtensions } from "./ext";
 import { toggleFullscreen } from "./fullscreen";
 import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
 import * as chats from "./chat";
+import { Now } from "./components/Now";
 import { go, here, usePlace } from "./nav";
 import { notify } from "./notify";
 import { Activity } from "./screens/Activity";
@@ -197,6 +198,7 @@ export function App() {
           <Cards />
         </ErrorBoundary>
       </main>
+      {slim && <Now tab />}
       <Palette isOpen={find} onOpenChange={setFind} />
       {/* In the chat the question stands above the message box. Everywhere else it comes as a card in the corner. */}
       {at !== "home" && <Approval queue={queue} drop={drop} />}

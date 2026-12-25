@@ -36,6 +36,15 @@ def main() -> None:
     running: list = [None]
     dropped: set = set()
     upto = [0]
+    # What plays has its own thread, so a song can be paused while Jini is busy clicking somewhere.
+    media: list = [None]
+
+    def player():
+        if media[0] is None:
+            from .media import Watch
+
+            media[0] = Watch(lambda now: say(dict(event="media", playing=now)))
+        return media[0]
 
     def listen() -> None:
         for raw in sys.stdin.buffer:
@@ -54,6 +63,16 @@ def main() -> None:
                     control.stop.set()  # taken at once, also in the middle of a job
                     control.pointer.hide()
                 say(dict(id=req.get("id"), ok=True, result=dict(stopped=True)))
+            elif req.get("op") in ("media_watch", "media_do"):
+                rid, p = req.get("id"), req.get("params") or {}
+                try:
+                    if req["op"] == "media_do":
+                        player().do(**p, answer=lambda ok, rid=rid: say(dict(id=rid, ok=True, result=dict(did=ok))))
+                    else:
+                        player().start() if p.get("on") else player().stop()
+                        say(dict(id=rid, ok=True, result=dict(on=bool(p.get("on")))))
+                except Exception as e:
+                    say(dict(id=rid, ok=False, kind="problem", error=f"{type(e).__name__}: {e}"))
             else:
                 todo.put(req)
         control.stop.set()

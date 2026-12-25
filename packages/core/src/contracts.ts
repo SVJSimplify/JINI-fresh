@@ -1,5 +1,6 @@
 import type { SpeechStatus } from './speech/index.js';
 import type { Card } from './cards.js';
+import type { ActiveItem } from './active.js';
 import type { GlobeState } from './globe.js';
 import type { Show } from './workshop.js';
 import type { InstalledCapability } from './capabilities.js';
@@ -175,6 +176,8 @@ export type JiniEvent =
   /** A 3D model to show, and how. */
   | ({ type: 'workshop.show' } & Show)
   | { type: 'globe.changed'; state: GlobeState }
+  /** What plays, and what Jini started that is still there. */
+  | { type: 'active.changed'; items: ActiveItem[] }
   | { type: 'cards.changed'; cards: Card[]; /** The one that has just come up. */ fresh?: string }
   | { type: 'workshop.changed' }
   /** What a shared terminal printed. */
