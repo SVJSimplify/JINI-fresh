@@ -135,7 +135,15 @@ export class Globe {
     const k = `${key} ${by ? `${by.lat.toFixed(0)},${by.lon.toFixed(0)}` : ''}`;
     let f = this.found.get(k);
     if (!f) {
-      f = findPlace(this.d.get, name, by).then((h) => h ?? this.town(name), () => this.town(name));
+      f = findPlace(this.d.get, name, by).then(
+        (h) => h ?? this.town(name),
+        // Not answering is not the same as not knowing the place. This is not kept, so the next time it is asked again.
+        async () => {
+          const t = await this.town(name).catch(() => undefined);
+          if (t) return t;
+          throw new Error(`The place finder does not answer right now, so I could not look up ${name}. It is a free service and usually back in a few minutes.`);
+        }
+      );
       f.catch(() => this.found.delete(k));
       this.found.set(k, f);
       if (this.found.size > 200) this.found.delete(this.found.keys().next().value!);
@@ -291,7 +299,7 @@ export class Globe {
 
   async show(layers: LayerId[], names: string[] = [], add = false): Promise<string> {
     const lost: string[] = [];
-    const places: Place[] = (await Promise.all(names.slice(0, 6).map(async (n) => (await this.place(n).catch(() => undefined)) ?? (lost.push(n), undefined)))).filter((p): p is Hit => !!p);
+    const places: Place[] = (await Promise.all(names.slice(0, 6).map(async (n) => (await this.place(n).catch((e: unknown) => ((down = e), undefined))) ?? (lost.push(n), undefined)))).filter((p): p is Hit => !!p);
     if (names.length && !places.length) return `I could not find ${list(lost)} on the map.`;
     const near = !places.length && layers.some((l) => LAYERS[l].needsPlace) && !this.seen.middle ? this.home() : undefined;
     const all = near ? [near] : places;
@@ -340,7 +348,9 @@ export class Globe {
   /** Finds places and puts a needle in each. The view goes there, as close as each one needs. */
   async find(names: string[], add = false): Promise<{ hits: Hit[]; lost: string[] }> {
     const lost: string[] = [];
+    let down: unknown;
     const hits = (await Promise.all(names.slice(0, 8).map(async (n) => (await this.place(n).catch(() => undefined)) ?? (lost.push(n), undefined)))).filter((h): h is Hit => !!h);
+    if (!hits.length && down) throw down;
     if (hits.length) this.pin(hits, add);
     return { hits, lost };
   }

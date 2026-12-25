@@ -5,6 +5,7 @@ import { Globe, mendGlobe, type GlobeState } from '../src/globe.js';
 type P = Record<string, unknown>;
 const f = (lat: number, lon: number, properties: P) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties });
 const ALL = {
+  'airport hyderabad': [f(17.439, 78.505, { name: 'Airport Liner', osm_key: 'highway', osm_value: 'residential', type: 'street', city: 'Hyderabad', country: 'India' })],
   'hyderabad railway station': [f(25.38, 68.37, { name: 'Hyderabad Railway Station', osm_key: 'landuse', osm_value: 'industrial', type: 'other', state: 'Sindh', country: 'Pakistan' })],
   'charminar hyderabad old city': [f(17.9047, 77.5307, { name: 'Hyderabad Road', osm_key: 'highway', osm_value: 'residential', type: 'street', district: 'Old City', city: 'Bidar', state: 'Karnataka', country: 'India' })],
   'golkonda grand bazaar': [f(17.4, 78.4, { name: 'Grand Bazaar', osm_key: 'shop', osm_value: 'mall', type: 'house', district: 'Golkonda', city: 'Hyderabad', country: 'India' })],
@@ -59,6 +60,7 @@ describe('finding a place', () => {
     const by = { lat: 17.385, lon: 78.4867 };
     expect(await findPlace(get, 'Hyderabad railway station', by)).toMatchObject({ name: 'Hyderabad Deccan', what: 'station', sure: true });
     expect(await findPlace(get, 'Hyderabad airport', by)).toMatchObject({ name: 'Rajiv Gandhi International Airport', sure: true });
+    expect(await findPlace(get, 'airport in Hyderabad', by)).toMatchObject({ name: 'Rajiv Gandhi International Airport' });
     expect(await findPlace(get, 'the railway station in Hyderabad', by)).toMatchObject({ name: 'Hyderabad Deccan' });
     expect(await findPlace(get, 'Hyderabad railway station', { lat: 25.4, lon: 68.3 })).toMatchObject({ lat: 25.38 });
   });
@@ -130,6 +132,9 @@ describe('the globe and places', () => {
   it('still knows towns when the first service is down', async () => {
     deaf = true;
     expect(await g.quick('show me Solapur on the map')).toBe('Solapur, Maharashtra, India.');
+    await expect(g.find(['Golconda Fort'])).rejects.toThrow('does not answer right now');
+    deaf = false;
+    expect((await g.find(['Charminar'])).hits[0]).toMatchObject({ name: 'Charminar' });
   });
   it('by voice', async () => {
     expect(await g.quick('where is Charminar on the map?')).toContain('Hyderabad, Telangana');

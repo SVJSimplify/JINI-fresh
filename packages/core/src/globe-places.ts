@@ -122,9 +122,15 @@ function inside(all: Feature[], query: string): Feature | undefined {
 }
 
 const PHOTON = 'https://photon.komoot.io';
+/** When it did not answer a moment ago, nobody waits long for it again. */
+const silent = new WeakMap<Get, number>();
 async function ask(get: Get, path: string, p: Record<string, string | number>): Promise<Feature[]> {
   const q = new URLSearchParams(Object.fromEntries(Object.entries(p).map(([k, v]) => [k, String(v)])));
-  const r = await json<{ features?: Feature[] }>(get, `${PHOTON}/${path}?${q}`, AbortSignal.timeout(7000));
+  const r = await json<{ features?: Feature[] }>(get, `${PHOTON}/${path}?${q}`, AbortSignal.timeout(Date.now() < (silent.get(get) ?? 0) ? 2500 : 6000)).catch((e: unknown) => {
+    silent.set(get, Date.now() + 60_000);
+    throw e;
+  });
+  silent.delete(get);
   return (r.features ?? []).filter((f) => f?.geometry && f.properties);
 }
 
@@ -148,10 +154,10 @@ async function oneOf(get: Get, q: string, by?: { lat: number; lon: number }): Pr
   const t = await findPlace(get, town, by);
   if (!t) return undefined;
   const near = (f: Feature) => apart(t, { lat: f.geometry!.coordinates![1]!, lon: f.geometry!.coordinates![0]! }) < 70;
-  const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], ...(by ? { lat: by.lat.toFixed(3), lon: by.lon.toFixed(3) } : {}) });
+  const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) });
   let its = all.filter((f) => near(f) && ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
   if (!its.length) its = await ask(get, 'reverse', { lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), radius: 60, limit: 20, lang: 'en', osm_tag: kind[1] });
-  const f = its.find((x) => bare(x.properties.name).startsWith(town)) ?? its.find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
+  const f = its.find((x) => bare(x.properties.name) === town) ?? its.find((x) => bare(x.properties.name).startsWith(`${town} `)) ?? its.find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
   const h = hitOf(f, q, its);
   return h && { ...h, sure: true };
 }
@@ -169,7 +175,7 @@ export async function findPlace(get: Get, said: string, by?: { lat: number; lon:
     const here = await ask(get, 'api/', { ...base, lat: by.lat.toFixed(3), lon: by.lon.toFixed(3) }).catch(() => []);
     const f = q.includes(',') ? inside(here, q) : lead(here, whole);
     const h = hitOf(f, q, here);
-    if (h && (h.small || !kindOfPlace(q) || (h.sure && apart(by, h) < 300))) return h;
+    if (h && (!kindOfPlace(q) || (h.sure && apart(by, h) < 300 && f!.properties.osm_key !== 'highway'))) return h;
   }
   const own = await oneOf(get, q, by).catch(() => undefined);
   if (own) return own;
