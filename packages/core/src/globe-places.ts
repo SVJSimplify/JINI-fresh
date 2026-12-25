@@ -152,13 +152,22 @@ export async function findPlace(get: Get, said: string, by?: { lat: number; lon:
   }
   const all = await ask(get, 'api/', base);
   const head = bare(q.split(',')[0]);
-  const f = inside(all, q) ?? lead(all, head, true) ?? all[0];
+  const f = inside(all, q) ?? lead(all, head, true);
   if (f) return hitOf(f, q, all);
-  // Speech writes names down wrong at the end: "Charminar Hyderabad old city". The first words alone may do.
-  const words = q.replace(/,/g, ' ').split(/\s+/);
-  if (words.length < 3) return undefined;
-  const less = await ask(get, 'api/', { ...base, q: words.slice(0, -1).join(' ') });
-  return hitOf(lead(less, head, true) ?? less[0], q, less);
+  const words = bare(q.replace(/,/g, ' ')).split(' ');
+  const first = hitOf(all[0], q, all);
+  if (first && ` ${bare(first.label)} `.includes(` ${words[0]} `)) return first;
+  // One says more than the map knows, or speech writes the end down wrong: "Charminar Hyderabad old city" is no road in
+  // the old city of Bidar. What it leads with has to be there, so the first words are asked for alone.
+  for (let n = words.length - 1; n >= Math.max(1, words.length - 3); n--) {
+    const less = await ask(get, 'api/', { ...base, q: words.slice(0, n).join(' ') }).catch(() => []);
+    const hit = less.find((x) => `${words.join(' ')} `.startsWith(`${bare(x.properties.name) || '-'} `)) ?? (first ? undefined : less[0]);
+    const h = hitOf(hit, q, less);
+    // Something else said has to fit too: the city of Huế is not the "Hue Mountain Lodge".
+    const where = h && ` ${bare(h.label.slice(h.name.length))} `;
+    if (h) return { ...h, sure: h.sure && words.slice(1).some((w) => where!.includes(` ${w} `)) };
+  }
+  return first;
 }
 
 /** What stands at a spot. */

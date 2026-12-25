@@ -5,6 +5,8 @@ import { Globe, mendGlobe, type GlobeState } from '../src/globe.js';
 type P = Record<string, unknown>;
 const f = (lat: number, lon: number, properties: P) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties });
 const ALL = {
+  'charminar hyderabad old city': [f(17.9047, 77.5307, { name: 'Hyderabad Road', osm_key: 'highway', osm_value: 'residential', type: 'street', district: 'Old City', city: 'Bidar', state: 'Karnataka', country: 'India' })],
+  'golkonda grand bazaar': [f(17.4, 78.4, { name: 'Grand Bazaar', osm_key: 'shop', osm_value: 'mall', type: 'house', district: 'Golkonda', city: 'Hyderabad', country: 'India' })],
   charminar: [f(17.36158, 78.47466, { name: 'Charminar', osm_key: 'historic', osm_value: 'monument', type: 'house', district: 'Ghansi Bazaar', city: 'Hyderabad', state: 'Telangana', country: 'India', extent: [78.4745, 17.3617, 78.4748, 17.3614] }), f(25.6, 85.1, { name: 'Charminar Restaurant', osm_key: 'amenity', osm_value: 'restaurant', type: 'house', city: 'Patna', country: 'India' })],
   paris: [f(47.5, 19.04, { name: 'Paris Texas', osm_key: 'amenity', osm_value: 'pub', type: 'house', city: 'Budapest', country: 'Hungary', countrycode: 'HU' }), f(45.76, 4.83, { name: 'Paris', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Lyon', country: 'France', countrycode: 'FR' }), f(48.8566, 2.3522, { name: 'Paris', osm_key: 'place', osm_value: 'city', type: 'city', country: 'France', countrycode: 'FR', extent: [2.22, 48.9, 2.47, 48.81] }), f(33.66, -95.55, { name: 'Paris', osm_key: 'place', osm_value: 'town', type: 'city', state: 'Texas', country: 'United States', countrycode: 'US', extent: [-95.63, 33.74, -95.43, 33.61] })],
   hue: [f(30.5, -97.5, { name: 'Hutto', osm_key: 'place', osm_value: 'city', type: 'city', state: 'Texas', country: 'United States' }), f(10.77, 106.7, { name: 'Nguyen Hue Road', osm_key: 'highway', osm_value: 'pedestrian', type: 'street', city: 'Ho Chi Minh City', country: 'Vietnam' }), f(16.46, 107.59, { name: 'Huế', osm_key: 'place', osm_value: 'city', type: 'city', country: 'Vietnam' })],
@@ -41,6 +43,12 @@ describe('finding a place', () => {
     expect(await findPlace(get, 'Paris, France')).toMatchObject({ lat: 48.8566, what: 'town' });
     expect(await findPlace(get, 'Paris, Texas')).toMatchObject({ lat: 33.66, label: 'Paris, Texas, United States' });
     expect((await findPlace(get, 'Paris, France'))!.others).toContain('Paris, Texas, United States');
+  });
+  it('is not led astray by more words than the map knows', async () => {
+    expect(await findPlace(get, 'charminar hyderabad old city')).toMatchObject({ name: 'Charminar', lat: 17.36158, sure: true });
+    asked = [];
+    expect(await findPlace(get, 'golkonda grand bazaar')).toMatchObject({ name: 'Grand Bazaar' });
+    expect(asked).toHaveLength(1);
   });
   it('the exact name before a closer one that is only similar', async () => {
     expect(await findPlace(get, 'Hue', { lat: 30.2, lon: -97.7 })).toMatchObject({ name: 'Huế', country: 'Vietnam' });
