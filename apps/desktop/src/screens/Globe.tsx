@@ -29,7 +29,7 @@ const GROUPS: [string, string[]][] = [
   ["People and places", ["mine", "people", "news", "ships", "cameras", "radio"]]
 ];
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
-const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over"];
+const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "the way from Pune to Goa"];
 
 /** The world right now, drawn from numbers. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
@@ -89,7 +89,7 @@ export function GlobeScreen() {
       <header className="shop-head">
         <div>
           <h1>{state?.sky ? `The sky over ${state.sky.name}` : "Globe"}</h1>
-          <p>{state?.sky ? "Drag to look around. Stars, planets and what flies up there, where they are right now." : state?.layers.length ? <>{state.layers.map(label).join(", ")}{state.places.length > 0 && ` over ${state.places.map((p) => p.name).join(", ")}`}</> : "Nothing is loaded until you ask for it."}</p>
+          <p>{state?.sky ? "Drag to look around. Stars, planets and what flies up there, where they are right now." : state?.layers.length ? <>{state.layers.map(label).join(", ")}{state.places.length > 0 && ` over ${state.places.map((p) => p.name).join(", ")}`}</> : state?.pins.length ? <>{state.pins.slice(0, 5).map((p) => p.name).join(state.way ? " to " : ", ")}{state.pins.length > 5 && ` and ${state.pins.length - 5} more`}</> : "Nothing is loaded until you ask for it."}</p>
           {wrong.map(([id, d]) => <p key={id} className="globe-note">{label(id)}: {d!.wrong ?? d!.note}</p>)}
         </div>
         <div className="shop-acts">
@@ -101,6 +101,8 @@ export function GlobeScreen() {
           </button>
         </div>
       </header>
+
+      {(g.rest?.km ?? 9999) < 700 && !state?.sky && <p className="globe-credit">Map: OpenFreeMap, OpenMapTiles, © OpenStreetMap contributors</p>}
 
       <AnimatePresence>
         {at && at.layer !== "land" && <Point key="point" m={at} follow={state?.follow} onFollow={(id) => void client.call("globe.do", { what: "follow", name: id }).catch(() => undefined)} onClose={() => stage.current?.pin()} />}
@@ -136,7 +138,7 @@ export function GlobeScreen() {
                   {ids.map((id) => <Switch key={id} label={label(id)} on={!!state?.layers.includes(id)} d={doing[id]} onClick={() => void act(() => client.call("globe.toggle", { layer: id, on: !state?.layers.includes(id) }))} />)}
                 </section>
               ))}
-              {state && state.layers.length > 0 && <button className="globe-clear" onClick={() => void act(() => client.call("globe.do", { what: "clear" }))}>Clear the globe</button>}
+              {state && (state.layers.length > 0 || state.pins.length > 0) && <button className="globe-clear" onClick={() => void act(() => client.call("globe.do", { what: "clear" }))}>Clear the globe</button>}
               <Mine />
               <section>
                 <h2>How much it may ask of this PC</h2>

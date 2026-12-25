@@ -8,6 +8,8 @@ import type { GlobeStage, Layer, Mark, View } from "./stage";
 interface State {
   layers: string[];
   places: { name: string; lat: number; lon: number }[];
+  pins: Mark[];
+  way?: { path: [number, number][]; car: boolean };
   focus?: View;
   follow?: string;
   line?: [number, number][];
@@ -39,9 +41,9 @@ const guess = (): Level => {
   const [cores, memory] = [navigator.hardwareConcurrency || 4, (navigator as { deviceMemory?: number }).deviceMemory ?? 4];
   return cores <= 4 && memory <= 4 ? "low" : cores >= 12 && memory >= 8 ? "high" : "medium";
 };
-const FROM = { rough: () => import("world-atlas/countries-110m.json"), fine: () => import("world-atlas/countries-50m.json"), finest: () => import("world-atlas/countries-10m.json") };
+const FROM = { rough: () => import("world-atlas/countries-110m.json"), fine: () => import("world-atlas/countries-50m.json") };
 const maps: Partial<Record<keyof typeof FROM, Promise<import("./earth").Earth>>> = {};
-/** The coasts, in three grades. The finer ones come only when one is close enough to see the difference. */
+/** The coasts, in two grades. The finer one comes only when one is close enough to see the difference. */
 const world = (how: keyof typeof FROM) =>
   (maps[how] ??= Promise.all([import("./earth"), FROM[how]()]).then(([{ Earth }, w]) => new Earth((w as { default: unknown }).default)));
 
@@ -87,6 +89,10 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
             const how = s.wants();
             if (how) void world(how).then((fine) => live && s.dress(earth, fine, how)).catch(() => undefined);
           },
+          tile: async (z, x, y) => {
+            const b = await client.call<string | null>("globe.tile", { z, x, y }, 20_000);
+            return b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : null;
+          },
           onFlip: (way) => calls.current.onFlip?.(way),
           onSave: () => calls.current.onSave?.(),
           onSwap: () => calls.current.swap(),
@@ -122,6 +128,14 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
   const chosen = small ? "low" : look.globe === "auto" ? level : look.globe;
   useEffect(() => stage.current?.setLevel(chosen, small || look.globe === "auto"), [ready, chosen, look.globe, small]);
 
+  // Needles and the way between them.
+  const pins = state?.pins;
+  useEffect(() => {
+    if (ready) stage.current?.put("pins", pins?.length ? { items: pins, from: "" } : undefined);
+  }, [ready, pins]);
+  const way = state?.way;
+  useEffect(() => void (ready && stage.current?.route(way)), [ready, way, flame]);
+
   // Where to look. Only when it was asked for, so that a switch does not pull the view away.
   const went = useRef<{ at?: number; layers?: string }>({});
   useEffect(() => {
@@ -149,7 +163,7 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
     if (!ready || !online || !keeps) return;
     const s = stage.current!;
     const ids = on ? on.split(",") : [];
-    for (const id of s.shown()) if (!ids.includes(id)) s.put(id);
+    for (const id of s.shown()) if (id !== "pins" && !ids.includes(id)) s.put(id);
     setDoing((d) => Object.fromEntries(Object.entries(d).filter(([k]) => ids.includes(k))));
     let live = true;
     const timers = new Set<number>();

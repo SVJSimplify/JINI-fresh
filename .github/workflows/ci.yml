@@ -132,6 +132,18 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: node packages/core/test/windows/cards.mjs
+      - name: Places, streets and the way between them, from the real services
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 4
+        run: node packages/core/test/windows/places.mjs
+      - name: What plays, followed and paused, with the real Edge
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $env:JINI_FREEFALL_EXE = "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\resources\freefall\freefall-control.exe"
+          node packages/core/test/windows/playing.mjs
       - name: Fetch pinned cloudflared and verify checksum
         shell: pwsh
         env:

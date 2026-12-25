@@ -1328,6 +1328,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
   .globe-open .shop-foot { grid-template-columns: auto minmax(0, 1fr); padding-right: 364px; }
 }
 .globe-names { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.globe-credit { position: absolute; right: 24px; bottom: 6px; color: #8b8a84; font-size: 11px; line-height: 14px; pointer-events: none; }
 .globe-note { color: #f0cb7a !important; }
 .globe .shop-head > div:first-child { pointer-events: none; text-shadow: 0 1px 10px #000; }
 .globe-point { pointer-events: auto; max-width: 320px; padding: 13px 16px 14px; border: 1px solid var(--edge); border-left: 2px solid var(--flame); border-radius: 0 calc(14px * var(--round)) calc(14px * var(--round)) 0; background: var(--glass); }

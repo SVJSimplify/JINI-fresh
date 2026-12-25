@@ -18,7 +18,9 @@ export const NEWS: string[] = [
   'Say "brief me", tell Jini your trips and where your people live, or "tell me when the ISS is over my city", and it keeps an eye on it.',
   'Hands: they no longer mix each other up when they cross, your arms are seen too, and under "Choose more movements" there are eight more to switch on.',
   'Channels: one main chat for everything, and channels for what goes on, each with its purpose and folder. Say "make a channel for the website", then "tell #website to use the new logo" from anywhere. Your older chats are all still there, under Earlier chats.',
-  'Scheduled work: "brief me at 8 every morning" or "check that flight every hour". It catches up after your PC was asleep, answers in the chat you asked in, and goes on beside the clock when you close the window.'
+  'Scheduled work: "brief me at 8 every morning" or "check that flight every hour". It catches up after your PC was asleep, answers in the chat you asked in, and goes on beside the clock when you close the window.',
+  'What goes on now is in the side bar: the song that plays, with its picture and buttons, and every app, page, timer, command and helper Jini started, for as long as it is there. It follows Spotify, the browser and anything else that plays.',
+  'The Globe finds any place in the world, down to the building: say "where is Charminar", "find coffee near me", "route from home to the airport" or "how far is Goa". Close up there are streets, water and houses now.'
 ];
 
 interface Seen {

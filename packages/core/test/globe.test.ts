@@ -117,7 +117,7 @@ describe('the globe', () => {
     now += 9000;
     expect(await g.quick('what is that')).toBeUndefined();
     expect(await g.quick('closer')).toBe('Closer.');
-    expect(await g.quick('go to Goa')).toBe('Goa.');
+    expect(await g.quick('go to Goa')).toBe('Goa, India.');
     expect(await g.quick('hide the flights')).toBe('Flights are off.');
     expect(await g.quick('go to the terminal')).toBeUndefined();
   });

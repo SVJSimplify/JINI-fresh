@@ -1,10 +1,14 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, DynamicDrawUsage, GreaterDepth, Group, InstancedBufferAttribute, InstancedBufferGeometry, LessEqualDepth, LinearFilter, LineSegments, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, SphereGeometry, TextureLoader, Vector3, WebGLRenderer } from "three";
 import { eciToGeodetic, gstime, json2satrec, propagate, type OMMJsonObject, type SatRec } from "satellite.js";
 import type { Hands3D } from "../workshop/gestures";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { arc, dot, heading, KM, place, spot, sun, type Earth, type V3 } from "./earth";
 import { LEVELS, type Level } from "./levels";
 import { Names, type Name } from "./names";
 import { Sky } from "./sky";
+import { Streets, STREETS_KM, type GetTile } from "./streets";
 
 /** One thing on the globe, as the core sends it (globe-layers.ts there). */
 export interface Mark {
@@ -47,6 +51,8 @@ interface Tells {
   onFlip(way: 1 | -1): void;
   onSave(): void;
   onSwap(): void;
+  /** One piece of the street map. Asked for only from close by. */
+  tile: GetTile;
   /** The PC needed it lighter. */
   onLevel(l: Level): void;
 }
@@ -59,7 +65,7 @@ interface Sat {
 const TAN = Math.tan((17.5 * Math.PI) / 180);
 const FAR = 15500;
 const MOST = 1500;
-const NEAR = 40;
+const NEAR = 0.7;
 const RAD = Math.PI / 180;
 const rgb = (h: string): Vector3 => new Vector3(...([1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as V3));
 const mix = (a: Vector3, b: Vector3, t: number): Vector3 => a.clone().lerp(b, t);
@@ -79,8 +85,11 @@ export class GlobeStage implements Hands3D {
   private readonly names: Names;
   private readonly u = {
     uFlame: { value: new Vector3(0.37, 0.89, 0.48) }, uGround: { value: new Vector3(0.07, 0.08, 0.08) }, uSun: { value: new Vector3(1, 0, 0) },
-    uNow: { value: 0 }, uPx: { value: 0.001 }, uMove: { value: 1 }, uLand: { value: null as CanvasTexture | null }, uKm: { value: 12000 }
+    uNow: { value: 0 }, uPx: { value: 0.001 }, uMove: { value: 1 }, uLand: { value: null as CanvasTexture | null }, uKm: { value: 12000 }, uLift: { value: 0.002 }, uMid: { value: new Vector3() }, uReach: { value: 1 }
   };
+  private readonly streets: Streets;
+  private streetsAt = 0;
+  private way?: Line2;
   private readonly ball: Mesh<SphereGeometry, ShaderMaterial>;
   private readonly halo: Mesh<PlaneGeometry, ShaderMaterial>;
   private readonly coasts = new Group();
@@ -181,7 +190,7 @@ void main(){
 void main(){ float r = length(vP); float o = max(r - 1., 0.); float a = .4 * exp(-o * 30.) + .13 * exp(-o * 6.5); a *= smoothstep(1.9, 1.3, r); float s = dot(normalize(vP), uSunAt.xy); a *= .55 + .45 * smoothstep(-.8, .9, s); gl_FragColor = vec4(uFlame * a + grain(), 1.); }`
       })
     );
-    const line = (alpha: number, behind = false) => new ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: behind ? GreaterDepth : LessEqualDepth, uniforms: { ...this.u, uA: { value: alpha } }, vertexShader: "void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position * 1.0012, 1.); }", fragmentShader: "uniform vec3 uFlame; uniform float uA; void main(){ gl_FragColor = vec4(mix(uFlame, vec3(1.), .12), uA); }" });
+    const line = (alpha: number, behind = false) => new ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: behind ? GreaterDepth : LessEqualDepth, uniforms: { ...this.u, uA: { value: alpha } }, vertexShader: "uniform float uLift; void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position * (1. + uLift * .6), 1.); }", fragmentShader: "uniform vec3 uFlame; uniform float uA; void main(){ gl_FragColor = vec4(mix(uFlame, vec3(1.), .12), uA); }" });
     this.inks = [line(0.85), line(0.32), line(0.1, true)];
     this.ways = new LineSegments(new BufferGeometry(), new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: this.u, vertexShader: "attribute vec2 how; varying vec2 vHow; void main(){ vHow = how; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }", fragmentShader: `uniform vec3 uFlame; varying vec2 vHow; ${TONES} void main(){ gl_FragColor = vec4(mix(toned(uFlame, vHow.y), vec3(1.), .2), vHow.x); }` }));
 
@@ -190,8 +199,8 @@ void main(){ float r = length(vP); float o = max(r - 1., 0.); float a = .4 * exp
     arrow.setAttribute("position", new BufferAttribute(new Float32Array([0, 1, 0, -0.72, -0.78, 0, 0, -0.42, 0, 0, 1, 0, 0, -0.42, 0, 0.72, -0.78, 0]), 3));
     this.arrows = new Mesh(arrow, new ShaderMaterial({
       transparent: true, depthWrite: false, side: 2, uniforms: this.u,
-      vertexShader: `attribute vec3 iP, iD; attribute vec4 iK; attribute vec2 iC; uniform float uNow, uPx, uMove; varying vec2 vC; varying float vS;
-void main(){ float a = iK.x * (uNow - iK.y) * uMove; vec3 p = iP * cos(a) + iD * sin(a); vec3 f = iD * cos(a) - iP * sin(a); vec3 r = cross(f, p); vec3 w = p * (1.0025 + iK.z);
+      vertexShader: `attribute vec3 iP, iD; attribute vec4 iK; attribute vec2 iC; uniform float uNow, uPx, uMove, uLift; varying vec2 vC; varying float vS;
+void main(){ float a = iK.x * (uNow - iK.y) * uMove; vec3 p = iP * cos(a) + iD * sin(a); vec3 f = iD * cos(a) - iP * sin(a); vec3 r = cross(f, p); vec3 w = p * (1. + uLift + iK.z);
   float s = iK.w * uPx * distance(cameraPosition, w); vC = iC; vS = position.x; gl_Position = projectionMatrix * viewMatrix * vec4(w + (r * position.x + f * position.y) * s, 1.); }`,
       fragmentShader: `uniform vec3 uFlame; varying vec2 vC; varying float vS; ${TONES} void main(){ vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .28 + vC.y * .6); gl_FragColor = vec4(c * (vS < 0. ? 1. : .78), 1.); }`
     }));
@@ -199,20 +208,23 @@ void main(){ float a = iK.x * (uNow - iK.y) * uMove; vec3 p = iP * cos(a) + iD *
     quad.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     this.dots = new Mesh(quad, new ShaderMaterial({
       transparent: true, depthWrite: false, uniforms: this.u,
-      vertexShader: `attribute vec3 iP, iD; attribute vec4 iK; attribute vec2 iC; attribute float iKind; uniform float uNow, uPx, uMove; varying vec2 vQ; varying vec2 vC; varying float vKind; varying float vT;
-void main(){ float a = iK.x * (uNow - iK.y) * uMove; vec3 p = iP * cos(a) + iD * sin(a); vec3 w = p * (1.002 + iK.z); vec3 e = cameraPosition - w; float l = length(e); float s = iK.w * uPx * l; w += e / l * s * 1.2;
+      vertexShader: `attribute vec3 iP, iD; attribute vec4 iK; attribute vec2 iC; attribute float iKind; uniform float uNow, uPx, uMove, uLift; varying vec2 vQ; varying vec2 vC; varying float vKind; varying float vT;
+void main(){ float a = iK.x * (uNow - iK.y) * uMove; vec3 p = iP * cos(a) + iD * sin(a); vec3 w = p * (1. + uLift + iK.z); vec3 e = cameraPosition - w; float l = length(e); float s = iK.w * uPx * l; w += e / l * min(s * 1.2, l * .3);
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]); vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  vQ = position.xy; vC = iC; vKind = iKind; vT = fract(uNow * .38 + iP.x * 7. + iP.y * 3.) * step(.5, uMove); gl_Position = projectionMatrix * viewMatrix * vec4(w + (right * position.x + up * position.y) * s, 1.); }`,
+  vQ = position.xy; vC = iC; vKind = iKind; if (iKind > 2.5) w += up * s; vT = fract(uNow * .38 + iP.x * 7. + iP.y * 3.) * step(.5, uMove); gl_Position = projectionMatrix * viewMatrix * vec4(w + (right * position.x + up * position.y) * s, 1.); }`,
       fragmentShader: `uniform vec3 uFlame; varying vec2 vQ, vC; varying float vKind, vT; ${TONES}
 void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .12 + vC.y * .55); float a;
-  if (vKind > 1.5) { vec2 q = abs(vQ); a = smoothstep(.95, .75, q.x + q.y); }
+  if (vKind > 2.5) { float h = length(vQ - vec2(0., .42)); float t = smoothstep(.05, 0., abs(vQ.x) - (vQ.y + 1.) * .27) * step(vQ.y, .3); a = max(smoothstep(.5, .45, h), t * smoothstep(-1.02, -.96, vQ.y)); c = mix(vec3(.04, .07, .05), mix(uFlame, vec3(1.), .1 + vC.y * .5), smoothstep(.15, .2, h)); }
+  else if (vKind > 1.5) { vec2 q = abs(vQ); a = smoothstep(.95, .75, q.x + q.y); }
   else if (vKind > .5) { float r = mix(.22, .95, vT); a = max(smoothstep(.2, .13, d), smoothstep(.07, .0, abs(d - r)) * (1. - vT) + smoothstep(.95, .1, d) * .14); }
   else a = max(smoothstep(.46, .34, d), smoothstep(1., .2, d) * .24);
   if (a < .01) discard; gl_FragColor = vec4(c, a); }`
     }));
     for (const o of [this.arrows, this.dots, this.ways, this.halo]) o.frustumCulled = false;
-    [this.ball.renderOrder, this.halo.renderOrder, this.coasts.renderOrder, this.ways.renderOrder, this.dots.renderOrder, this.arrows.renderOrder] = [0, 1, 2, 4, 5, 6];
+    [this.ball.renderOrder, this.halo.renderOrder, this.ways.renderOrder, this.dots.renderOrder, this.arrows.renderOrder] = [0, 1, 4, 5, 6];
     this.scene.add(this.ball, this.halo, this.coasts, this.ways, this.dots, this.arrows);
+    this.streets = new Streets((z, x, y) => this.tells.tile(z, x, y), this.u, () => this.wake(120));
+    this.scene.add(this.streets.group);
     this.fill();
     this.mouse();
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -221,18 +233,17 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
 
   // ---------------------------------------------------------------- how it looks
 
-  dress(earth: Earth, fine?: Earth, how?: "fine" | "finest"): void {
+  dress(earth: Earth, fine?: Earth, how?: "fine"): void {
     this.earth = earth;
     if (how) this.had = how;
     this.fineOne = fine ?? this.fineOne;
     this.redress();
   }
   /** Whether finer coasts are worth their weight here. */
-  wants(): "fine" | "finest" | undefined {
-    if (this.level === "high" && this.view.km < 1500 && this.had !== "finest") return "finest";
+  wants(): "fine" | undefined {
     return !this.had && this.view.km < (this.level === "low" ? 2500 : 7000) ? "fine" : undefined;
   }
-  private had?: "fine" | "finest";
+  private had?: "fine";
   private redress(): void {
     const best = this.fineOne ?? this.earth;
     if (!best) return;
@@ -266,6 +277,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.ball.geometry.dispose();
     this.ball.geometry = new SphereGeometry(1, LEVELS[l].round, LEVELS[l].round / 2);
     this.resize(this.box.w, this.box.h, this.box.right);
+    this.streets.coarser = l === "low" ? 1 : 0;
+    this.streets.fine = l === "high" ? 1024 : 512;
     this.redress();
   }
   /** `right`: covered by something at the right edge, so the middle moves. */
@@ -295,6 +308,21 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.fill();
     // What was pressed on may be gone from it by now.
     if (this.hot && !this.skyAt && this.hot.layer !== "land" && !this.marks.some((x) => x.m.id === this.hot!.id)) (this.pinned = undefined), this.point(undefined);
+  }
+  /** The way between two places, wide enough to be followed with the eye. */
+  route(w?: { path: [number, number][]; car: boolean }): void {
+    if (this.way) (this.scene.remove(this.way), this.way.geometry.dispose(), this.way.material.dispose(), (this.way = undefined));
+    if (!w || w.path.length < 2) return this.wake(100);
+    const pts = w.car ? w.path.map(([a, b]) => spot(a, b)) : arc(spot(...w.path[0]!), spot(...w.path.at(-1)!), 0.1, 96);
+    const c = this.u.uFlame.value.clone().lerp(new Vector3(1, 1, 1), 0.45);
+    const m = new LineMaterial({ linewidth: 3.5, transparent: true, depthTest: !w.car, depthWrite: false });
+    m.color.setRGB(c.x, c.y, c.z);
+    m.toneMapped = false;
+    this.way = new Line2(new LineGeometry().setPositions(pts.flat()), m);
+    this.way.renderOrder = 4.5;
+    this.way.frustumCulled = false;
+    this.scene.add(this.way);
+    this.wake(300);
   }
   shown(): string[] {
     return [...this.layers.keys()];
@@ -368,7 +396,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     };
     const lit = (m: Mark) => (m.id === this.hot?.id || m.id === this.follow ? 1.45 : 1);
     give(this.arrows.geometry, flying, (m) => (m.layer === "ships" ? 5 : 9) * lit(m));
-    give(this.dots.geometry, standing, (m) => (m.layer === "satellites" ? (/^(ISS|Tiangong)$/.test(m.name) ? 7 : 3.6) : m.layer === "quakes" ? 10 + (m.size ?? 0.3) * 34 : 6 + (m.size ?? 0.4) * 11) * lit(m), (m) => (m.layer === "satellites" ? 2 : m.layer === "quakes" || m.layer === "storms" ? 1 : 0));
+    give(this.dots.geometry, standing, (m) => (m.layer === "satellites" ? (/^(ISS|Tiangong)$/.test(m.name) ? 7 : 3.6) : m.layer === "pin" ? 15 : m.layer === "quakes" ? 10 + (m.size ?? 0.3) * 34 : 6 + (m.size ?? 0.4) * 11) * lit(m), (m) => (m.layer === "pin" ? 3 : m.layer === "satellites" ? 2 : m.layer === "quakes" || m.layer === "storms" ? 1 : 0));
     this.trace();
     this.wake(60);
   }
@@ -405,7 +433,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
   /** Where a mark is this moment, with how high it stands. */
   private where(x: { m: Mark; p: V3; d: V3; turn: number; at: number }): V3 {
     const a = x.turn * (this.now() - x.at);
-    const r = 1.002 + (x.m.up ?? 0) / KM;
+    const r = 1 + this.u.uLift.value + (x.m.up ?? 0) / KM;
     const [c, s] = [Math.cos(a) * r, Math.sin(a) * r];
     return [x.p[0] * c + x.d[0] * s, x.p[1] * c + x.d[1] * s, x.p[2] * c + x.d[2] * s];
   }
@@ -545,7 +573,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     const m = this.find(x, y);
     const p = m ?? this.ground(x, y);
     if (!p) return false;
-    this.go({ lat: p.lat, lon: p.lon, km: Math.max(m ? 350 : 500, this.goal.km * 0.34) });
+    this.go({ lat: p.lat, lon: p.lon, km: Math.max(0.9, this.goal.km * 0.34) });
     return true;
   }
   hover(x: number, y: number, now = false): Mark | undefined {
@@ -779,7 +807,11 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     // The card lets satellites go on by themselves for ten seconds. Then they are worked out anew.
     if (this.sats.length && !this.skyAt && now - this.satsAt > 10_000) (this.satsAt = now), this.fill();
     if (this.skyAt) this.sky!.step(Date.now());
-    const at = `${v.lat.toFixed(v.km < 1500 ? 1 : 0)} ${v.lon.toFixed(v.km < 1500 ? 1 : 0)} ${Math.round(Math.log(v.km) * 6)}`;
+    else if (v.km < STREETS_KM) {
+      if (now - this.streetsAt > 160) (this.streetsAt = now), this.streets.look(this.flight && this.flight.t < 0.6 ? this.flight.to : v, this.box.w, this.box.h, this.lean);
+      if (this.streets.step()) this.wake(140);
+    }
+    const at = `${v.lat.toFixed(v.km < 60 ? 3 : v.km < 1500 ? 1 : 0)} ${v.lon.toFixed(v.km < 60 ? 3 : v.km < 1500 ? 1 : 0)} ${Math.round(Math.log(v.km) * 6)}`;
     if (at !== this.rested && !this.held && !this.flight && !this.turning && now - this.touched > 450) {
       this.rested = at;
       if (!this.pinned && !this.watching) this.point(this.rests && this.find(...this.rests));
@@ -796,13 +828,22 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     c.position.copy(n).addScaledVector(n, d * Math.cos(this.lean)).addScaledVector(north, -d * Math.sin(this.lean));
     c.up.copy(north);
     c.lookAt(n);
-    c.near = Math.max(0.0008, d * 0.12);
+    c.near = d * 0.12;
     c.far = d + 3;
     if (this.box.right) c.setViewOffset(this.box.w, this.box.h, this.box.right / 2, 0, this.box.w, this.box.h);
     else c.clearViewOffset();
     c.updateProjectionMatrix();
     c.updateMatrixWorld(true);
     this.u.uPx.value = (2 * TAN) / this.box.h;
+    // Close to the ground a thing that floats twelve kilometres up would be above one's head.
+    this.u.uLift.value = Math.min(0.002, d * 0.03);
+    this.streets.group.visible = v.km < STREETS_KM;
+    this.u.uMid.value.copy(n);
+    this.u.uReach.value = (v.km / KM) * Math.max(1.6, this.box.w / this.box.h) * (this.lean > 0.15 ? 2.3 : 1.4);
+    if (this.way) this.way.material.resolution.set(this.box.w, this.box.h);
+    // The rough coast steps back for the real one.
+    const back = this.streets.covers ? Math.min(1, Math.max(0, (v.km - 60) / 260)) : 1;
+    [0.85, 0.32].forEach((a, i) => (this.inks[i]!.uniforms.uA!.value = a * back));
     const l = c.position.length();
     const rim = l / Math.sqrt(Math.max(1e-4, l * l - 1));
     this.halo.quaternion.copy(new Mesh().quaternion);
@@ -848,9 +889,12 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     for (const x of this.marks) {
       const mine = x.m.id === this.hot?.id || x.m.id === this.follow;
       const text = mine ? x.m.name : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name) : ""));
-      if (text) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine ? "loud" : undefined });
+      if (text) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
     }
-    if (km < 9000) this.cities.slice(0, km < 5000 ? 200 : 40).forEach((c, i) => add(spot(c.lat, c.lon, 1.002), { text: c.name, weight: 5 - i / 60, tone: km < 1500 ? "quiet" : "faint", on: true }));
+    const words = km < STREETS_KM ? this.streets.words(km) : [];
+    for (const w of words) add(spot(w.lat, w.lon), { text: w.text, weight: w.weight, tone: w.tone, on: true });
+    // The map knows its towns better, where it is there.
+    if (km < 9000 && !words.length) this.cities.slice(0, km < 5000 ? 200 : 40).forEach((c, i) => add(spot(c.lat, c.lon, 1.002), { text: c.name, weight: 5 - i / 60, tone: km < 1500 ? "quiet" : "faint", on: true }));
     return out;
   }
   /** What one sees right now, as a picture to keep. */
@@ -874,6 +918,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.undo.forEach((f) => f());
     this.sky?.close();
     this.radar();
+    this.route();
+    this.streets.clear();
     for (const o of [this.ball, this.halo, this.arrows, this.dots, this.ways, ...(this.coasts.children as LineSegments[])]) (o as Mesh).geometry.dispose();
     for (const m of [this.ball.material, this.halo.material, this.arrows.material, this.dots.material, this.ways.material, ...this.inks]) m.dispose();
     this.u.uLand.value?.dispose();

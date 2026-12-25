@@ -582,6 +582,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'globe.point': (p, from) => (from === 'phone' ? false : (jini.globe.look(p as unknown as Parameters<typeof jini.globe.look>[0]), true)),
     'globe.shipKey': (p) => (jini.store.setSetting('globe.aisKey', String(p.key ?? '').trim().slice(0, 80)), true),
+    'globe.tile': (p) => jini.globe.tile(Number(p.z), Number(p.x), Number(p.y)),
     'globe.picture': (p) => jini.globe.picture(need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),
     'link.open': (p) => jini.openLink(need(p.url, 'url'))

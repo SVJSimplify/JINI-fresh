@@ -12,6 +12,7 @@ createInterface({ input: process.stdin }).on('line', (l) => {
     held = undefined;
     return ok({ stopped: true });
   }
+  if (op === 'media_watch') return ok({ on: p.on });
   if (op === 'windows') return ok([{ app: 'Spotify', title: 'Liked Songs', front: true, minimized: false }]);
   if (p.app && !/spotify/i.test(p.app)) return say({ id, ok: false, kind: 'problem', error: `${p.app} has no open window. Open now: Spotify` });
   const head = { app: 'Spotify', exe: 'spotify', pid: 77, title: 'Liked Songs' };

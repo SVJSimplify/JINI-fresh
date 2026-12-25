@@ -15,7 +15,8 @@ export interface Place {
 }
 export interface Mark {
   id: string;
-  layer: LayerId;
+  /** `pin`: a place that was looked for. `land`: the country under the pointer. */
+  layer: LayerId | 'pin' | 'land';
   name: string;
   lat: number;
   lon: number;
