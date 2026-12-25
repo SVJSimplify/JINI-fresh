@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
-import { ChevronDown, Ellipsis, Maximize, OctagonX, Pencil, Plus, Search, Smartphone, Trash2, Zap } from "lucide-react";
+import { ChevronDown, Archive, Ellipsis, Hash, Maximize, MessageSquare, OctagonX, Pencil, Plus, Search, Smartphone, Trash2, Zap } from "lucide-react";
 import { client, statusLabel, type SessionInfo } from "../api";
 import * as chats from "../chat";
 import { useRemoteExtensions } from "../ext";
@@ -27,42 +27,41 @@ function NavRow({ p, on }: { p: Place; on: boolean }) {
   );
 }
 
-function ChatRow({ s, on, working, onRename, onDelete }: { s: SessionInfo; on: boolean; working: boolean; onRename: () => void; onDelete: () => void }) {
+function ChatRow({ s, on, working, items }: { s: SessionInfo; on: boolean; working: boolean; items: DropdownMenuItems }) {
   const act = useAct();
+  const state = s.state === "needs" ? "needs" : working || s.state === "working" ? "working" : on ? "" : (s.state ?? "");
+  const I = s.kind === "main" ? MessageSquare : Hash;
   return (
-    <motion.div layout="position" className={`chat-row${on ? " on" : ""}`} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: t(0.37), ease }}>
+    <motion.div layout="position" className={`chat-row${on ? " on" : ""}${s.kind === "chat" ? "" : " chat-room"}`} data-state={state || undefined} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: t(0.37), ease }}>
       <button
         className="chat-name"
         onClick={() => {
           go("home");
           void act(() => chats.open(s.id));
         }}
-        title={s.title}
+        title={s.purpose || s.title}
         aria-current={on ? "true" : undefined}
       >
-        <span>{s.title}</span>
-        {working && <Dot tone="live" />}
+        {s.kind !== "chat" && <I size={s.kind === "main" ? 18 : 16} strokeWidth={1.7} aria-hidden />}
+        <span>
+          {s.title}
+          {s.kind !== "chat" && (state === "needs" || state === "working") && s.line && <small>{state === "needs" ? `Needs you: ${s.line}` : s.line}</small>}
+        </span>
+        {state && <Dot tone={state === "needs" ? "warn" : state === "working" ? "live" : "ok"}><span className="sr">{state === "needs" ? "Needs you" : state === "working" ? "Working" : "Something new"}</span></Dot>}
       </button>
-      <DropdownMenu
-        renderTrigger={(p) => <button {...p} className="tool" aria-label={`Options for ${s.title}`}><Ellipsis size={16} /></button>}
-        alignment="end"
-        items={[
-          { label: "Rename", icon: <Pencil size={16} />, onClick: onRename },
-          { type: "divider" },
-          { label: "Delete", icon: <Trash2 size={16} />, variant: "destructive", onClick: onDelete }
-        ]}
-      />
+      {items.length > 0 && <DropdownMenu renderTrigger={(p) => <button {...p} className="tool" aria-label={`Options for ${s.title}`}><Ellipsis size={16} /></button>} alignment="end" items={items} />}
     </motion.div>
   );
 }
+type DropdownMenuItems = NonNullable<Parameters<typeof DropdownMenu>[0]["items"]>;
 
-const shutKey = "side.recents";
+const shutKey = "side.earlier";
 function useShut(): [boolean, () => void] {
   const [shut, setShut] = useState(() => {
     try {
-      return localStorage.getItem(shutKey) === "1";
+      return localStorage.getItem(shutKey) !== "0";
     } catch {
-      return false;
+      return true;
     }
   });
   return [
@@ -90,11 +89,18 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const working = jobs.some((j) => j.state === "working");
   const busy = working || Object.values(all).some((c) => c.live);
   const { state: update, restart } = useUpdater(jobs.some(isOpen) || busy);
-  const { start, dialogs } = useChatDialogs();
+  const { start, channel, dialogs } = useChatDialogs();
+  useEffect(() => {
+    const make = () => channel();
+    window.addEventListener("new-channel", make);
+    return () => window.removeEventListener("new-channel", make);
+  }, []);
   const [shut, flip] = useShut();
   const me = useRpc(() => client.call<{ callMe: string }>("profile.get"), [], ["world.changed", "changed:settings"]).data?.callMe;
-  const used = sessions.filter((s) => s.messageCount > 0 || all[s.id]?.live || all[s.id]?.lines.length).sort((a, b) => b.updatedAt - a.updatedAt);
-  const fresh = at === "home" && !used.some((s) => s.id === current);
+  const rooms = [...sessions.filter((s) => s.kind === "main"), ...sessions.filter((s) => s.kind === "channel").sort((a, b) => a.createdAt - b.createdAt)];
+  const used = sessions.filter((s) => s.kind === "chat" && (s.messageCount > 0 || all[s.id]?.live || all[s.id]?.lines.length)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const row = (s: SessionInfo, items: DropdownMenuItems) => <ChatRow key={s.id} s={s} on={at === "home" && s.id === current} working={!!all[s.id]?.live} items={items} />;
+  const gone = (s: SessionInfo): DropdownMenuItems => [{ type: "divider" }, { label: "Delete", icon: <Trash2 size={16} />, variant: "destructive", onClick: () => start("delete", s) }];
   return (
     <nav className="side" aria-label="Main">
       <div className="side-top">
@@ -102,18 +108,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       </div>
       <div className="side-scroll">
         <div className="side-group">
-          <button
-            className={`nav${fresh ? " on" : ""}`}
-            disabled={status !== "connected"}
-            onClick={() => {
-              go("home");
-              void act(chats.create);
-            }}
-          >
-            {fresh && <motion.span layoutId="nav-on" className="nav-on" transition={{ duration: t(0.41), ease }} />}
-            <Plus size={18} strokeWidth={1.8} aria-hidden />
-            <span>New</span>
-          </button>
           <button className="nav" onClick={onSearch}>
             <Search size={18} strokeWidth={1.7} aria-hidden />
             <span>Search</span>
@@ -137,10 +131,27 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
             </button>
           ))}
         </div>
+        <h2 className="side-rooms">
+          Channels
+          <button className="tool" disabled={status !== "connected"} onClick={() => channel()} aria-label="New channel" title="New channel"><Plus size={16} /></button>
+        </h2>
+        <div className="side-group">
+          <AnimatePresence initial={false}>
+            {rooms.map((s) =>
+              row(s, s.kind === "main" ? [] : [{ label: "Change", icon: <Pencil size={16} />, onClick: () => channel(s) }, { label: "Put with earlier chats", icon: <Archive size={16} />, onClick: () => void act(() => chats.move(s.id, "chat")) }, ...gone(s)])
+            )}
+          </AnimatePresence>
+          {rooms.length < 2 && (
+            <button className="nav nav-new" disabled={status !== "connected"} onClick={() => channel()}>
+              <Plus size={18} strokeWidth={1.8} aria-hidden />
+              <span>New channel</span>
+            </button>
+          )}
+        </div>
         {used.length > 0 && (
           <h2>
             <button onClick={flip} aria-expanded={!shut}>
-              Recents
+              Earlier chats
               <ChevronDown size={13} className={shut ? "tucked" : ""} aria-hidden />
             </button>
           </h2>
@@ -149,9 +160,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           {!shut && (
             <motion.div key="recents" className="side-group side-recents" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: t(0.41), ease }}>
               <AnimatePresence initial={false}>
-                {used.map((s) => (
-                  <ChatRow key={s.id} s={s} on={at === "home" && s.id === current} working={!!all[s.id]?.live} onRename={() => start("rename", s)} onDelete={() => start("delete", s)} />
-                ))}
+                {used.map((s) => row(s, [{ label: "Rename", icon: <Pencil size={16} />, onClick: () => start("rename", s) }, { label: "Make it a channel", icon: <Hash size={16} />, onClick: () => void act(() => chats.move(s.id, "channel")) }, ...gone(s)]))}
               </AnimatePresence>
             </motion.div>
           )}

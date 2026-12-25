@@ -71,7 +71,7 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
     if (was.current && !live) setPuff((n) => n + 1);
     was.current = !!live;
   }, [!!live]);
-  const { start, dialogs } = useChatDialogs();
+  const { start, channel, dialogs } = useChatDialogs();
   const session = sessions.find((s) => s.id === current);
   const v = voice.useVoice();
   const talking = v.state !== "off" && v.mode === "talk";
@@ -100,17 +100,17 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   return (
     <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${mission ? " home-mission" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}`}>
       <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
-        {!empty && session && (
+        {session && (!empty || session.kind === "channel") && (
           <>
-            <h1 title={session.title}>{session.title}</h1>
+            <h1 title={session.purpose || session.title}>{session.kind === "channel" && <span className="hash" aria-hidden>#</span>}{session.title}</h1>
+            {session.purpose && <p className="chat-for">{session.purpose}</p>}
             <DropdownMenu
               renderTrigger={(p) => <button {...p} className="tool" aria-label="Options for this chat" title="Options"><Ellipsis size={17} /></button>}
               alignment="start"
               items={[
-                { label: "Rename", icon: <Pencil size={16} />, onClick: () => start("rename", session) },
+                ...(session.kind === "main" ? [] : [{ label: session.kind === "channel" ? "Change" : "Rename", icon: <Pencil size={16} />, onClick: () => (session.kind === "channel" ? channel(session) : start("rename", session)) }]),
                 { label: "Copy the whole chat", icon: <Copy size={16} />, onClick: () => void navigator.clipboard?.writeText(chat.lines.filter((l) => l.role !== "note").map((l) => `${l.role === "you" ? "You" : "Jini"}: ${l.text}`).join("\n\n")) },
-                { type: "divider" },
-                { label: "Delete", icon: <Trash2 size={16} />, variant: "destructive", onClick: () => start("delete", session) }
+                ...(session.kind === "main" ? [] : [{ type: "divider" as const }, { label: "Delete", icon: <Trash2 size={16} />, variant: "destructive" as const, onClick: () => start("delete", session) }])
               ]}
             />
           </>

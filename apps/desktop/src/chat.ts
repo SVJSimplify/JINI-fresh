@@ -146,6 +146,7 @@ async function reload(id: string, p: Partial<Chat> = {}) {
 async function settle(id: string) {
   if (!state.chats[id]) return;
   await reload(id, { live: undefined }).catch(() => patch(id, { live: undefined }));
+  if (id === state.current && !document.hidden) await client.call("sessions.seen", { id }).catch(() => undefined);
   void refresh().catch(() => undefined);
   const { queued: next, queuedFiles } = chat(id);
   if (next && !chat(id).live) {
@@ -161,11 +162,15 @@ client.onEvent((e) => {
   const topics = e.type === "changed" ? ((e.topics as string[] | undefined) ?? []) : [];
   if (e.type === "world.changed" || topics.includes("settings")) void checkModel();
   // Renamed, deleted or started somewhere else, for example on the phone.
-  if (topics.includes("chats")) {
+  if (topics.includes("chats") || LIVELY.has(e.type)) {
     window.clearTimeout(listSoon);
-    listSoon = window.setTimeout(() => void refresh().catch(() => undefined), 600);
+    listSoon = window.setTimeout(() => void refresh().catch(() => undefined), 300);
   }
+  // "Open #toki" and the like.
+  if (e.type === "chat.go") void open(String(e.sessionId)).catch(() => undefined);
 });
+/** Whatever can change who works, who waits and what is new. */
+const LIVELY = new Set(["turn.started", "turn.finished", "job.updated", "permission.requested", "permission.decided", "session.updated"]);
 
 export async function checkModel() {
   const k = await client.providerKinds().catch(() => null);
@@ -216,13 +221,15 @@ client.onEvent((e) => {
     if (printed.size > 60) printed.delete(printed.keys().next().value!);
     set({});
   } else if (e.type === "turn.finished" && id) void settle(id);
-  else if (e.type === "session.updated" && id && state.chats[id] && !chat(id).live) void reload(id).catch(() => undefined);
+  else if (e.type === "session.updated" && id && state.chats[id] && !chat(id).live) {
+    void reload(id).catch(() => undefined);
+    if (id === state.current && !document.hidden) void client.call("sessions.seen", { id }).catch(() => undefined);
+  }
   else if (e.type === "todos.updated" && state.chats[id]) patch(id, { todos: e.todos as Todo[] });
 });
 
 export async function send(text: string, id = state.current, files: FileRef[] = []) {
   const q = text.trim() || (files.length ? `Have a look at ${files.map((f) => f.name).join(", ")}` : "");
-  if (making && id === state.current) id = await making.catch(() => id);
   if (!q || !id) return;
   if (chat(id).live) {
     // A plain yes or no while Jini waits for an OK is the answer to that, not the next message.
@@ -274,38 +281,25 @@ const waiting = new Map<string, FileRef[]>();
 export const filesFor = (id: string) => waiting.get(id) ?? [];
 export const setFiles = (id: string, f: FileRef[]) => void (f.length ? waiting.set(id, f) : waiting.delete(id));
 
-/** Set while a new chat is on its way. What is sent meanwhile belongs to it. */
-let making: Promise<string> | undefined;
 
-/** An unused chat is reused, so the list does not fill up with empty ones. */
-export async function create() {
-  if (making) return void (await making);
-  const from = state.current;
-  const had = draft(from);
-  // Whoever types right after pressing New chat means the new one.
-  const move = (to: string) => {
-    if (to === from || draft(from) === had) return;
-    setDraft(to, draft(from));
-    setDraft(from, had);
-  };
-  making = (async () => {
-    const blank = state.sessions.find((s) => s.messageCount === 0 && !chat(s.id).live && !chat(s.id).lines.length);
-    if (blank) {
-      move(blank.id);
-      await open(blank.id);
-      return blank.id;
-    }
-    const s = await client.newSession();
-    move(s.id);
-    patch(s.id, { ...EMPTY, loaded: true });
-    set({ current: s.id });
-    return s.id;
-  })();
-  try {
-    await making;
-  } finally {
-    making = undefined;
-  }
+/** The one chat for everything. */
+export async function main() {
+  const m = state.sessions.find((s) => s.kind === "main");
+  if (m && m.id !== state.current) await open(m.id);
+}
+
+export async function makeChannel(p: { name: string; purpose?: string; folder?: string }) {
+  const s = await client.call<SessionInfo>("channels.make", p);
+  await refresh();
+  await open(s.id);
+}
+export async function changeChannel(id: string, p: { name?: string; purpose?: string; folder?: string }) {
+  await client.call("channels.change", { id, ...p });
+  await refresh();
+}
+/** Between the channels and the older chats. */
+export async function move(id: string, to: "channel" | "chat") {
+  await client.call("channels.move", { id, to });
   await refresh();
 }
 
@@ -320,9 +314,8 @@ export async function remove(id: string) {
   const sessions = state.sessions.filter((s) => s.id !== id);
   set({ chats, sessions });
   if (state.current !== id) return;
-  const next = sessions.find((s) => s.messageCount > 0);
+  const next = sessions.find((s) => s.kind === "main");
   if (next) await open(next.id);
-  else await create();
 }
 
 export async function setMode(mode: Mode) {

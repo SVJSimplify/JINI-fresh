@@ -66,6 +66,13 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 .side h2 .tucked { transform: rotate(-90deg); }
 .side-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .side-recents { overflow: hidden; }
+.side h2.side-rooms { display: flex; align-items: center; justify-content: space-between; margin-right: 3px; }
+.side h2.side-rooms .tool { display: grid; width: 26px; height: 26px; color: var(--quiet); }
+.side h2.side-rooms .tool svg { transform: none; }
+.nav-new { color: var(--quiet); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.chat-bar .hash { margin-right: 3px; color: var(--quiet); }
+.chat-for { min-width: 0; margin-left: 2px; overflow: hidden; color: var(--quiet); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .nav { position: relative; display: flex; align-items: center; gap: 11px; width: 100%; height: 33px; padding: 0 10px; border: 0; border-radius: calc(8px * var(--round)); background: none; color: var(--color-text-primary); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--quick) var(--ease); }
 .nav > svg { position: relative; flex: none; transition: transform calc(390ms / var(--pace)) var(--ease); }
 .nav > span:not(.nav-on) { position: relative; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -85,6 +92,11 @@ code, pre, kbd { font-family: var(--font-family-code); font-size: 12px; }
 .chat-row > .tool { position: absolute; right: 3px; opacity: 0; }
 .chat-row:hover > .tool, .chat-row:focus-within > .tool, .chat-row.on > .tool, .chat-row > .tool[aria-expanded="true"] { opacity: 1; }
 .chat-row:hover .chat-name, .chat-row:focus-within .chat-name, .chat-row.on .chat-name { padding-right: 34px; }
+.chat-room .chat-name { display: flex; align-items: center; gap: 12px; height: auto; min-height: 34px; padding-top: 3px; padding-bottom: 3px; }
+.chat-room .chat-name > svg { flex: none; width: 18px; }
+.chat-room .chat-name > span:not(.dot) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-name small { display: block; overflow: hidden; color: var(--quiet); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-row[data-state="new"] .chat-name { font-weight: 550; color: var(--color-text-primary); }
 .side-foot { flex: none; display: flex; align-items: center; gap: 4px; padding: 7px 10px 7px 8px; border-top: 1px solid var(--color-border); }
 .who { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px 0 4px; border: 0; border-radius: calc(8px * var(--round)); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--quick) var(--ease); }
 .who:hover, .who[aria-expanded="true"] { background: var(--color-overlay-hover); }

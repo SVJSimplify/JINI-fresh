@@ -118,6 +118,10 @@ export type RpcMethod =
   | "sessions.list"
   | "sessions.get"
   | "sessions.new"
+  | "sessions.seen"
+  | "channels.make"
+  | "channels.change"
+  | "channels.move"
   | "sessions.rename"
   | "sessions.delete"
   | "freefall.status"
@@ -134,6 +138,12 @@ export interface SessionInfo {
   createdAt: number;
   updatedAt: number;
   messageCount: number;
+  kind: "main" | "channel" | "chat";
+  purpose?: string;
+  folder?: string;
+  /** Working, waiting for the user, or something new to read. */
+  state?: "working" | "needs" | "new" | "";
+  line?: string;
 }
 
 export type MessagePart =

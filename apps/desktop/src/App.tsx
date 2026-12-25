@@ -12,6 +12,7 @@ import { Sidebar } from "./components/Sidebar";
 import { remoteExtensions, useRemoteExtensions } from "./ext";
 import { toggleFullscreen } from "./fullscreen";
 import { isTauri, loadCoreToken, saveToken, storedToken, useCoreEvent, useOnline, usePermissionQueue } from "./hooks";
+import * as chats from "./chat";
 import { go, here, usePlace } from "./nav";
 import { notify } from "./notify";
 import { Activity } from "./screens/Activity";
@@ -74,9 +75,13 @@ function useNews() {
       const a = e.automation as { name: string; action?: { type: string } };
       const run = e.run as { ok: boolean; result: string };
       if (a.action?.type === "notify" && run.ok) return;
+      // Looked, and nothing was worth a word.
+      if (run.ok && run.result === "Nothing new") return;
+      const to = (e.automation as { sessionId?: string }).sessionId;
       const body = run.ok ? `Done: ${a.name}` : `"${a.name}" didn't work. ${run.result}`;
-      toast({ body, type: run.ok ? "info" : "error", isAutoHide: true, autoHideDuration: 10000, endContent: <Button label="See it" size="sm" onClick={() => go("tasks")} /> });
-      void notify(run.ok ? a.name : `${a.name} didn't work`, run.result);
+      toast({ body, type: run.ok ? "info" : "error", isAutoHide: true, autoHideDuration: 10000, endContent: <Button label="See it" size="sm" onClick={() => (run.ok ? (go("home"), void (to ? chats.open(to) : chats.main()).catch(() => chats.main())) : go("tasks"))} /> });
+      // What went well is said as a message, and that comes with its own note.
+      if (!run.ok) void notify(`${a.name} didn't work`, run.result);
     } else if (e.type === "permission.requested") void notify("Jini needs your OK", String((e.request as { action?: { description?: string } })?.action?.description ?? "").split("\n")[0]!);
     else if (e.type === "message" && e.news) void notify("Jini", String(e.spoken ?? e.text ?? ""));
     else if (e.type === "run.updated") {

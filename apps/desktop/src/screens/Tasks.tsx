@@ -34,7 +34,7 @@ export function Tasks() {
           empty={
             <Blank
               title="Nothing scheduled"
-              hint={'Say it in chat, like "every weekday at 9, tell me what is on my calendar"'}
+              hint={'Say it in chat, like "brief me at 8 every morning" or "check that flight every hour"'}
               action={<Button label="Ask in chat" size="sm" onClick={() => go("home")} />}
             />
           }
@@ -48,7 +48,7 @@ export function Tasks() {
                   <>
                     <Dot tone={last && !last.ok ? "bad" : a.enabled ? "live" : "off"} />
                     <RowText title={a.name} meta={`${scheduleWords(a.schedule) ?? String(a.when ?? "")}${a.enabled && a.nextRun ? `. Next: ${when(a.nextRun as number)}` : spent ? ". Done" : a.enabled ? "" : ". Paused"}`}>
-                      {last && !last.ok ? `Last time it didn't work: ${last.result}` : undefined}
+                      {last && !last.ok ? `Last time it didn't work: ${last.result}` : last && a.onlyNews ? `Tells you only when something is new. Last look: ${when(last.at)}` : undefined}
                     </RowText>
                     {!spent && <Button label={`Run ${a.name} now`} size="sm" variant="ghost" clickAction={async () => void (await act(() => client.call("automations.run", { id: a.id }, 600000)).then(autos.reload))}>Run now</Button>}
                     {!spent && (
@@ -77,13 +77,13 @@ function Routines() {
   const [recipe, setRecipe] = useState<string | null>(null);
   const [fill, setFill] = useState<{ r: Routine; values: Record<string, string> } | null>(null);
 
-  // The run is a normal chat, so its steps and answer are kept and can be followed.
+  // It runs in the main chat, so its steps and answer are kept and can be followed.
   const start = async (x: Routine, values: Record<string, string>) => {
     setFill(null);
     await act(async () => {
       let text = x.instructions;
       for (const p of x.parameters ?? []) text = text.replace(new RegExp(`\\{\\{\\s*${p.key.replace(/[^\w-]/g, "")}\\s*\\}\\}`, "g"), () => values[p.key] ?? p.default ?? "");
-      await chats.create();
+      await chats.main();
       go("home");
       void chats.send(text);
     });
