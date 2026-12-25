@@ -11,7 +11,7 @@ const forecast = {
   hourly: { time: hours, temperature_2m: hours.map((_, i) => 20 + (i % 24) / 2), precipitation_probability: hours.map(() => 10), weather_code: hours.map(() => 0) },
   daily: { time: ['2026-12-25', '2026-12-26'], weather_code: [2, 61], temperature_2m_max: [31.4, 29], temperature_2m_min: [16.1, 17], precipitation_probability_max: [5, 60] }
 };
-const commons = { query: { pages: { 2: { title: 'File:Second_one.png', index: 2, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/b.png', mime: 'image/png' }] }, 1: { title: 'File:Red_panda.jpg', index: 1, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/a.jpg', descriptionurl: 'https://commons.wikimedia.org/x', mime: 'image/jpeg', extmetadata: { Artist: { value: '<a href="x">Jo &amp; Co</a>' }, LicenseShortName: { value: 'CC BY-SA 4.0' } } }] }, 3: { title: 'File:x.jpg', index: 3, imageinfo: [{ thumburl: 'https://evil.example/a.jpg', mime: 'image/jpeg' }] } } } };
+const commons = { query: { pages: { 2: { title: 'File:Second_one.png', index: 2, imageinfo: [{ thumburl: 'https://thumb.wikimedia.org/b.png', mime: 'image/png' }] }, 1: { title: 'File:Red_panda.jpg', index: 1, imageinfo: [{ thumburl: 'https://upload.wikimedia.org/a.jpg', descriptionurl: 'https://commons.wikimedia.org/x', mime: 'image/jpeg', extmetadata: { Artist: { value: '<a href="x">Jo &amp; Co</a>' }, LicenseShortName: { value: 'CC BY-SA 4.0' } } }] }, 3: { title: 'File:x.jpg', index: 3, imageinfo: [{ thumburl: 'https://evil.example/a.jpg', mime: 'image/jpeg' }] } } } };
 let asked: string[] = [];
 const fetchIt = async (url: string) => {
   asked.push(url);
@@ -50,7 +50,7 @@ describe('where it comes from', () => {
   it('pictures: in order, with who made them, and only from Wikimedia', async () => {
     expect(await picturesOf('red panda', fetchIt)).toEqual([
       { title: 'Red panda', src: 'https://upload.wikimedia.org/a.jpg', by: 'Jo & Co, CC BY-SA 4.0', link: 'https://commons.wikimedia.org/x' },
-      { title: 'Second one', src: 'https://upload.wikimedia.org/b.png', by: '', link: undefined }
+      { title: 'Second one', src: 'https://thumb.wikimedia.org/b.png', by: '', link: undefined }
     ]);
   });
 });

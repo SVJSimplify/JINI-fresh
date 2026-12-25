@@ -119,14 +119,14 @@ const plainText = (html: string): string => html.replace(/<[^>]+>/g, '').replace
 
 /** Free pictures from Wikimedia Commons, with who made them. */
 export async function picturesOf(what: string, f: Fetch, signal?: AbortSignal): Promise<Picture[]> {
-  const q = (await json(f, `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=16&gsrsearch=${encodeURIComponent(`${what} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=1280`, signal)).query as
+  const q = (await json(f, `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=16&gsrsearch=${encodeURIComponent(`${what} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata|mime&iiextmetadatafilter=Artist|LicenseShortName&iiurlwidth=1280`, signal)).query as
     | { pages?: Record<string, { title: string; index?: number; imageinfo?: { thumburl?: string; descriptionurl?: string; mime?: string; extmetadata?: Record<string, { value?: string }> }[] }> }
     | undefined;
   return Object.values(q?.pages ?? {})
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
     .flatMap((p) => {
       const i = p.imageinfo?.[0];
-      if (!i?.thumburl?.startsWith('https://upload.wikimedia.org/') || !/^image\/(jpeg|png|webp)$/.test(i.mime ?? '')) return [];
+      if (!i?.thumburl || !/^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(i.thumburl) || !/^image\/(jpeg|png|webp)$/.test(i.mime ?? '')) return [];
       const m = i.extmetadata ?? {};
       return [{ title: p.title.replace(/^File:/, '').replace(/\.\w+$/, '').replace(/_/g, ' '), src: i.thumburl, by: [plainText(m.Artist?.value ?? '').slice(0, 80), plainText(m.LicenseShortName?.value ?? '')].filter(Boolean).join(', '), link: i.descriptionurl }];
     })

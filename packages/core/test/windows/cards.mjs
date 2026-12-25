@@ -1,4 +1,5 @@
 // The free services behind "pull this up", asked for real. A service that is down says so here and stops no build.
+import { readFileSync } from 'node:fs';
 import { picturesOf, sayWeather, weatherAt } from '../../dist/cards.js';
 import { findVideos } from '../../dist/web.js';
 
@@ -23,8 +24,13 @@ await look('weather', async () => {
 await look('weather in the US', async () => sayWeather(await weatherAt('Austin, Texas', fetch)));
 await look('pictures', async () => {
   const p = await picturesOf('red panda', fetch);
-  const r = await fetch(p[0].src, { headers: { 'user-agent': 'Mozilla/5.0' } });
-  return `${some(p, (x) => x)}, the first loads with ${r.status} ${r.headers.get('content-type')}`;
+  if (p.length < 6) throw new Error(`only ${p.length} came back`);
+  // The window may load pictures from these places only.
+  const may = JSON.parse(readFileSync(new URL('../../../../apps/desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).app.security.csp.match(/img-src [^;]*/)[0];
+  const no = p.find((x) => !may.includes(new URL(x.src).origin));
+  if (no) throw new Error(`the window may not show ${no.src}`);
+  const all = await Promise.all(p.slice(0, 4).map((x) => fetch(x.src, { headers: { 'user-agent': 'Mozilla/5.0' } })));
+  return `${some(p, (x) => x.title)}, they load with ${all.map((r) => r.status).join(' ')}`;
 });
 await look('videos', async () => some(await findVideos('sourdough bread', fetch), (v) => v));
 process.exit(bad ? 1 : 0);
