@@ -265,6 +265,7 @@ export class Globe {
     }
     if (l === 'storms') return `${r.items.length} storm${r.items.length === 1 ? '' : 's'} right now: ${list(r.items.slice(0, 4).map((i) => i.name))}.`;
     if (l === 'launches') return r.items[0]!.info;
+    if (l === 'news') return `${r.items.length} headlines, each where it happens. ${r.items[0]!.name}.`;
     if (l === 'air' || l === 'weather') return places.length ? r.items.filter((i) => places.some((p) => apart(p, i) < 30)).map((i) => i.info).join(' ') || 'Here it is.' : l === 'air' ? `The worst air right now is in ${list([...r.items].sort((a, b) => Number(b.label) - Number(a.label)).slice(0, 3).map((i) => `${i.name} with ${i.label}`))}.` : 'Here are the temperatures.';
     if (l === 'people' || l === 'mine') return r.items.slice(0, 4).map((i) => i.info).join(' ');
     return `${r.items.length} ${r.items.length === 1 ? LAYERS[l].label.toLowerCase().replace(/(?:(o)e)?s$/, '$1') : LAYERS[l].label.toLowerCase()}.${l === 'cameras' || l === 'ships' ? ` ${r.note ?? ''}` : ''}`.trim();

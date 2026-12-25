@@ -1378,3 +1378,6 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .staying i { flex: none; box-sizing: border-box; width: 18px; height: 18px; margin-top: 2px; border: 1.5px solid color-mix(in srgb, var(--ink) 40%, transparent); border-radius: 50%; transition: border var(--quick) var(--ease); }
 .staying [aria-checked="true"] i { border: 5.5px solid var(--flame); }
 .staying small { display: block; color: var(--color-text-secondary); font-size: 13px; line-height: 18px; }
+
+/* The camera's picture needs its corner. */
+.shop-watched .shop-foot { grid-template-columns: minmax(0, 1fr) minmax(280px, 540px) minmax(224px, 1fr); }

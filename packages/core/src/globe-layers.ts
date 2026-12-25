@@ -307,16 +307,20 @@ async function news(get: Get): Promise<Layer> {
     const part = (i: string, t: string) => (new RegExp(`<${t}>(?:<!\\[CDATA\\[)?([^]*?)(?:\\]\\]>)?</${t}>`).exec(i)?.[1] ?? '').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').trim();
     return { articles: [...(await x.text()).matchAll(/<item>([^]*?)<\/item>/g)].map((m) => ({ title: part(m[1]!, 'title'), url: part(m[1]!, 'link'), more: part(m[1]!, 'description'), domain: 'the BBC' })).filter((a) => a.title && /^https:\/\//.test(a.url)) };
   };
-  let from = 'GDELT';
-  const r = await json<{ articles?: A[] }>(get, 'https://api.gdeltproject.org/api/v2/doc/doc?query=(breaking%20OR%20live)%20sourcelang:english&mode=artlist&maxrecords=75&format=json&timespan=6h&sort=hybridrel').catch(() => ((from = 'BBC News'), bbc()));
-  const by = new Map<string, Mark>();
-  for (const x of r.articles ?? []) {
-    // A headline stands where the city in it is, or in the biggest city of the paper's country.
-    const words = `${x.title} ${x.more ?? ''}`;
-    const c = CITIES.find((c) => new RegExp(`\\b${c.name}\\b`, 'i').test(words)) ?? CITIES.find((c) => new RegExp(`\\b${c.country}\\b`, 'i').test(words));
-    if (c && !by.has(c.name)) by.set(c.name, { id: `n:${x.url}`, layer: 'news', name: x.title.trim().slice(0, 120), lat: c.lat, lon: c.lon, link: x.url, size: 0.4, info: `From ${x.domain}: ${x.title.trim()}.` });
-  }
-  return { from, items: [...by.values()], note: by.size ? undefined : 'No headline with a place in it right now.' };
+  /** A headline stands where the city in it is, or in the biggest city of the country in it. */
+  const place = (all: A[]): Mark[] => {
+    const by = new Map<string, Mark>();
+    for (const x of all) {
+      const words = `${x.title} ${x.more ?? ''}`;
+      const c = CITIES.find((c) => new RegExp(`\\b${c.name}\\b`, 'i').test(words)) ?? CITIES.find((c) => new RegExp(`\\b${c.country}\\b`, 'i').test(words));
+      if (c && !by.has(c.name)) by.set(c.name, { id: `n:${x.url}`, layer: 'news', name: x.title.trim().slice(0, 120), lat: c.lat, lon: c.lon, link: x.url, size: 0.4, info: `From ${x.domain}: ${x.title.trim()}.` });
+    }
+    return [...by.values()];
+  };
+  const first = await json<{ articles?: A[] }>(get, 'https://api.gdeltproject.org/api/v2/doc/doc?query=(breaking%20OR%20live)%20sourcelang:english&mode=artlist&maxrecords=75&format=json&timespan=6h&sort=hybridrel').then((r) => place(r.articles ?? []), () => []);
+  if (first.length) return { from: 'GDELT', items: first };
+  const items = place((await bbc()).articles);
+  return { from: 'BBC News', items, note: items.length ? undefined : 'No headline with a place in it right now.' };
 }
 
 async function ships(get: Get, a: Ask, own: (a: Ask) => Promise<Mark[]> | undefined): Promise<Layer> {
