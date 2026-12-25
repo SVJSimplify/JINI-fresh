@@ -31,6 +31,12 @@ With an online service, a small model on this PC (Silero, 0.6 MB) tells your voi
 
 In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
 
+## Pull things up
+
+"Pull up the weather in Pune", "pull up my reminders", "pictures of red pandas", "videos about sourdough", "results for electric scooters", "what my agents are doing", or a file, a folder of pictures or a list Jini writes. Each comes up as a live card beside the genie. Go on by voice ("next", "open the second one", "bigger", "close the weather", "close everything") or with the mouse: drag it, double-click its top to make it big, Escape to put it away. Weather is from Open-Meteo, pictures from Wikimedia Commons, videos from YouTube, all without a key. A file on a card is shown to you, and is not sent to the language model (`packages/core/src/cards.ts`).
+
+Jini knows its own screens (`places.ts`) and what the last update brought (`news.ts`, also in Settings under Updates). A test fails when a screen of the window is missing from its list.
+
 ## The workshop
 
 Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named parts, looks at a picture of the result when its language model can see, and puts right what it got wrong. Look at it as a real thing or as a hologram, turn it, take it apart, and ask for changes. Six models come with it.

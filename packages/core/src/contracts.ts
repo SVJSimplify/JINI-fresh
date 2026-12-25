@@ -1,4 +1,5 @@
 import type { SpeechStatus } from './speech/index.js';
+import type { Card } from './cards.js';
 import type { Show } from './workshop.js';
 import type { InstalledCapability } from './capabilities.js';
 import type { Job } from './jobs.js';
@@ -166,6 +167,7 @@ export type JiniEvent =
   | { type: 'commands.changed' }
   /** A 3D model to show, and how. */
   | ({ type: 'workshop.show' } & Show)
+  | { type: 'cards.changed'; cards: Card[]; /** The one that has just come up. */ fresh?: string }
   | { type: 'workshop.changed' }
   /** What a shared terminal printed. */
   | { type: 'shell.data'; id: string; data: string }

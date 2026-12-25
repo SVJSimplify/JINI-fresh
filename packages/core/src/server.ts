@@ -1,3 +1,4 @@
+import type { CardAct } from './cards.js';
 import { Sentences } from './speech/talk.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cpus, totalmem, freemem } from 'node:os';
@@ -109,7 +110,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
     // What stands in a terminal of the PC stays on the PC.
-    if (!e.type.startsWith('shell')) pairing?.broadcast({ event: e });
+    if (!e.type.startsWith('shell') && e.type !== 'cards.changed') pairing?.broadcast({ event: e });
   });
 
   const bridgePort = (): number => {
@@ -512,6 +513,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'profile.get': () => ({ callMe: jini.callMe() }),
     'profile.set': (p) => ({ callMe: jini.setCallMe(String(p.callMe ?? '')) }),
     // Links in replies open in the person's own browser, not inside Jini's window.
+    'cards.list': () => jini.cards.list(),
+    'cards.act': (p) => jini.cards.act(need(p.act, 'act') as CardAct, { id: need(p.id, 'id'), n: typeof p.n === 'number' ? p.n : undefined }),
+    'cards.shut': (p) => jini.cards.shut(need(p.id, 'id')),
+    'cards.data': (p) => jini.cards.data(need(p.id, 'id'), typeof p.n === 'number' ? p.n : 0),
+    'cards.again': (p) => jini.cards.again(need(p.id, 'id')),
     'link.open': (p) => jini.openLink(need(p.url, 'url'))
   };
   const needPairing = (): Pairing => {

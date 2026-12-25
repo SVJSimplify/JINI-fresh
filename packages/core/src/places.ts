@@ -63,15 +63,15 @@ export const placeNotApp = (name: string): Place | undefined => {
   return p && (p.id === 'workshop' || OURS.test(name)) ? p : undefined;
 };
 
-const HEY = '^(?:(?:hey|ok|okay|so|jini|genie|please|can you|could you|now|and)[\\s,]+)*';
-const BYE = '(?:\\s+(?:please|now|for me|jini))*[.!?\\s]*$';
-const GO = new RegExp(`${HEY}(?:open(?: up)?|show(?: me)?|go to|go back to|take me to|bring up|switch to|launch|start|pull up)\\s+(.{2,40}?)${BYE}`, 'i');
+export const HEY = '^(?:(?:hey|ok|okay|so|jini|genie|please|can you|could you|now|and)[\\s,]+)*';
+export const BYE = '(?:\\s+(?:please|now|for me|jini))*[.!?\\s]*$';
+const GO = (n: number) => new RegExp(`${HEY}(?:open(?: up)?|show(?: me)?|go to|go back to|take me to|bring up|switch to|launch|start|pull up|put up)\\s+(.{2,${n}}?)${BYE}`, 'i');
 /** "Pull the workshop up": the same with the word at the end. */
-const UP = new RegExp(`${HEY}(?:open|bring|pull|call|put)\\s+(.{2,40}?)\\s+(?:back )?up${BYE}`, 'i');
+const UP = (n: number) => new RegExp(`${HEY}(?:open|bring|pull|call|put)\\s+(.{2,${n}}?)\\s+(?:back )?up${BYE}`, 'i');
 /** What somebody wants to see, out of "pull up X", "pull X up", "show me X". */
-export const wantsUp = (said: string): string | undefined => {
+export const wantsUp = (said: string, longest = 40): string | undefined => {
   const s = said.trim();
-  return (UP.exec(s) ?? GO.exec(s))?.[1];
+  return (UP(longest).exec(s) ?? GO(longest).exec(s))?.[1];
 };
 /** "Open the workshop" and nothing more: done at once, without a language model. */
 export function wantsPlace(said: string): Place | undefined {

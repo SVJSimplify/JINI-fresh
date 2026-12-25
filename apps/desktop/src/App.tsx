@@ -5,6 +5,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { useToast } from "@astryxdesign/core/Toast";
 import { client } from "./api";
 import { Approval } from "./components/Approval";
+import { Cards } from "./components/Cards";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Palette } from "./components/Palette";
 import { Sidebar } from "./components/Sidebar";
@@ -168,6 +169,9 @@ export function App() {
             <ErrorBoundary name="This screen">{ext ? <ExtensionPage ext={ext} /> : Screen ? <Screen /> : <Extensions />}</ErrorBoundary>
           </div>
         )}
+        <ErrorBoundary name="The cards">
+          <Cards />
+        </ErrorBoundary>
       </main>
       <Palette isOpen={find} onOpenChange={setFind} />
       {/* In the chat the question stands above the message box. Everywhere else it comes as a card in the corner. */}

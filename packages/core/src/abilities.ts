@@ -17,6 +17,7 @@ export interface Ability {
 
 export const ABILITIES: Ability[] = [
   { id: 'browser', say: "Use the user's own Edge, Chrome, Brave or Firefox, with their tabs and sign-ins", tools: ['use_browser'], how: 'use_browser', when: /\b(browser|edge|chrome|brave|firefox|tabs?|web ?page|web ?site|this page|url|link|gmail|youtube)\b/i },
+  { id: 'cards', say: 'Pull things up as live cards: weather, web results, pictures, videos, files, reminders, agents at work, notes', tools: ['pull_up', 'card'], how: 'pull_up', when: /\b(pull|bring|put) (.{1,60} )?up\b|\bweather|forecast|show me|pictures of\b/i },
   { id: 'web', say: 'Search the web and read pages', tools: ['web_search', 'read_webpage'], how: 'web_search, then read_webpage', when: /\b(search|look up|google|find out|latest|news|price|weather|who is|what is the)\b/i },
   { id: 'ownweb', say: 'Work on websites by itself in the background', tools: ['web_open'], how: 'web_open and web_use', when: /\b(fill (in|out)|form|book|sign up|compare|shop)\b/i },
   { id: 'apps', say: 'Open any app on this PC, read what is in it, click and type in it', tools: ['use_app', 'open_app'], how: 'open_app, look_at_app, then use_app', when: /\b(open|launch|start|close|click|type|press|app|window|screen|notepad|excel|word|spotify|whatsapp|settings|calculator)\b/i },

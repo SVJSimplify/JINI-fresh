@@ -25,7 +25,7 @@ import { McpManager, type McpServerConfig } from './mcp.js';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } from './agent.js';
 import { contextSizes, languageModelFor, listModels } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
-import { builtinTools, guardedFetch } from './tools/builtin.js';
+import { builtinTools, guardedFetch, isPrivateUrl } from './tools/builtin.js';
 import { mcpToolDefs, slug } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
 import { ToolOutputStore, resultQueryTool } from './tools/output-store.js';
@@ -41,7 +41,7 @@ import { defaultFreefallExe, appTools, cameraTool, FreefallBridge, OLD_WINDOW_TO
 import { type ToolCtx, defineTool, type ToolDef, type ToolOutcome } from './tools/types.js';
 import { generateText, type LanguageModel } from 'ai';
 import { PermissionBroker, type Approver, wordsMayAnswer } from './permissions.js';
-import { AutomationScheduler, describeSchedule } from './scheduler.js';
+import { AutomationScheduler, describeSchedule, nextRun } from './scheduler.js';
 import { SkillRegistry } from './skills.js';
 import { PluginManager } from './plugins.js';
 import { Compactor, contextSize, historyBudget, tooLong } from './compact.js';
@@ -51,6 +51,7 @@ import { RunLog, type Run } from './runs.js';
 import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { newsOf, newsPage, noteVersion, type News } from './news.js';
+import { Cards } from './cards.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
 import { goesOn, isQuestion, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, namesFolder, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
@@ -268,6 +269,8 @@ export class Jini extends EventEmitter {
   readonly trust: Trust;
   readonly workshop: Workshop;
   readonly sculptor: Sculptor;
+  /** What the user has up to look at. */
+  readonly cards: Cards;
   readonly shopTalk: ShopTalk;
   /** How many windows are open that can draw. */
   windowsOpen: () => number = () => 0;
@@ -599,6 +602,20 @@ export class Jini extends EventEmitter {
     if (this.onWindows()) this.tools.registerAll(pcTools({ broker: this.broker }));
     this.tools.register(this.undo.tool());
     this.tools.register(placeTool((id) => this.toPlace(id)));
+    this.cards = new Cards({
+      fetch: this.webFetch,
+      search: (q, n, signal) => this.search.search(q, n, signal),
+      // A result that leads into the user's own network was not chosen by the user.
+      read: async (url, signal) => (isPrivateUrl(url) ? '' : (await this.search.read(url, false, signal)).text),
+      where: (p) => this.files.where(p),
+      home: this.files.home,
+      isOpen: () => this.windowsOpen() > 0,
+      changed: (cards, fresh) => this.emitEvent({ type: 'cards.changed', cards, fresh }),
+      usualPlace: { get: () => this.store.getSetting<string>('cards.place'), set: (p) => this.store.setSetting('cards.place', p) },
+      reminders: () => this.sayReminders(),
+      agents: () => this.sayAgents()
+    });
+    this.tools.registerAll(this.cards.tools());
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
     this.live = new Live({
@@ -1067,6 +1084,9 @@ export class Jini extends EventEmitter {
       if (says) return this.say(session(), clean, says);
       const place = wantsPlace(clean);
       if (place && this.toPlace(place.id)) return this.say(session(), clean, SAY_PLACE[place.id] ?? `${place.label} is open.`);
+      // "Pull up the weather", and "bigger", "next" or "close it" for what is up already.
+      const shown = await this.cards.quick(clean, AbortSignal.timeout(9000));
+      if (shown) return this.say(session(), clean, shown);
     }
     const model = await this.agentModel();
     if (model) return this.handleWithAgent(clean, model, opts);
@@ -1267,6 +1287,26 @@ export class Jini extends EventEmitter {
     return this.freefall.start();
   }
 
+  /** What comes up, for the card and to be said. */
+  private sayReminders(now = Date.now()): string {
+    const next = this.scheduler
+      .list()
+      .filter((a) => a.enabled)
+      .map((a) => ({ name: a.name, at: nextRun(a, now) }))
+      .filter((a) => Number.isFinite(a.at))
+      .sort((a, b) => a.at - b.at);
+    if (!next.length) return 'Nothing is coming up.';
+    const when = (at: number) => new Date(at).toLocaleString('en-US', { ...(at - now < 20 * 3600_000 ? {} : { weekday: 'long' }), hour: 'numeric', minute: '2-digit' });
+    return `${next.length === 1 ? 'One thing is' : `${next.length} things are`} coming up. ${next.slice(0, 3).map((a) => `${a.name}, ${when(a.at)}`).join('. ')}.`;
+  }
+
+  private sayAgents(): string {
+    const open = this.jobs.open().filter((j) => j.state === 'working');
+    const b = this.board();
+    const busy = [...open.map((j) => `I am on "${j.goal.slice(0, 80)}"`), ...b.working.map((r) => `${r.name} is on "${r.task.split('\n')[0]!.slice(0, 80)}"`), ...b.outside.filter((o) => o.status !== 'done').map((o) => `${o.name} ${o.status === 'waiting' ? 'may need you' : 'is working'}`)];
+    return busy.length ? `${busy.slice(0, 4).join('. ')}.` : 'Nobody is working on anything right now.';
+  }
+
   /** Which Jini this is, and what the last update brought. */
   news(): News {
     return newsOf(this.store);
@@ -1288,7 +1328,7 @@ export class Jini extends EventEmitter {
     ];
     const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
     const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}`;
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}${has('card') ? this.cards.page() : ''}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */
