@@ -122,6 +122,8 @@ export function mendGlobe(raw: unknown): unknown {
   return { ...known, ...extra, do: did === 'show' && !l.length && at.length ? 'find' : did, ...(at.length ? { places: at.slice(0, 8) } : {}), ...(l.length ? { layers: l } : {}) };
 }
 
+const cloudUrl = (k: string, z: number, x: number, y: number): string => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/${k.split(' ')[0]}_CorrectedReflectance_TrueColor/default/${k.split(' ')[1]}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`;
+
 export class Globe {
   state: GlobeState = { ...EMPTY };
   /** What the window shows and what is pointed at. Nothing while the globe is not on the screen. */
@@ -247,9 +249,23 @@ export class Globe {
   /** The whole earth as NASA's satellite saw it yesterday, with its clouds. */
   cloudTile(z: number, x: number, y: number): Promise<string | null> {
     if (![z, x, y].every(Number.isInteger) || z < 0 || z > 4 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return Promise.resolve(null);
-    // The newest day that is whole everywhere.
-    const day = new Date(this.now() - 30 * 3600_000).toISOString().slice(0, 10);
-    return this.piece(`c${day}${z}/${x}/${y}`, `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${day}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`);
+    return this.sky_().then((k) => (k ? this.piece(`c${k}${z}/${x}/${y}`, cloudUrl(k, z, x, y)) : null));
+  }
+  /** Which satellite has a whole day: now and then one of them has a gap. All pieces come from the same one. */
+  private cloudy?: { at: number; of: Promise<string | undefined> };
+  private sky_(): Promise<string | undefined> {
+    if (this.cloudy && this.now() - this.cloudy.at < 6 * 3600_000) return this.cloudy.of;
+    const of = (async () => {
+      for (const h of [30, 54, 78]) {
+        const day = new Date(this.now() - h * 3600_000).toISOString().slice(0, 10);
+        for (const sat of ['VIIRS_NOAA20', 'VIIRS_NOAA21', 'MODIS_Terra']) if (await this.piece(`c${sat} ${day}0/0/0`, cloudUrl(`${sat} ${day}`, 0, 0, 0)).catch(() => null)) return `${sat} ${day}`;
+      }
+      return undefined;
+    })();
+    this.cloudy = { at: this.now(), of };
+    // Nobody answered: it is asked again in a while and not for each piece.
+    void of.then((k) => !k && this.cloudy?.of === of && (this.cloudy.at = this.now() - 6 * 3600_000 + 60_000));
+    return of;
   }
   tile(z: number, x: number, y: number): Promise<string | null> {
     if (![z, x, y].every(Number.isInteger) || z < 0 || z > 14 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return Promise.resolve(null);

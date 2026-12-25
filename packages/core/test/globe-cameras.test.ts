@@ -104,14 +104,23 @@ describe('many eyes at once', () => {
   });
 });
 describe('pictures of the earth from above', () => {
+  it('takes the clouds of another satellite when one has a gap', async () => {
+    const urls: string[] = [];
+    const ok = (u: string) => /MODIS_Terra|2026-12-23\/.*NOAA/.test(u);
+    const g = new Globe({ get: async (u: string) => (urls.push(u), { ok: ok(u), status: ok(u) ? 200 : 404, arrayBuffer: async () => new Uint8Array([1]).buffer, text: async () => '' }), kept: { get: () => undefined, set: () => undefined }, isOpen: () => true, changed: () => undefined, now: () => Date.parse('2026-12-25T12:00:00Z') } as never);
+    expect(await Promise.all([g.cloudTile(3, 5, 3), g.cloudTile(3, 4, 3)])).toEqual(['AQ==', 'AQ==']);
+    expect(urls.filter((u) => /Level9\/3\//.test(u)).every((u) => u.includes('MODIS_Terra'))).toBe(true);
+    expect(urls).toHaveLength(5);
+  });
   it('asks for tiles by row and column, and never for one that does not exist', async () => {
     const urls: string[] = [];
     const g = new Globe({ get: async (u: string) => (urls.push(u), { ok: true, status: 200, headers: new Headers({ 'content-type': 'image/jpeg' }), arrayBuffer: async () => new Uint8Array([255, 216, 255]).buffer, text: async () => '' }), kept: { get: () => undefined, set: () => undefined }, isOpen: () => true, changed: () => undefined, now: () => Date.parse('2026-12-25T12:00:00Z') } as never);
     expect(await g.photoTile(5, 23, 14)).toBeTruthy();
     expect(await g.cloudTile(3, 5, 3)).toBeTruthy();
     expect(urls[0]).toMatch(/s2cloudless_3857\/default\/g\/5\/14\/23\.jpg$/);
-    expect(urls[1]).toMatch(/2026-12-24\/GoogleMapsCompatible_Level9\/3\/3\/5\.jpg$/);
+    expect(urls[1]).toMatch(/VIIRS_NOAA20_.*2026-12-24\/GoogleMapsCompatible_Level9\/0\/0\/0\.jpg$/);
+    expect(urls[2]).toMatch(/2026-12-24\/GoogleMapsCompatible_Level9\/3\/3\/5\.jpg$/);
     for (const [z, x, y] of [[3, 8, 0], [-1, 0, 0], [30, 1, 1], [3.5, 1, 1]] as const) expect(await g.photoTile(z, x, y)).toBeNull();
-    expect(urls).toHaveLength(2);
+    expect(urls).toHaveLength(3);
   });
 });

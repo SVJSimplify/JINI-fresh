@@ -39,6 +39,7 @@ ck('where planes come from and go to', r.length > 4, `${r.length} of 12: ${r.sli
 const jpg = (b) => b && Buffer.from(b, 'base64');
 const e = jpg(await g.photoTile(11, 1470, 923).catch((x) => (console.log(x.message), '')));
 ck('Hyderabad from above', e?.length > 3000 && e[0] === 0xff && e[1] === 0xd8, `${e?.length} bytes`);
+console.log('   clouds from', await g.sky_());
 const cl = jpg(await g.cloudTile(3, 5, 3).catch((x) => (console.log(x.message), '')));
 ck('the clouds of yesterday', cl?.length > 3000 && cl[0] === 0xff && cl[1] === 0xd8, `${cl?.length} bytes`);
 import { CAMERA_CITIES } from '../../dist/globe-cameras.js';
