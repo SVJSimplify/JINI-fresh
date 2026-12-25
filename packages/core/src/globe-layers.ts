@@ -299,14 +299,24 @@ async function radio(get: Get, a: Ask): Promise<Layer> {
 }
 
 async function news(get: Get): Promise<Layer> {
-  const r = await json<{ articles?: { url: string; title: string; seendate: string; domain: string; sourcecountry: string }[] }>(get, 'https://api.gdeltproject.org/api/v2/doc/doc?query=(breaking%20OR%20live)%20sourcelang:english&mode=artlist&maxrecords=75&format=json&timespan=6h&sort=hybridrel');
+  type A = { url: string; title: string; domain: string; more?: string };
+  // GDELT lets few in at a time. Then the headlines of the BBC, in the feed it publishes for this.
+  const bbc = async (): Promise<{ articles: A[] }> => {
+    const x = await get('https://feeds.bbci.co.uk/news/world/rss.xml', { headers: UA, signal: AbortSignal.timeout(15_000) });
+    if (!x.ok) throw new Error('The news services do not answer right now');
+    const part = (i: string, t: string) => (new RegExp(`<${t}>(?:<!\\[CDATA\\[)?([^]*?)(?:\\]\\]>)?</${t}>`).exec(i)?.[1] ?? '').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').trim();
+    return { articles: [...(await x.text()).matchAll(/<item>([^]*?)<\/item>/g)].map((m) => ({ title: part(m[1]!, 'title'), url: part(m[1]!, 'link'), more: part(m[1]!, 'description'), domain: 'the BBC' })).filter((a) => a.title && /^https:\/\//.test(a.url)) };
+  };
+  let from = 'GDELT';
+  const r = await json<{ articles?: A[] }>(get, 'https://api.gdeltproject.org/api/v2/doc/doc?query=(breaking%20OR%20live)%20sourcelang:english&mode=artlist&maxrecords=75&format=json&timespan=6h&sort=hybridrel').catch(() => ((from = 'BBC News'), bbc()));
   const by = new Map<string, Mark>();
   for (const x of r.articles ?? []) {
     // A headline stands where the city in it is, or in the biggest city of the paper's country.
-    const c = CITIES.find((c) => new RegExp(`\\b${c.name}\\b`, 'i').test(x.title)) ?? CITIES.find((c) => new RegExp(`\\b${c.country}\\b`, 'i').test(x.title));
+    const words = `${x.title} ${x.more ?? ''}`;
+    const c = CITIES.find((c) => new RegExp(`\\b${c.name}\\b`, 'i').test(words)) ?? CITIES.find((c) => new RegExp(`\\b${c.country}\\b`, 'i').test(words));
     if (c && !by.has(c.name)) by.set(c.name, { id: `n:${x.url}`, layer: 'news', name: x.title.trim().slice(0, 120), lat: c.lat, lon: c.lon, link: x.url, size: 0.4, info: `From ${x.domain}: ${x.title.trim()}.` });
   }
-  return { from: 'GDELT', items: [...by.values()], note: by.size ? undefined : 'No headline with a place in it right now.' };
+  return { from, items: [...by.values()], note: by.size ? undefined : 'No headline with a place in it right now.' };
 }
 
 async function ships(get: Get, a: Ask, own: (a: Ask) => Promise<Mark[]> | undefined): Promise<Layer> {

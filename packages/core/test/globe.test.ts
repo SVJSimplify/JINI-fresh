@@ -121,6 +121,11 @@ describe('the globe', () => {
     expect(await g.quick('hide the flights')).toBe('Flights are off.');
     expect(await g.quick('go to the terminal')).toBeUndefined();
   });
+  it('headlines stand where they happen, from the BBC when GDELT is full', async () => {
+    const was = get;
+    const g2 = new Globe({ ...(g as unknown as { d: ConstructorParameters<typeof Globe>[0] }).d, get: async (u: string) => (u.includes('gdelt') ? { ok: false, status: 429, text: async () => '' } : u.includes('bbci') ? { ok: true, status: 200, text: async () => '<rss><item><title><![CDATA[Floods hit the coast]]></title><description><![CDATA[Thousands leave Jakarta &amp; go north]]></description><link>https://www.bbc.com/news/1</link></item><item><title>Nothing with a place</title><link>https://www.bbc.com/news/2</link></item></rss>' } : was(u)) });
+    expect(await g2.data('news')).toMatchObject({ from: 'BBC News', items: [{ name: 'Floods hit the coast', info: 'From the BBC: Floods hit the coast.', link: 'https://www.bbc.com/news/1' }] });
+  });
   it('finds the space station and one flight', async () => {
     expect(await g.quick('where is the ISS?')).toMatch(/^The ISS is 4\d0 kilometres up, .*, going 27,\d00 kilometres an hour\.$/);
     expect(g.state.follow).toBe('o:25544');

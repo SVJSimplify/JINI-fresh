@@ -267,7 +267,7 @@ export class Globe {
     if (l === 'launches') return r.items[0]!.info;
     if (l === 'air' || l === 'weather') return places.length ? r.items.filter((i) => places.some((p) => apart(p, i) < 30)).map((i) => i.info).join(' ') || 'Here it is.' : l === 'air' ? `The worst air right now is in ${list([...r.items].sort((a, b) => Number(b.label) - Number(a.label)).slice(0, 3).map((i) => `${i.name} with ${i.label}`))}.` : 'Here are the temperatures.';
     if (l === 'people' || l === 'mine') return r.items.slice(0, 4).map((i) => i.info).join(' ');
-    return `${r.items.length} ${LAYERS[l].label.toLowerCase()}.${l === 'cameras' || l === 'ships' ? ` ${r.note ?? ''}` : ''}`.trim();
+    return `${r.items.length} ${r.items.length === 1 ? LAYERS[l].label.toLowerCase().replace(/(?:(o)e)?s$/, '$1') : LAYERS[l].label.toLowerCase()}.${l === 'cameras' || l === 'ships' ? ` ${r.note ?? ''}` : ''}`.trim();
   }
 
   async flyTo(name: string): Promise<string | undefined> {
@@ -419,8 +419,9 @@ export class Globe {
     }
     const dark = sunHeight(p.lat, p.lon, new Date(this.now())) < -4;
     if (dark) mind.push('it is dark');
-    const fine = `${w ? `${w.now.temp} degrees` : ''}${w && a ? ', and ' : ''}${a ? `the air is ${airWord(a.aqi)} with ${a.aqi}` : ''}`;
-    return bad.length ? `I would not, in ${p.name}: ${list(bad)}.${mind.length ? ` Also, ${list(mind)}.` : ''}` : mind.length ? `You can, but ${list(mind)}. Otherwise ${fine}.` : `Yes, a good time in ${p.name}: ${fine}.`;
+    const good = a && a.aqi <= 100;
+    const fine = `${w ? `${w.now.temp} degrees` : ''}${w && good ? ', and ' : ''}${good ? `the air is ${airWord(a.aqi)} with ${a.aqi}` : ''}`;
+    return bad.length ? `I would not, in ${p.name}: ${list(bad)}.${mind.length ? ` Also, ${list(mind)}.` : ''}` : mind.length ? `You can, but ${list(mind)}. ${fine ? `Otherwise ${fine}.` : ''}`.trim() : `Yes, a good time in ${p.name}: ${fine}.`;
   }
 
   /** What the day brings, as facts. How it is said is up to whoever says it. */
