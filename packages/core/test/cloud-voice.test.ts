@@ -29,7 +29,7 @@ const box = (fetch: ReturnType<typeof service>['fetch']) => {
   const heard: FromWorker[] = [];
   const onSwitch = vi.fn();
   const store = new Store(':memory:');
-  return { heard, onSwitch, store, v: new VoiceBox({ dataDir: dir, store, fetch, onStatus: vi.fn(), on: (m) => heard.push(m), onSwitch }) };
+  return { heard, onSwitch, store, v: new VoiceBox({ dataDir: dir, store, fetch, detector: () => new Gate(), onStatus: vi.fn(), on: (m) => heard.push(m), onSwitch }) };
 };
 /** 40 ms pieces, as the microphone sends them. */
 function talk(v: { post(m: { t: 'pcm'; pcm: Uint8Array }): void }, seconds: number, loud: number) {

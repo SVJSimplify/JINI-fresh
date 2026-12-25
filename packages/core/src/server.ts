@@ -357,6 +357,12 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     // Terminals the user shares with Jini. On the PC only.
     'shells.list': () => jini.shells.list(),
+    'shells.goOn': (p) => {
+      const s = jini.shells.list().find((x) => x.id === p.id);
+      // Its last conversation is still open here, and two in one would write over each other.
+      if (s) jini.coders.letGo(s.folder);
+      return jini.shells.goOn(need(p.id, 'id'));
+    },
     'shells.open': (p) => jini.shells.open({ folder: typeof p.folder === 'string' ? p.folder : undefined, shell: p.shell === 'cmd' || p.shell === 'bash' || p.shell === 'powershell' ? p.shell : undefined, by: 'you', cols: Number(p.cols), rows: Number(p.rows) }),
     'shells.past': (p) => jini.shells.past(need(p.id, 'id')),
     'shells.write': (p) => jini.shells.write(need(p.id, 'id'), String(p.data ?? '')),

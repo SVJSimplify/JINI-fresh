@@ -602,6 +602,10 @@ export class Stage {
 
   // ---------------------------------------------------------------- hands and mouse
 
+  rhythm(gap: number): void {
+    this.way.gap = gap;
+  }
+
   /** Taken in the hand, or let go. */
   hold(on: boolean): void {
     this.way.hold(on, performance.now() / 1000);

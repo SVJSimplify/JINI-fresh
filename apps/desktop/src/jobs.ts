@@ -12,6 +12,8 @@ export interface JobStep {
   result?: string;
   replaced?: boolean;
   check?: boolean;
+  /** The terminal in which it can be watched. */
+  view?: string;
   startedAt?: number;
   endedAt?: number;
   tools: { key?: string; tool: string; title?: string; args?: unknown; status: string; note?: string; out?: string; startedAt?: number; ms?: number }[];
@@ -20,7 +22,7 @@ export interface JobStep {
 
 /** What was done for one step of a job, in order. */
 export function itemsOf(s: JobStep): Item[] {
-  const tools = s.tools.filter((t) => !/^Plan: /.test(t.title ?? "")).map((t, i): Item => ({ kind: "tool", id: t.key ?? `${s.id}${i}`, tool: t.tool, title: t.title, status: t.status, message: t.out ?? t.note, args: t.args, target: targetOf(t.args), startedAt: t.startedAt, ms: t.ms }));
+  const tools = s.tools.filter((t) => !/^(Plan|Went ahead in [^:]*): /.test(t.title ?? "")).map((t, i): Item => ({ kind: "tool", id: t.key ?? `${s.id}${i}`, tool: t.tool, title: t.title, status: t.status, message: t.out ?? t.note, args: t.args, target: targetOf(t.args), startedAt: t.startedAt, ms: t.ms }));
   const said = (s.asides ?? []).map((a): Item => ({ kind: a.kind, id: a.id, text: a.text, ms: a.ms, startedAt: a.at }));
   return [...tools, ...said].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
@@ -60,6 +62,18 @@ client.onEvent((e) => {
   const j = e.job as Job;
   put([j, ...(jobs ?? []).filter((x) => x.id !== j.id)].sort((a, b) => b.no - a.no));
 });
+
+// A message can get lost, and then a task would look as if it never ended. So as long as one is open, the record is read again now and then.
+if (typeof window !== "undefined")
+  window.setInterval(() => {
+    if (document.hidden || client.status !== "connected" || !jobs?.some((j) => j.state === "working" || j.state === "waiting")) return;
+    const seen = jobs;
+    void client.call<Job[]>("jobs.list").then(
+      // What came in the meantime is newer.
+      (now) => jobs === seen && put(now),
+      () => undefined
+    );
+  }, 8000);
 
 const subscribe = (f: () => void) => {
   subs.add(f);

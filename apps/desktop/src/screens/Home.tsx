@@ -27,6 +27,7 @@ import { Hud } from "../hud/Hud";
 import { go } from "../nav";
 import { Mission } from "../hud/Mission";
 import { putAway, useMission } from "../hud/watching";
+import { AtWork } from "./Terminal";
 import * as voice from "../voice";
 import { t, useLook } from "../look";
 
@@ -441,6 +442,7 @@ function Dock({ chat, current, mode, empty, queue, drop }: { chat: Chat; current
         ))}
       </AnimatePresence>
       {chat.todos.length > 0 && !empty && planned && <Plan todos={chat.todos} />}
+      <AtWork />
       <Approval queue={queue} drop={drop} docked />
       {says && <p className="dock-says" role="status">{says}</p>}
       <VoiceTrouble />

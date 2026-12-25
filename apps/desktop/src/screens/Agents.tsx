@@ -11,6 +11,7 @@ import { Face } from "../components/Face";
 import { Focus } from "../components/Focus";
 import { Blank, count, Dot, ease, Offline, Page, Rows, RowText, Sure, Waiting, when, type Tone } from "../components/Page";
 import { Steps } from "../components/Steps";
+import { showTerminal } from "./Terminal";
 import { useAct, useCoreEvent, useOnline, useRpc } from "../hooks";
 import { t } from "../look";
 import { folderName, useBoard, type Board, type Outside, type Run } from "../runs";
@@ -380,6 +381,7 @@ function Whole({ r }: { r: Run }) {
           ))}
         </ul>
       )}
+      {r.view && <Button label={r.status === "running" ? "Watch it work" : "See its terminal"} size="sm" variant="ghost" onClick={() => void showTerminal(r.view!)} />}
       {r.steps.length > 0 && <Steps small live={r.status === "running"} since={r.startedAt} items={itemsOf(r)} />}
       {r.result && <p>{r.result}</p>}
     </div>

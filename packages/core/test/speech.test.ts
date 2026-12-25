@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { even, voiceDetector } from '../src/speech/detect.js';
 import { Speech } from '../src/speech/index.js';
 import { Sentences, Talk, type TalkDeps } from '../src/speech/talk.js';
 import { Turn, endsOpen, isNod, isNoise, patience, tidy, type Heard } from '../src/speech/turn.js';
@@ -108,6 +109,67 @@ describe('a spoken conversation', () => {
     expect(x.asked).toEqual(['Open Notepad']);
     expect(x.said()).toEqual(['It is open now.', 'Anything else?']);
   });
+  describe('a pause in the middle of a sentence', () => {
+    /** An answer that takes as long as the test wants. */
+    const slow = (o: Partial<TalkDeps> = {}) => {
+      const ends: ((r: { reply: string; job?: number }) => void)[] = [];
+      const x = make({ handle: (text) => (x.asked.push(text), x.t.begun('s', `g${x.asked.length}`), new Promise((r) => ends.push(r))), ...o });
+      const say = async (text: string) => (x.t.heard({ t: 'started' }), x.t.heard({ t: 'final', text, ms: 1 }), await tick());
+      return { ...x, ends, say };
+    };
+    it('what comes after it belongs to what came before, and only the whole is answered', async () => {
+      let k = 1;
+      const x = slow({ pace: { get: () => k, set: (n) => void (k = n) } });
+      await x.t.start('talk', 's');
+      await x.say('Can you open the.');
+      await x.say('file from yesterday?');
+      expect(x.asked).toEqual(['Can you open the.', 'Can you open the file from yesterday?']);
+      expect(x.cancelled).toEqual(['s']);
+      x.ends[0]!({ reply: 'Stopped.' });
+      x.ends[1]!({ reply: 'It is open.' });
+      await tick();
+      expect(x.said()).toEqual(['It is open.']);
+      // From now on it waits a little longer.
+      expect(k).toBeGreaterThan(1.1);
+      expect(x.post.filter((m) => m.t === 'pace').at(-1)).toEqual({ t: 'pace', k });
+    });
+    it('a noise in between changes nothing, and the answer is not lost', async () => {
+      const x = slow();
+      await x.t.start('talk', 's');
+      await x.say('What time is it?');
+      x.t.heard({ t: 'started' });
+      x.ends[0]!({ reply: 'It is nine.' });
+      await tick();
+      expect(x.said()).toEqual([]);
+      x.t.heard({ t: 'final', text: '', ms: 1 });
+      expect(x.said()).toEqual(['It is nine.']);
+      expect(x.asked).toHaveLength(1);
+    });
+    it('once something was done, what is said next is something new', async () => {
+      const x = slow();
+      await x.t.start('talk', 's');
+      await x.say('Open Notepad.');
+      x.t.step('g1');
+      await x.say('Write a shopping list.');
+      expect(x.asked).toEqual(['Open Notepad.', 'Write a shopping list.']);
+      expect(x.cancelled).toEqual([]);
+      const y = slow();
+      await y.t.start('talk', 's');
+      await y.say('Build me a site.');
+      y.ends[0]!({ reply: 'Claude Code starts on that now.', job: 3 });
+      await tick();
+      await y.say('What time is it?');
+      expect(y.asked[1]).toBe('What time is it?');
+    });
+    it('stop still means stop', async () => {
+      const x = slow();
+      await x.t.start('talk', 's');
+      await x.say('Tell me about Goa.');
+      await x.say('Stop.');
+      expect(x.asked).toHaveLength(1);
+      expect(x.cancelled).toEqual(['s']);
+    });
+  });
   it('writes down what is dictated without sending it anywhere', async () => {
     const x = make();
     await x.t.start('dictate', 's');
@@ -153,7 +215,7 @@ describe('a spoken conversation', () => {
     expect(post).toEqual([]);
     up();
     await on;
-    expect(post).toEqual([{ t: 'listen', mode: 'talk' }, { t: 'pcm', pcm: new Uint8Array([1, 2]) }]);
+    expect(post).toEqual([{ t: 'pace', k: 1 }, { t: 'listen', mode: 'talk' }, { t: 'pcm', pcm: new Uint8Array([1, 2]) }]);
   });
   it('is off when it is off', async () => {
     const x = make();
@@ -171,4 +233,29 @@ it('says that the voice is missing instead of failing later', async () => {
   await expect(s.wake()).rejects.toThrow('not set up yet');
   expect(existsSync(s.dir)).toBe(false);
   s.close();
+});
+
+describe('telling a voice from other sounds', () => {
+  it('a hum, a hiss and a knock are not speech', () => {
+    const d = voiceDetector();
+    // Not on every machine that runs the tests is the engine there. Jini then goes by loudness.
+    if (!d) return;
+    let heard = 0;
+    for (let i = 0; i < 200; i++) if (d.speech(new Float32Array(512).map((_, k) => Math.sin((i * 512 + k) / 20) * 0.1 + (Math.random() - 0.5) * 0.05 + (i % 40 === 0 && k < 200 ? (Math.random() - 0.5) * 0.8 : 0)))) heard++;
+    expect(heard).toBeLessThan(4);
+  });
+  it('makes soft words louder without bending them, and leaves loud ones alone', () => {
+    const wave = (v: number) => new Float32Array(16000).map((_, i) => Math.sin(i / 9) * v);
+    const soft = even(wave(0.05));
+    const top = Math.max(...soft);
+    expect(top).toBeGreaterThan(0.4);
+    // Everywhere the same factor.
+    expect(soft[500]! / wave(0.05)[500]!).toBeCloseTo(soft[15000]! / wave(0.05)[15000]!, 3);
+    expect(even(wave(0.6))[100]).toBe(wave(0.6)[100]);
+    expect(even(new Float32Array(0))).toHaveLength(0);
+  });
+  it('waits longer for someone who thinks in between', () => {
+    expect(patience('What time is it now?', 'talk')).toBeLessThan(patience('I went to the shop.', 'talk'));
+    expect(patience('Open the', 'talk')).toBeGreaterThan(2000);
+  });
 });

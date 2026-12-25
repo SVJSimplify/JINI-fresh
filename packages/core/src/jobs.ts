@@ -218,7 +218,7 @@ export class Jobs {
    * Steps that do not need each other are done side by side, one for each worker. Whoever has two of them does
    * one after the other. A question, a failure or a change waits until everybody has put down what they hold.
    */
-  private async loop(l: { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string }): Promise<void> {
+  private async loop(l: { job: Job; ac: AbortController; stepAc?: AbortController; changed?: string; looks?: number }): Promise<void> {
     const { job, ac } = l;
     const going = new Map<Step, Promise<{ step: Step; r: StepOutcome }>>();
     let question: string | undefined;
@@ -288,12 +288,17 @@ export class Jobs {
   }
 
   /** Was the goal met? True when the job is over, or was stopped. */
-  private async lastLook(l: { job: Job; ac: AbortController; changed?: string }, step: Step, signal: AbortSignal): Promise<boolean> {
+  private async lastLook(l: { job: Job; ac: AbortController; changed?: string; looks?: number }, step: Step, signal: AbortSignal): Promise<boolean> {
     const { job, ac } = l;
     Object.assign(step, { state: 'doing', startedAt: this.now(), endedAt: undefined });
     job.state = 'working';
     this.write(job);
-    const c = await this.work.check(job, step, signal).catch((e: Error) => (signal.aborted ? undefined : { met: false, evidence: `I could not check it: ${e.message}`, answer: '' }));
+    const c = await this.work.check(job, step, signal).catch(() => {
+      if (signal.aborted) return undefined;
+      // Not being able to look is no sign that it went wrong. The steps said how they went.
+      const done = job.steps.filter((s) => s.state === 'done' && !s.check);
+      return { met: this.outcome(job) === 'done', evidence: 'Every step reported that it worked. I could not look at it once more myself.', answer: done.at(-1)?.result ?? '' };
+    });
     step.endedAt = this.now();
     if (ac.signal.aborted) return true;
     if (!c) {
@@ -303,8 +308,9 @@ export class Jobs {
     step.state = c.met ? 'done' : 'failed';
     step.result = c.evidence;
     job.evidence = c.evidence;
-    // Not there yet, and it has not tried often: what is missing becomes the next steps.
-    if (!c.met && job.changes < MAX_CHANGES + 2) {
+    // Not there yet: what is missing becomes the next steps, once. After that the person hears how far it got, instead of waiting for work that never ends.
+    l.looks = (l.looks ?? 0) + 1;
+    if (!c.met && l.looks < 2 && job.changes < MAX_CHANGES + 2) {
       this.write(job);
       await this.revise(job, `Looking at the whole, the goal is not met yet: ${c.evidence.slice(0, 600)}. Plan what is still missing.`, ac.signal);
       if (ac.signal.aborted) return true;
@@ -356,6 +362,15 @@ export class Jobs {
     const s = l?.job.steps.find((x) => x.id === stepId);
     if (!l || !s) return;
     note(s, t);
+    this.write(l.job);
+  }
+
+  /** Where one can see it being done. */
+  watch(id: string, stepId: string, view: string): void {
+    const l = this.live.get(id);
+    const s = l?.job.steps.find((x) => x.id === stepId);
+    if (!l || !s) return;
+    s.view = view;
     this.write(l.job);
   }
 

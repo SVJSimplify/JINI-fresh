@@ -11,6 +11,8 @@ export interface Run {
   sessionId?: string;
   /** The folder it works in, when it has one. */
   folder?: string;
+  /** The terminal in which it can be watched. */
+  view?: string;
   /** Its own plan, when it makes one. */
   plan?: { text: string; done: boolean; now?: boolean }[];
   /** Given by hand on the Agents page, so its end is told there. */
@@ -94,6 +96,11 @@ export class RunLog {
     this.write(r);
     this.onChange?.(structuredClone(r));
     return r;
+  }
+
+  view(id: string, terminal: string): void {
+    const r = this.live.get(id);
+    if (r) r.view = terminal;
   }
 
   /** Notes that a person gave this work on the Agents page. */

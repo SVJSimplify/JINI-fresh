@@ -1,3 +1,4 @@
+import { Shutter } from "./shutter";
 import { Gestures, type Doing, type HandView, type Hands3D, type SeenHand } from "./gestures";
 
 /**
@@ -49,7 +50,9 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
   } catch (e) {
     throw new Error(why(e));
   }
-  const end = () => stream.getTracks().forEach((t) => t.stop());
+  const shutter = new Shutter(stream.getVideoTracks()[0]!);
+  // Given back before the camera is let go, or it would keep the short shutter for the next program.
+  const end = () => void shutter.back().finally(() => stream.getTracks().forEach((t) => t.stop()));
   const video = document.createElement("video");
   const worker = new Worker("/hands-worker.js");
   try {
@@ -103,6 +106,8 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
         // A webcam's own picture is about one picture old when it arrives.
         const old = now - data.at! + Math.min(33, shot);
         behind += (old - behind) * 0.1;
+        shutter.see(1000 / shot, now);
+        to.rhythm?.(shot / 1000);
         tell({ ...g.see(data.hands ?? [], data.at! / 1000, old / 1000), speed: { camera: 1000 / shot, found: 1000 / gap, drawn: 1000 / drawGap, finding: data.ms ?? 0, behind: behind + drawGap } });
         next();
       };

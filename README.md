@@ -27,13 +27,15 @@ The first time you choose where that happens. **Online service:** paste a [Deepg
 
 Switch on **Hey Jini** in Settings and it listens for its name, so nothing has to be pressed. The microphone then stays open while Jini runs. A tiny model on this PC (17 MB) knows only that name, and nothing is kept or sent before you say it.
 
+With an online service, a small model on this PC (Silero, 0.6 MB) tells your voice from a fan or a keyboard, so only speech is sent. If you go on after a pause, both halves are answered as one, and Jini learns how long you like to think.
+
 In the code: `packages/core/src/speech` (`turn.ts` decides when you have finished, `talk.ts` holds the conversation, `worker.ts` runs the models in a process of its own) and `apps/desktop/src/voice.ts` (microphone and speaker). Recognition is Parakeet TDT 0.6B v2 and the voice Supertonic 3, both through sherpa-onnx.
 
 ## The workshop
 
 Say "build me a lighthouse on a rock" and Jini builds it in 3D out of named parts, looks at a picture of the result when its language model can see, and puts right what it got wrong. Look at it as a real thing or as a hologram, turn it, take it apart, and ask for changes. Six models come with it.
 
-**Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, palms together to make it whole, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. More light makes it quicker: webcams slow down in the dark. A sign shows while the camera is on.
+**Use your hands** switches the webcam on: pinch and move to turn, two pinches to come closer, open hands apart to take it to pieces, palms together to make it whole, a pinch on a piece to take it out. Hands are found on this PC, and no picture is saved or sent. More light makes it quicker: webcams slow down in the dark. Where the camera allows it, Jini sets a shorter shutter then, and gives the camera its own setting back afterwards. A sign shows while the camera is on.
 
 **Point and talk.** Rest the mouse on a part, press it, or point with your first finger, and say "what is this?", "make this red", "bigger", "take it out" or "undo". Those happen at once, without a language model. Anything else goes to the model, which knows what you point at. The wave button in the workshop starts a conversation without leaving it.
 
@@ -46,6 +48,10 @@ Give one bigger goal, and Jini divides it among Claude Code, Codex, your own age
 ## One terminal for both
 
 Terminal is a real one: PowerShell, Command Prompt or Git Bash. Jini sees what is on it, so you can ask about an error or let it type. It asks before a command that changes something.
+
+**Watching Claude Code and the others.** When Jini gives work to Claude Code, Codex or another agent, a terminal of its own shows it live: what it says, each command with its output, and every change to a file line by line. When it is done, "Go on in Claude Code yourself" opens the same conversation in the agent's own window.
+
+One yes is enough. Name a folder yourself, or allow it once, and the agent changes files and runs commands in there without asking again, until Jini is closed. It still asks before it deletes something, publishes, touches passwords or leaves the folder. If you would rather be asked each time, switch that on in Settings.
 
 In Settings you can name folders of single projects where Jini, Claude Code and Codex may change files and run commands without asking. Publishing, deleting a lot and anything that reaches outside the folder is still asked about.
 

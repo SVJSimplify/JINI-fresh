@@ -13,6 +13,8 @@ export type ToWorker =
   | { t: 'listen'; mode: 'dictate' | 'talk' }
   | { t: 'pcm'; pcm: Uint8Array }
   | { t: 'commit' }
+  /** How long this person thinks between two parts of a sentence. 1 is usual. */
+  | { t: 'pace'; k: number }
   | { t: 'deaf' }
   | { t: 'talking'; on: boolean; asks?: boolean }
   /** `quick`: nothing is being heard yet, so being early counts more than the last bit of polish. */
@@ -67,6 +69,7 @@ let vad: InstanceType<Sherpa['Vad']> | undefined;
 let turn: Turn | undefined;
 let rest = new Float32Array(0);
 let sentLevel = 0;
+let pace = 1;
 
 async function load(m: Extract<ToWorker, { t: 'load' }>): Promise<void> {
   sherpa ??= createRequire(import.meta.url)('sherpa-onnx-node') as Sherpa;
@@ -112,6 +115,7 @@ function listen(mode: 'dictate' | 'talk'): void {
   rest = new Float32Array(0);
   turn = new Turn({
     mode,
+    pace: () => pace,
     hear,
     on: (h: Heard) => {
       if (h.t === 'final') send({ t: 'final', text: h.text, ms: h.ms });
@@ -222,6 +226,7 @@ process.on('message', (m: ToWorker) => {
     else if (m.t === 'listen') listen(m.mode);
     else if (m.t === 'pcm') pcm(m.pcm);
     else if (m.t === 'commit') turn?.commit();
+    else if (m.t === 'pace') pace = m.k;
     else if (m.t === 'deaf') turn = undefined;
     else if (m.t === 'talking') turn?.jiniTalks(m.on, m.asks);
     else if (m.t === 'say') {

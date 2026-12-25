@@ -11,6 +11,8 @@ import { goesOn, mayNeedPlan, readPlan, ready } from '../src/plan.js';
 import { spoken } from '../src/voice.js';
 import type { JiniEvent } from '../src/contracts.js';
 
+/** It says that work goes on by itself, and that one will hear about it. */
+const TAKEN = /tell you (when|as soon)/;
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
 type Out = string | { tool: string; args: object };
 type Ask = { system: string; user: string; all: string; tools: string[] };
@@ -87,7 +89,7 @@ describe('work in the background', () => {
   it('answers at once, does the steps, checks, and tells the result by itself', async () => {
     const t = setup(normal);
     const r = await t.j.handle(BIG);
-    expect(r).toMatchObject({ reply: 'On it.', job: 1 });
+    expect(r).toMatchObject({ reply: expect.stringMatching(TAKEN), job: 1 });
     await expect.poll(() => t.said().length).toBe(2);
     expect(t.said()[1]).toBe('**Done: Find a cheap flight to Goa**\n\nI found three flights. The cheapest leaves at 6 am.');
     const job = t.j.jobs.list(t.sid)[0]!;
@@ -189,7 +191,7 @@ describe('work in the background', () => {
   it('a slow planner does not keep the user waiting', async () => {
     const t = setup(async (who, a, n) => (who === 'plan' ? (await wait(300), PLAN) : normal(who, a, n)));
     const at = Date.now();
-    expect((await t.j.handle(BIG)).reply).toBe('On it.');
+    expect((await t.j.handle(BIG)).reply).toMatch(TAKEN);
     expect(Date.now() - at).toBeLessThan(280);
     await expect.poll(() => t.said().length).toBe(2);
   });
@@ -197,9 +199,9 @@ describe('work in the background', () => {
   it('an ordinary answer that takes long moves to the background by itself', async () => {
     const t = setup(async (who, a, n) => (who === 'chat' && n === 1 ? { tool: 'open_url', args: { url: 'https://example.com' } } : who === 'chat' && a.user.includes('example') ? (await wait(500), 'The page is open.') : 'Hello!'));
     const r = await t.j.handle('open example.com for me');
-    expect(r).toMatchObject({ reply: 'On it.', job: 1 });
+    expect(r).toMatchObject({ reply: expect.stringMatching(TAKEN), job: 1 });
     expect((await t.j.handle('hi')).reply).toBe('Hello!');
-    await expect.poll(() => t.said()).toEqual(['On it.', 'Hello!', 'The page is open.']);
+    await expect.poll(() => t.said()).toEqual([expect.stringMatching(TAKEN), 'Hello!', 'The page is open.']);
     expect(t.j.jobs.list(t.sid)[0]).toMatchObject({ state: 'done', loose: true, steps: [{ tools: [{ tool: 'open_url', status: 'ok' }] }] });
   });
 
@@ -226,7 +228,7 @@ describe('work in the background', () => {
     const r = await t.j.handle(BIG);
     expect(r.reply).toBe('Find a cheap flight to Goa\n\n1. Search flights to Goa\n2. Compare the three cheapest\n3. Check: three flights with prices are listed\n\nShould I start?');
     expect(t.asked.some((x) => x.who === 'step')).toBe(false);
-    expect((await t.j.handle('sure')).reply).toBe('On it.');
+    expect((await t.j.handle('sure')).reply).toMatch(TAKEN);
     await expect.poll(() => t.j.jobs.list(t.sid)[0]!.state).toBe('done');
     expect(t.j.jobs.list(t.sid)).toHaveLength(1);
   });

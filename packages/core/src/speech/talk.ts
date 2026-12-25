@@ -9,7 +9,7 @@ import type { FromWorker } from './worker.js';
  */
 export interface TalkDeps {
   speech: Pick<Speech, 'wake' | 'post' | 'use'>;
-  handle(text: string, sessionId: string, note: string): Promise<{ reply: string }>;
+  handle(text: string, sessionId: string, note: string): Promise<{ reply: string; /** Work was begun for it. */ job?: number }>;
   cancel(sessionId: string): void;
   /** The person has begun or ended speaking. News from the background waits for a pause. */
   busy?(on: boolean): void;
@@ -19,6 +19,10 @@ export interface TalkDeps {
   play(id: number, pcm: Uint8Array, rate: number): void;
   voice(): { sid: number; speed: number };
   fillerMs?: number;
+  /** Remembers how long this person thinks between two parts of a sentence. */
+  pace?: { get(): number; set(k: number): void };
+  /** Someone who goes on this soon after an answer was begun had not finished. */
+  goesOnMs?: number;
   /** Called by its name, it goes back to waiting after this long without a word. */
   quietMs?: number;
 }
@@ -34,7 +38,7 @@ const TURNS_ROUND = /^(?:no\b|not\b|wait\b|stop\b|actually\b|instead\b|sorry\b|i
 const NAME_ONLY = /^(?:(?:hey|hi|hello|ok|okay|yo)[, ]+)?jini[.!?, ]*$/i;
 /** Longer answers stay in the chat. */
 const MOST = 900;
-const FILLERS = ['One moment.', 'Let me have a look.', 'On it.'];
+const FILLERS = ['One moment.', 'Let me have a look.', 'Just a second.'];
 
 /** Cuts text into pieces to speak, as it arrives. */
 export class Sentences {
@@ -121,6 +125,12 @@ export class Talk {
   private early: Uint8Array[] = [];
   private called = false;
   private quiet?: NodeJS.Timeout;
+  /** What was said last, while nothing has come of it yet: no sound, and no step taken. */
+  private fresh?: { text: string; at: number };
+  /** The person speaks on after a pause that was taken for the end. The answer waits, and is given up once there are words. */
+  private goesOn?: string;
+  private held: string[] = [];
+  private readonly dropped = new Set<number>();
 
   constructor(private readonly d: TalkDeps) {}
 
@@ -149,6 +159,7 @@ export class Talk {
     }
     if ((this.state as TalkState) === 'off') return;
     this.d.speech.use(true);
+    this.d.speech.post({ t: 'pace', k: this.d.pace?.get() ?? 1 });
     this.d.speech.post({ t: 'listen', mode });
     // What was said while it woke up is not lost.
     for (const b of this.early.splice(0)) this.d.speech.post({ t: 'pcm', pcm: b });
@@ -179,6 +190,7 @@ export class Talk {
   /** The window has begun or ended playing. Only it knows when the last sound is out. */
   played(on: boolean): void {
     this.playing = on;
+    if (on) this.fresh = undefined;
     this.d.speech.post({ t: 'talking', on, asks: this.asked });
     if (!this.talking()) return;
     if (on) this.set('speaking');
@@ -212,6 +224,7 @@ export class Talk {
     }
     if (m.t === 'started') {
       if (this.playing) this.hush();
+      else if (this.mode === 'talk' && this.fresh && this.open <= 1 && Date.now() - this.fresh.at < (this.d.goesOnMs ?? 4000)) this.goesOn = this.fresh.text;
       this.set('hearing');
     } else if (m.t === 'partial') {
       // The answer began while the person was still speaking.
@@ -225,14 +238,24 @@ export class Talk {
     this.d.emit({ type: 'voice.heard', text, final: true });
     if (this.ducked) this.d.emit({ type: 'voice.duck', on: (this.ducked = false) });
     if (this.mode === 'dictate') return this.set('listening');
-    if (!text) return this.set(this.playing ? 'speaking' : this.open ? 'thinking' : 'listening');
+    const before = this.goesOn;
+    this.goesOn = undefined;
+    if (!text) {
+      // It was only a noise, so the answer that waited is given.
+      for (const s of this.held.splice(0)) this.say(s);
+      return this.set(this.playing ? 'speaking' : this.open ? 'thinking' : 'listening');
+    }
+    const held = this.held.splice(0);
+    const go = () => held.splice(0).forEach((s) => this.say(s));
     // Only its name: it is listening.
     if (NAME_ONLY.test(text)) {
+      go();
       this.say('Yes?');
       return this.set(this.open ? 'thinking' : 'listening');
     }
     const yes = this.d.answer(text);
     if (yes) {
+      go();
       this.asked = false;
       if (yes === 'on screen') this.say('For this one, please press the button on the screen.');
       else if (yes === 'which') this.say('There is more than one question open. Please choose on the screen.');
@@ -243,10 +266,28 @@ export class Talk {
       if (this.open) this.d.cancel(this.session);
       return this.set('listening');
     }
+    if (before) {
+      this.learn(0.18);
+      if (this.open) this.dropped.add(this.turn);
+      this.hush();
+      if (this.open) this.d.cancel(this.session);
+      return void this.ask(`${before.replace(/[.…]+$/, '')} ${text}`);
+    }
+    go();
+    this.learn(-0.02);
     // "Okay" on its own, when nothing was asked, needs no answer.
     if (this.open && isNod(text)) return this.set('thinking');
     if (this.open && TURNS_ROUND.test(text)) this.d.cancel(this.session);
     void this.ask(text);
+  }
+
+  /** Cut off too early, it waits longer from now on. As long as that does not happen, it gets quicker again. */
+  private learn(by: number): void {
+    if (!this.d.pace) return;
+    const k = Math.round(Math.min(1.8, Math.max(0.85, this.d.pace.get() + by)) * 100) / 100;
+    if (k === this.d.pace.get()) return;
+    this.d.pace.set(k);
+    this.d.speech.post({ t: 'pace', k });
   }
 
   private async ask(text: string): Promise<void> {
@@ -257,6 +298,7 @@ export class Talk {
     this.more = false;
     this.goal = '';
     this.asked = false;
+    this.fresh = { text, at: Date.now() };
     this.set('thinking');
     clearTimeout(this.filler);
     this.filler = setTimeout(() => {
@@ -265,14 +307,19 @@ export class Talk {
     try {
       const r = await this.d.handle(text, this.session, SPOKEN_NOTE);
       // Something else was asked meanwhile. This answer is told when it is there.
+      // Only words came of it so far, or something has been done already.
+      if (mine === this.turn && (r.job || !this.goal)) this.fresh = undefined;
+      if (this.dropped.delete(mine)) return;
       if (mine !== this.turn) return this.news(this.session, r.reply);
       for (const s of this.cut.rest()) this.speakPart(s);
       // Some answers come in one piece, without being written word by word.
       if (!this.saidNow) for (const s of [...new Sentences().add(`${r.reply}\n`)]) this.speakPart(s);
     } catch (e) {
       if (mine === this.turn && !/cancel|abort|stopped/i.test((e as Error).message)) this.say('Sorry, that did not work. Please try again.');
+      if (mine === this.turn) this.fresh = undefined;
     } finally {
       this.open--;
+      this.dropped.delete(mine);
       if (mine === this.turn) {
         clearTimeout(this.filler);
         if (this.talking() && !this.playing && !this.made.size && this.state === 'thinking') this.set('listening');
@@ -294,6 +341,8 @@ export class Talk {
   /** The model goes on to a step. What it said before it is complete. */
   step(goalId: string): void {
     if (!this.talking() || goalId !== this.goal) return;
+    // From here on something has been done for it, and that is not taken back by a word.
+    this.fresh = undefined;
     for (const s of this.cut.rest()) this.speakPart(s);
   }
 
@@ -321,6 +370,7 @@ export class Talk {
   say(text: string): void {
     const t = text.trim();
     if (!t) return;
+    if (this.goesOn) return void this.held.push(t);
     const id = this.next++;
     this.made.add(id);
     const v = this.d.voice();
@@ -329,6 +379,7 @@ export class Talk {
   }
 
   hush(): void {
+    this.held = [];
     this.made.clear();
     this.cut.rest();
     // What is still being written of that answer is not spoken any more either.

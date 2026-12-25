@@ -29,6 +29,10 @@ export interface Step {
   asides?: Aside[];
   startedAt?: number;
   endedAt?: number;
+  /** The folder a coding agent worked in for it. */
+  folder?: string;
+  /** The terminal in which that can be watched. */
+  view?: string;
   /** It failed, and another way was planned for it. */
   replaced?: boolean;
   /** The last step looks whether the goal was really met. */
@@ -54,10 +58,15 @@ const JOIN = /(\band then\b|\bthen\b|\bafter (that|this)\b|\bafterwards\b|\bfina
 /** "Sure" and "yes" go on with what is there. They never start or name anything. */
 export const goesOn = (text: string) => GO_ON.test(text.trim());
 
+const ASKS = /^(?:(?:hey|hi|hello|ok|okay|so|um+|uh+|and|well|jini|genie|please|quick question|one question)[\s,.:!-]+)*(?:what(?!\s+(?:about|if)\b)|why|how(?!\s+about\b)|who|whom|whose|when|where|which|is|are|am|was|were|(?:do|does|did|has|have|had|should|would|could|can|will|may)\s+(?:i|we|they|he|she|it|this|that|there|people|anyone|somebody|someone)\b|do\s+you|does\b|did\s+you|have\s+you|are\s+you|(?:can|could)\s+you\s+(?:tell|explain|say|see|hear)|tell\s+me\s+(?:about|why|how|what|who|when|where|which|if|whether)|explain)\b/i;
+const THEN_DO = /(?:[,.?!;]\s*|\band\s+(?:then\s+|also\s+)?|\bthen\s+)(?:please\s+)?(?:make|create|build|write|save|send|fix|install|open|book|set up|put|organi[sz]e|download|rename|move|prepare|draft)\b/i;
+/** Something the person wants to know, not something to be done. It gets an answer, and never "I'm on it". */
+export const isQuestion = (text: string): boolean => ASKS.test(text.trim()) && !THEN_DO.test(text);
+
 /** Whether it is worth asking for a plan at all. The planner itself can still say it is simple. */
 export function mayNeedPlan(text: string): boolean {
   const t = text.trim();
-  if (goesOn(t) || t.startsWith('/')) return false;
+  if (goesOn(t) || t.startsWith('/') || isQuestion(t)) return false;
   const words = t.split(/\s+/).length;
   if (words < 5 || t.length > 6000) return false;
   const verbs = new Set([...t.matchAll(VERB)].map((m) => m[0].toLowerCase())).size;

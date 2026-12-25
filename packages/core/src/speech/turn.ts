@@ -12,10 +12,13 @@ export interface TurnDeps {
   rate?: number;
   /** The least time between two looks at one sentence while it is still being spoken. */
   lookMs?: number;
+  /** How long this person thinks between two parts of a sentence. 1 is usual. */
+  pace?(): number;
 }
 
 /** A pause this long ends a sentence that sounds complete. Shorter ones cut off people who stop to think. */
 const DONE_MS = 900;
+const ASKED_MS = 700;
 /** Nothing says that it is complete, and nothing that it is not. */
 const MAYBE_MS = 1250;
 /** "Open the" or "and then": more is coming. */
@@ -41,7 +44,9 @@ export const isNod = (text: string): boolean => NODS.test(text.trim());
 /** How long to wait after the last word before answering. */
 export function patience(text: string, mode: 'dictate' | 'talk'): number {
   if (endsOpen(text)) return OPEN_MS;
-  const ms = /[.?!।]$/.test(text.trim()) && text.trim().split(/\s+/).length > 2 ? DONE_MS : MAYBE_MS;
+  const long = text.trim().split(/\s+/).length > 2;
+  // A question that is out is out.
+  const ms = long && /\?$/.test(text.trim()) ? ASKED_MS : long && /[.!।]$/.test(text.trim()) ? DONE_MS : MAYBE_MS;
   // Someone who dictates stops to think more often.
   return mode === 'dictate' ? ms + 250 : ms;
 }
@@ -128,7 +133,7 @@ export class Turn {
       // The words are read as soon as the voice stops, so the answer does not have to wait for that later.
       if (this.quiet === w.length) this.look(true);
       if (this.endAt !== undefined && ms >= this.endAt && !this.busy) return this.close();
-      if (ms > 3000 && !this.busy) return this.close();
+      if (ms > 4200 && !this.busy) return this.close();
       if (this.samples / this.rate > PIECE_S && ms > 450 && !this.busy && this.latest) this.cut();
     } else if (this.samples > this.rate * BEFORE_S) {
       // Only what came just before the first word is kept.
@@ -181,7 +186,7 @@ export class Turn {
           this.tell();
           this.d.on({ t: 'partial', text: all });
         }
-        this.endAt = isNoise(all) ? 500 : patience(all, this.d.mode);
+        this.endAt = isNoise(all) ? 500 : patience(all, this.d.mode) * (this.d.pace?.() ?? 1);
       })
       .catch((e: Error) => {
         this.endAt = 1200;

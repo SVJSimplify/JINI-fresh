@@ -1,4 +1,5 @@
 import type { FromWorker, ToWorker } from './worker.js';
+import { even, voiceDetector, type Detector } from './detect.js';
 import { Turn, level, tidy } from './turn.js';
 
 /**
@@ -44,6 +45,8 @@ interface Net {
   fetch: Fetch;
 }
 
+/** Indian English has a model of its own at Deepgram, and it hears it much better. */
+const HERE_IN_INDIA = /^Asia\/(Kolkata|Calcutta)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone);
 const HEAR_RATE = 16000;
 const SPEAK_RATE = 24000;
 const WINDOW = 512;
@@ -88,7 +91,7 @@ const deepgram: CloudService = {
   langs: ['en', 'hi', 'te'],
   voice: 'flux-warren-en',
   async hear(net, pcm, lang) {
-    const q = new URLSearchParams({ model: 'nova-3', smart_format: 'true', language: lang === 'auto' ? 'en' : lang, ...(lang === 'en' ? { keyterm: 'Jini' } : {}) });
+    const q = new URLSearchParams({ model: 'nova-3', smart_format: 'true', language: lang === 'hi' || lang === 'te' ? lang : HERE_IN_INDIA ? 'en-IN' : 'en', ...(lang === 'en' ? { keyterm: 'Jini' } : {}) });
     const r = await ask(this.name, net, `https://api.deepgram.com/v1/listen?${q}`, { method: 'POST', headers: { authorization: `Token ${net.key}`, 'content-type': 'audio/wav' }, body: wav(pcm, HEAR_RATE) as never });
     const j = (await r.json()) as { results?: { channels?: { alternatives?: { transcript?: string }[] }[] } };
     return j.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? '';
@@ -379,12 +382,14 @@ export interface CloudDeps {
   lang(): Lang;
   on(m: FromWorker): void;
   fetch?: Fetch;
+  detector?: () => Detector | undefined;
 }
 
 /** Speaks the same language as the process with the models, so a conversation does not notice the difference. */
 export class CloudSpeech {
   private turn?: Turn;
-  private gate = new Gate();
+  private ear: Detector = new Gate();
+  private pace = 1;
   private rest = new Float32Array(0);
   private sentLevel = 0;
   private line: Extract<ToWorker, { t: 'say' }>[] = [];
@@ -420,6 +425,7 @@ export class CloudSpeech {
     if (m.t === 'listen') this.listen(m.mode);
     else if (m.t === 'pcm') this.pcm(m.pcm);
     else if (m.t === 'commit') this.turn?.commit();
+    else if (m.t === 'pace') this.pace = m.k;
     else if (m.t === 'talking') this.turn?.jiniTalks(m.on, m.asks);
     else if (m.t === 'say') {
       this.line.push(m);
@@ -449,13 +455,14 @@ export class CloudSpeech {
   private listen(mode: 'dictate' | 'talk'): void {
     this.listening.abort();
     const mine = (this.listening = new AbortController());
-    this.gate = new Gate();
+    this.ear = (this.d.detector ?? voiceDetector)() ?? new Gate();
     this.rest = new Float32Array(0);
     this.turn = new Turn({
       mode,
       // Every look is paid for and travels, so there are fewer.
       lookMs: 3500,
-      hear: async (s) => tidy(await this.d.service.hear(this.net(AbortSignal.any([mine.signal, AbortSignal.timeout(HEAR_MS)])), toPcm(s), this.d.lang())),
+      pace: () => this.pace,
+      hear: async (s) => tidy(await this.d.service.hear(this.net(AbortSignal.any([mine.signal, AbortSignal.timeout(HEAR_MS)])), toPcm(even(s)), this.d.lang())),
       on: (h) => {
         if (mine.signal.aborted) return;
         if (h.t === 'final') this.d.on({ t: 'final', text: h.text, ms: h.ms });
@@ -477,12 +484,11 @@ export class CloudSpeech {
     let at = 0;
     for (; at + WINDOW <= all.length; at += WINDOW) {
       const w = all.slice(at, at + WINDOW);
-      const speech = this.gate.speech(w);
-      const loud = turn.louder(w);
-      turn.push(loud, speech);
+      const speech = this.ear.speech(w);
+      turn.push(w, speech);
       if (Date.now() - this.sentLevel > 60) {
         this.sentLevel = Date.now();
-        this.d.on({ t: 'level', v: speech ? level(loud) : level(w), speech });
+        this.d.on({ t: 'level', v: Math.min(1, level(w) * (speech ? 2 : 1)), speech });
       }
     }
     this.rest = all.slice(at);

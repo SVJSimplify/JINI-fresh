@@ -15,6 +15,8 @@ export interface SeenHand {
 export interface Hands3D {
   readonly amount: number;
   hold(on: boolean): void;
+  /** Seconds between two pictures of the camera. */
+  rhythm?(gap: number): void;
   rotate(dx: number, dy: number): void;
   scale(k: number): void;
   tilt(a: number): void;

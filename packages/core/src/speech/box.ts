@@ -1,6 +1,7 @@
 import { maskKey } from '../llm.js';
 import type { Store } from '../store.js';
 import { CLOUD, CloudSpeech, customService, readCustom, type CloudId, type CloudService, type CloudVoice, type Custom, type Fetch, type Lang } from './cloud.js';
+import type { Detector } from './detect.js';
 import { Speech, type SpeechDeps, type SpeechStatus } from './index.js';
 import type { ToWorker } from './worker.js';
 
@@ -29,7 +30,7 @@ export class VoiceBox {
   private known = new Map<CloudId, CloudVoice[]>();
 
   constructor(
-    private readonly d: SpeechDeps & { store: Store; fetch?: Fetch; onSwitch(): void }
+    private readonly d: SpeechDeps & { store: Store; fetch?: Fetch; detector?: () => Detector | undefined; onSwitch(): void }
   ) {
     this.here = new Speech({ ...d, onStatus: () => d.onStatus(this.status()) });
   }
@@ -56,7 +57,7 @@ export class VoiceBox {
     if (this.cloud?.id !== id || this.cloud.key !== key) {
       this.cloud?.speech.close();
       const service = this.service(id);
-      this.cloud = { id, key, speech: new CloudSpeech({ service, key, fetch: this.d.fetch, on: this.d.on, voice: () => this.saved().voice[id] ?? service.voice, lang: () => this.langFor(id) }) };
+      this.cloud = { id, key, speech: new CloudSpeech({ service, key, fetch: this.d.fetch, detector: this.d.detector, on: this.d.on, voice: () => this.saved().voice[id] ?? service.voice, lang: () => this.langFor(id) }) };
     }
     return this.cloud.speech;
   }

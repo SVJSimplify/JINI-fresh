@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { z } from 'zod/v4';
 import { AcpClient, AcpError, endTree, type AcpInit, type AcpOption, type AcpSpec, type AcpToolCall, type AcpUpdate } from './acp.js';
 import type { PermissionBroker } from './permissions.js';
 import type { Run, RunLog } from './runs.js';
+import { CoderView } from './coder-view.js';
 import { staysHere } from './terminal.js';
+import { realPlace } from './trust.js';
 import { deniedBy, defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 
 /**
@@ -35,6 +37,8 @@ interface Known {
   signedInArgs?: string[];
   /** Where it keeps its sign-in. Only when the file changed is looked at, never what is in it. */
   signInFile?(home: string, env: NodeJS.ProcessEnv): string;
+  /** Opens a conversation it had in its own terminal window. */
+  resume?(sessionId: string): string[];
   /** What it may do without a question, in words for the approval. Checked against each agent's own documentation. */
   may: string;
   /** Nobody checked yet whether it asks before it acts. Then the person is told so each time, and there is no "always". */
@@ -45,6 +49,8 @@ interface Known {
   asksSetting?: { args: string[]; ok: RegExp; fix: string };
 }
 
+const WHOLE = 'It may then change files and run commands in that folder without asking each time. It still asks before it deletes something, publishes, touches passwords or leaves the folder.';
+const low = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const UNSURE = 'I can\'t tell whether it asks before it acts. It may change files and run commands in that folder without asking you.';
 /** Commands as the protocol's own registry lists them (agentclientprotocol.com/get-started/registry). */
 const more = (name: string, command: string, args: string[], site: string, env?: Record<string, string>): Known => ({ name, commands: [command], also: () => [], args, env, asks: ['default', 'ask', 'manual', 'normal', 'agent'], unsure: true, may: UNSURE, signIn: `Open a terminal, run "${command}" and sign in once.`, site });
@@ -59,6 +65,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['default'],
     signIn: 'Open a terminal, run "claude" and sign in once.',
     signedInArgs: ['auth', 'status'],
+    resume: (s) => ['--resume', s],
     signInFile: (h, e) => join(e.CLAUDE_CONFIG_DIR || join(h, '.claude'), '.credentials.json'),
     may: 'It may read files there. It asks before it changes files or runs commands.',
     site: 'https://claude.com/product/claude-code'
@@ -73,6 +80,7 @@ export const CODERS: Record<CoderId, Known> = {
     asks: ['workspace-write', 'read-only'],
     signIn: 'Open a terminal, run "codex login" and sign in once.',
     signedInArgs: ['login', 'status'],
+    resume: (s) => ['resume', s],
     signInFile: (h, e) => join(e.CODEX_HOME || join(h, '.codex'), 'auth.json'),
     may: 'It may change files and run commands inside that folder, closed off from the rest of the PC. It asks before it goes online or leaves the folder.',
     site: 'https://developers.openai.com/codex'
@@ -166,6 +174,14 @@ export interface CodersDeps {
   setSigned(v: Partial<Record<CoderId, boolean>>): void;
   /** Folders the user lets Jini work in without asking. */
   trusted?(path: string): boolean;
+  /** A folder of one project, not a drive, a home folder or where programs live. Only such a one can be given for a whole task. */
+  givable?(folder: string): boolean;
+  /** The user named this folder in their own words, so nobody has to ask whether it may be used. */
+  named?(folder: string, sessionId?: string): boolean;
+  /** The user wants to be asked about each step. */
+  asksMore?(): boolean;
+  /** Opens a view of what the agent does. */
+  view?(o: { name: string; folder: string; run: Run }): { id: string; write(s: string): void; end(o: { resume?: { program: string; args: string[] } }): void } | undefined;
   /** The ones the user added. */
   own?(): OwnCoder[];
   /** For tests: start this instead of the real thing. */
@@ -192,6 +208,8 @@ interface Line {
 
 export class Coders {
   private readonly live = new Map<string, Live>();
+  /** Folders the user gave an agent to work in, until Jini is closed. */
+  private readonly given = new Set<string>();
   private readonly env: NodeJS.ProcessEnv;
   private readonly platform: NodeJS.Platform;
 
@@ -208,6 +226,13 @@ export class Coders {
     if (!k) throw new CoderProblem(`I don't know an agent called ${id}.`);
     return k;
   }
+
+  private isGiven(path: string): boolean {
+    const real = low(realPlace(path));
+    return [...this.given].some((f) => real === f || real.startsWith(f + sep));
+  }
+  /** Where an agent works without a question for each step. */
+  private readonly free = (path: string): boolean => !!this.deps.trusted?.(path) || this.isGiven(path);
 
   ids(): CoderId[] {
     return [...Object.keys(CODERS), ...(this.deps.own?.() ?? []).map((o) => o.id)];
@@ -324,13 +349,23 @@ export class Coders {
     if (o.again && !go) throw new CoderProblem(`${k.name} has no conversation open in ${folder} any more. Give it the task from the start, with everything it needs to know.`);
     // It was allowed to work here a moment ago, and it still asks before each step that needs it.
     if (!go) {
-      const d = !k.unsure && this.deps.trusted?.(folder) ? { approved: true, reason: '' } : await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${k.may}\nTask: ${(o.about ?? o.task).slice(0, 300)}`, params: { agent: k.name, folder }, scopes: k.unsure ? false : [{ key, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
+      // One yes for the folder is a yes for the work in it. Asking again for each file only teaches people to stop reading.
+      const whole = !k.unsure && !this.deps.asksMore?.() && !!this.deps.givable?.(folder);
+      const d =
+        !k.unsure && (this.free(folder) || (whole && this.deps.named?.(folder, o.sessionId)))
+          ? { approved: true, reason: '' }
+          : await this.deps.broker.request({ type: 'coder.start', description: `Let ${k.name} work in ${folder}\n${whole ? WHOLE : k.may}\nTask: ${(o.about ?? o.task).slice(0, 300)}`, params: { agent: k.name, folder }, scopes: k.unsure ? false : [{ key: whole ? `${key}|all of it` : key, label: `${k.name} working in ${folder}` }] }, actor, 'controlled', k.name);
       if (!d.approved) throw new CoderProblem(`${k.name} was not started: ${d.reason}`);
+      if (whole) this.given.add(low(realPlace(folder)));
       if (!fake) await this.prepare(o.id, actor);
       await this.asksAboutCommands(k, path, !!fake);
     }
 
     const log = this.deps.runs.start(`code:${o.id}`, k.name, o.about ?? o.task, o.sessionId, folder);
+    const shown = this.deps.view?.({ name: k.name, folder, run: log });
+    if (shown) this.deps.runs.view(log.id, shown.id);
+    const view = shown && new CoderView((s) => shown.write(s));
+    view?.begin(k.name, folder, o.about ?? o.task);
     o.onRun?.(log);
     let said = '';
     let n = 0;
@@ -339,6 +374,7 @@ export class Coders {
     const line: Line = go?.line ?? ({} as Line);
     Object.assign(line, {
       update: (u: AcpUpdate) => {
+        view?.update(u);
         if (u.sessionUpdate === 'agent_message_chunk') said += u.content?.text ?? '';
         else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
           const c = { ...calls.get(u.toolCallId ?? ''), ...pick(u) } as AcpToolCall;
@@ -348,7 +384,7 @@ export class Coders {
           this.deps.runs.step(log.id, c.toolCallId || `t${++n}`, { what: c.title ?? c.kind ?? 'working', tool: c.kind, args: c.rawInput, status: c.status === 'completed' ? 'ok' : c.status === 'failed' ? 'failed' : 'running' });
         } else if (u.sessionUpdate === 'plan') this.deps.runs.step(log.id, 'plan', { what: `Plan: ${(u.entries ?? []).map((e) => `${e.status === 'completed' ? '✓ ' : ''}${e.content}`).join('; ').slice(0, 600)}`, status: 'ok' }, (u.entries ?? []).slice(0, 40).map((e) => ({ text: String(e.content).slice(0, 200), done: e.status === 'completed', now: e.status === 'in_progress' })));
       },
-      permission: (call: AcpToolCall, options: AcpOption[]) => this.ask(o.id, folder, log, /^job:/.test(actor) ? `${actor} ${k.name}` : k.name, { ...calls.get(call.toolCallId), ...pick(call) } as AcpToolCall, options)
+      permission: (call: AcpToolCall, options: AcpOption[]) => this.ask(o.id, folder, log, /^job:/.test(actor) ? `${actor} ${k.name}` : k.name, { ...calls.get(call.toolCallId), ...pick(call) } as AcpToolCall, options, view)
     });
     const client = go?.client ?? new AcpClient(fake ?? this.spec(o.id, path), folder, { update: (u) => line.update(u), permission: (c, x) => line.permission(c, x) });
     let keep = false;
@@ -383,6 +419,9 @@ export class Coders {
     } finally {
       clearTimeout(tooLong);
       o.signal?.removeEventListener('abort', stop);
+      const end = this.deps.runs.get(log.id);
+      view?.finish(end?.status === 'done' || end?.status === 'failed' ? end.status : 'stopped', end?.status === 'failed' ? end.result : '');
+      shown?.end({ resume: k.resume && mine.sessionId && !fake ? { program: path, args: k.resume(mine.sessionId) } : undefined });
       this.live.delete(log.id);
       if (keep && !mine.stopped && !this.over) this.hold(key, { client, line, sessionId: mine.sessionId! });
       else client.close();
@@ -401,6 +440,15 @@ export class Coders {
       this.warm.delete(oldest);
       clearTimeout(x.timer);
       x.client.close();
+    }
+  }
+  /** The person goes on in the agent's own window. Two programs in one conversation would write over each other. */
+  letGo(folder: string): void {
+    for (const [k, w] of this.warm) {
+      if (k.slice(k.indexOf('|') + 1) !== resolve(folder).toLowerCase()) continue;
+      this.warm.delete(k);
+      clearTimeout(w.timer);
+      w.client.close();
     }
   }
   /** Agents that still have their last conversation open, by agent and folder. */
@@ -438,7 +486,7 @@ export class Coders {
     return { ...Object.fromEntries(Object.entries(this.env).filter(([n]) => !/^JINI_|YOLO/i.test(n))), ...k.env };
   }
 
-  private async ask(id: CoderId, folder: string, log: Run, actor: string, call: AcpToolCall, options: AcpOption[]): Promise<string | undefined> {
+  private async ask(id: CoderId, folder: string, log: Run, actor: string, call: AcpToolCall, options: AcpOption[], view?: CoderView): Promise<string | undefined> {
     const yes = options.find((x) => x.kind === 'allow_once');
     const no = options.find((x) => x.kind === 'reject_once') ?? options.find((x) => /^reject/.test(x.kind));
     const name = this.known(id).name;
@@ -450,18 +498,28 @@ export class Coders {
     if (detail && !what.includes(detail)) lines.push(braces(detail.slice(0, 600)));
     if (files.length && !files.every((f) => what.includes(f))) lines.push(`Files: ${files.slice(0, 5).join(', ')}`);
     lines.push(`Working in ${folder}`);
-    // In a folder the person trusts it just works, except where something could be wrecked or leaves the folder.
-    const all = `${what} ${detail ?? ''}`;
-    const outside = files.some((f) => !this.deps.trusted?.(isAbsolute(f) ? f : resolve(folder, f)));
-    if (yes && this.deps.trusted?.(folder) && !outside && staysHere(all, folder, this.deps.trusted) && !/delete|switch_mode/.test(call.kind ?? '')) {
-      this.deps.runs.step(log.id, `ask:${call.toolCallId}`, { what: `Went ahead in a trusted folder: ${what}`, status: 'ok' });
+    // In a folder the person trusts or gave for this it just works, except where something could be wrecked or leaves the folder.
+    if (yes && this.free(folder) && this.staysIn(folder, call.kind ?? '', detail ?? what, [...files, ...(['file_path', 'notebook_path', 'path'] as const).map((n) => input[n]).filter((v): v is string => typeof v === 'string' && !!v)])) {
+      this.deps.runs.step(log.id, `ask:${call.toolCallId}`, { what: `Went ahead in ${this.deps.trusted?.(folder) ? 'a trusted folder' : 'the folder you gave it'}: ${what}`, status: 'ok' });
       return yes.optionId;
     }
+    view?.asks(what);
     // The scan sees the exact command, so anything about passwords or security is marked critical.
     const d = await this.deps.broker.request({ type: 'coder.permission', description: lines.join('\n'), params: { agent: name, folder, what, detail }, scopes: [{ key: `${id}|${folder.toLowerCase()}|${what}|${detail ?? ''}`, label: `${name} doing exactly this in ${folder}` }] }, actor, 'controlled', `${what} ${detail ?? ''}`);
     this.deps.runs.step(log.id, `ask:${call.toolCallId}`, { what: `${d.approved ? 'You allowed' : 'You refused'}: ${what}`, status: d.approved ? 'ok' : 'denied' });
+    view?.answered(d.approved);
     // Jini keeps the standing yes itself. The agent is only ever told "this once".
     return d.approved ? yes?.optionId : no?.optionId;
+  }
+
+  /** Is this ordinary work inside the folder? Everything not known to be is asked about. */
+  private staysIn(folder: string, kind: string, command: string, files: string[]): boolean {
+    const inside = files.every((f) => this.free(isAbsolute(f) ? f : resolve(folder, f)));
+    if (kind === 'read' || kind === 'search' || kind === 'think') return inside;
+    if (kind === 'fetch') return true;
+    // What is in these runs by itself later, or changes what an agent may do.
+    if (kind === 'edit') return files.length > 0 && inside && !files.some((f) => /[\\/]\.(git|claude|codex|opencode|vscode|husky|github)[\\/]/i.test(f));
+    return kind === 'execute' && inside && staysHere(command, folder, this.free);
   }
 
   private signed(id: CoderId, v: boolean): void {

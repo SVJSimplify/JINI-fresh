@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -36,6 +37,8 @@ export interface ShellInfo {
   code?: number;
   /** What the program in it calls itself. */
   title?: string;
+  /** Not a shell: it shows what a coding agent does, and nobody types in it. */
+  view?: { of: string; run: string; /** Once it is over, the conversation can go on in the agent's own window. */ canGoOn?: boolean };
 }
 interface Open {
   info: ShellInfo;
@@ -46,6 +49,7 @@ interface Open {
   lastAt: number;
   /** Everything handed to the screen has been drawn. */
   drawn: Promise<void>;
+  resume?: { program: string; args: string[] };
 }
 
 export interface ShellsDeps {
@@ -62,6 +66,7 @@ export interface ShellsDeps {
 
 const PAST = 200000;
 const MOST = 12;
+const MOST_VIEWS = 8;
 const SCREEN = 9000;
 const isDir = (p: string) => {
   try {
@@ -124,11 +129,11 @@ export class Shells {
   }
 
   async open(o: { folder?: string; shell?: Shell; name?: string; by: 'you' | 'jini'; cols?: number; rows?: number }): Promise<ShellInfo> {
-    if ([...this.all.values()].filter((x) => !x.info.over).length >= MOST) throw new Error(`There are ${MOST} terminals open already. Close one first.`);
+    if ([...this.all.values()].filter((x) => !x.info.over && !x.info.view).length >= MOST) throw new Error(`There are ${MOST} terminals open already. Close one first.`);
     const folder = o.folder?.trim() ? resolve(o.folder.trim().replace(/^~(?=$|[\\/])/, homedir())) : homedir();
     if (!isDir(folder)) throw new Error(`There is no folder ${folder}.`);
     const spawn = this.load();
-    this.Term ??= ((await import('@xterm/headless')) as unknown as { default?: { Terminal: typeof Screen }; Terminal?: typeof Screen }).default?.Terminal ?? ((await import('@xterm/headless')) as unknown as { Terminal: typeof Screen }).Terminal;
+    const Term = await this.screens();
     const shell = o.shell ?? this.usual();
     const [file, args] = this.program(shell);
     const [cols, rows] = [clamp(o.cols, 40, 300, 110), clamp(o.rows, 10, 100, 30)];
@@ -136,7 +141,7 @@ export class Shells {
     const env = { ...Object.fromEntries(Object.entries(this.d.env).filter(([n]) => !/^JINI_/i.test(n))), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
     const pty = spawn(file, args, { name: 'xterm-256color', cols, rows, cwd: folder, env });
     const id = `t${this.next++}`;
-    const screen = new this.Term({ cols, rows, scrollback: 2000, allowProposedApi: true });
+    const screen = new Term({ cols, rows, scrollback: 2000, allowProposedApi: true });
     const one: Open = { info: { id, name: (o.name?.trim() || basename(folder) || 'Terminal').slice(0, 40), shell, folder, startedAt: Date.now(), by: o.by }, pty, screen, past: '', lastAt: Date.now(), drawn: Promise.resolve() };
     this.all.set(id, one);
     screen.onTitleChange((t) => {
@@ -159,17 +164,73 @@ export class Shells {
     return { ...one.info };
   }
 
+  private async screens(): Promise<typeof Screen> {
+    const m = (await import('@xterm/headless')) as unknown as { default?: { Terminal: typeof Screen }; Terminal?: typeof Screen };
+    const T = this.Term ?? m.default?.Terminal ?? m.Terminal!;
+    this.Term = T;
+    return T;
+  }
+
+  /** A terminal to look at: what a coding agent does is written into it. One that worked in this folder before goes on in the same one. */
+  view(o: { of: string; run: string; folder: string }): { id: string; write(s: string): void; end(r: { resume?: { program: string; args: string[] } }): void } {
+    const again = [...this.all.values()].find((x) => x.info.view?.of === o.of && x.info.folder === o.folder && x.info.over);
+    const views = [...this.all.values()].filter((x) => x.info.view && x.info.over && x !== again);
+    if (!again && views.length >= MOST_VIEWS) this.close(views[0]!.info.id);
+    const id = again?.info.id ?? `v${randomUUID().slice(0, 6)}`;
+    const quiet: Pty = { pid: 0, onData: () => undefined, onExit: () => undefined, write: () => undefined, resize: () => undefined, kill: () => undefined };
+    const one: Open = again ?? { info: { id, name: o.of, shell: this.usual(), folder: o.folder, startedAt: Date.now(), by: 'jini' }, pty: quiet, screen: undefined as never, past: '', lastAt: Date.now(), drawn: Promise.resolve() };
+    Object.assign(one.info, { over: false, view: { of: o.of, run: o.run } });
+    one.resume = undefined;
+    this.all.set(id, one);
+    // The screen Jini itself reads from is there a moment later. The person's own one does not wait for it.
+    one.drawn = one.drawn.then(async () => {
+      const T = await this.screens();
+      one.screen ??= new T({ cols: 110, rows: 30, scrollback: 2000, allowProposedApi: true });
+    });
+    this.d.onChange?.();
+    return {
+      id,
+      write: (data) => {
+        if (!this.all.has(id)) return;
+        one.lastAt = Date.now();
+        one.past = (one.past + data).slice(-PAST);
+        one.drawn = one.drawn.then(() => new Promise<void>((r) => (one.screen ? one.screen.write(data, r) : r())));
+        this.d.onData?.(id, data);
+      },
+      end: ({ resume }) => {
+        one.info.over = true;
+        one.resume = resume;
+        if (one.info.view) one.info.view = { ...one.info.view, canGoOn: !!resume };
+        this.d.onChange?.();
+      }
+    };
+  }
+
+  /** The agent's own window, in the conversation that was watched until now. */
+  async goOn(id: string): Promise<ShellInfo> {
+    const o = this.all.get(id);
+    if (!o?.resume || !o.info.over) throw new Error('There is no finished conversation to go on with here.');
+    const { program, args } = o.resume;
+    const s = await this.open({ folder: o.info.folder, name: o.info.view?.of, by: 'you' });
+    const q = (x: string) => (/^[\w./\\:-]+$/.test(x) ? x : `'${x.replace(/'/g, s.shell === 'powershell' ? "''" : "'\\''")}'`);
+    const line = `${s.shell === 'powershell' ? '& ' : ''}${[program, ...args].map(q).join(' ')}`;
+    // A shell that has just opened drops what is typed before it is ready.
+    await this.settle(s.id, 12, new AbortController().signal);
+    this.write(s.id, `${line}\r`);
+    return s;
+  }
+
   /** The user's own keys, exactly as they come. */
   write(id: string, data: string): boolean {
     const o = this.all.get(id);
-    if (!o || o.info.over) return false;
+    if (!o || o.info.over || o.info.view) return false;
     o.pty.write(data);
     return true;
   }
 
   resize(id: string, cols: number, rows: number): void {
     const o = this.all.get(id);
-    if (!o || o.info.over) return;
+    if (!o || o.info.over || o.info.view) return;
     const [c, r] = [clamp(cols, 20, 400, 110), clamp(rows, 5, 200, 30)];
     if (o.screen.cols === c && o.screen.rows === r) return;
     o.pty.resize(c, r);
@@ -186,8 +247,8 @@ export class Shells {
     const o = this.all.get(id);
     if (!o) return false;
     this.all.delete(id);
-    if (!o.info.over) this.end(o.pty);
-    o.screen.dispose();
+    if (!o.info.over && !o.info.view) this.end(o.pty);
+    void o.drawn.then(() => o.screen?.dispose());
     this.d.onChange?.();
     return true;
   }
@@ -211,6 +272,7 @@ export class Shells {
     const o = this.all.get(id);
     if (!o) return '';
     await o.drawn;
+    if (!o.screen) return '';
     const b = o.screen.buffer.active;
     const out: string[] = [];
     // A program that fills the whole screen has nothing above it.
@@ -294,7 +356,7 @@ export class Shells {
       run: async (a, ctx) => {
         if (a.do === 'list') {
           const all = this.list();
-          return ok(all.length ? all.map((s) => `${s.id}: “${s.name}” in ${s.folder}, opened by ${s.by === 'you' ? 'the user' : 'you'}${s.title ? `, shows “${s.title}”` : ''}${s.over ? ', ended' : ''}`).join('\n') : 'No terminal is open.');
+          return ok(all.length ? all.map((s) => `${s.id}: “${s.name}” in ${s.folder}, opened by ${s.by === 'you' ? 'the user' : 'you'}${s.view ? `, shows what ${s.view.of} does` : ''}${s.title ? `, shows “${s.title}”` : ''}${s.over ? ', ended' : ''}`).join('\n') : 'No terminal is open.');
         }
         if (a.do === 'open') {
           let folder = a.folder?.trim();
@@ -326,6 +388,7 @@ export class Shells {
           if (a.seconds) await this.settle(id, a.seconds, ctx.signal);
           return ok(await this.shown(id, a.lines));
         }
+        if (o.info.view) return notPossible(`${id} only shows what ${o.info.view.of} does, nobody can type in it. To tell it something, use code_task with again.`);
         if (o.info.over) return notPossible(`${id} has ended${o.info.code ? ` with code ${o.info.code}` : ''}. Open a new one.\n${await this.shown(id)}`);
         if (a.do === 'type') {
           if (!a.text) return notPossible('Say what to type.');

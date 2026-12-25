@@ -21,10 +21,21 @@ interface Shell {
   over?: boolean;
   code?: number;
   title?: string;
+  /** Shows what a coding agent does. Nobody types in it. */
+  view?: { of: string; run: string; canGoOn?: boolean };
 }
 const NAMES = { powershell: "PowerShell", cmd: "Command Prompt", bash: "Bash" };
 /** The one that was in front last, also after a look at another screen. */
 let last = "";
+/** Brings one to the front, from anywhere. */
+export const showTerminal = async (id: string): Promise<void> => {
+  // Closed, or from before Jini was last started: what was done is still in the list of agents.
+  const all = await client.call<Shell[]>("shells.list").catch(() => []);
+  if (!all.some((s) => s.id === id)) return go("agents");
+  last = id;
+  window.dispatchEvent(new CustomEvent("terminal", { detail: id }));
+  go("terminal");
+};
 
 /** One terminal for both: the person types in it, Jini reads along and can type too. */
 export function Terminal() {
@@ -37,6 +48,11 @@ export function Terminal() {
   const one = all.find((s) => s.id === at) ?? all.at(-1);
   const pick = (id: string) => ((last = id), setAt(id), setMaking(false));
   useCoreEvent((e) => e.type === "shell.opened" && pick(String(e.id)));
+  useEffect(() => {
+    const to = (e: Event) => pick(String((e as CustomEvent).detail));
+    window.addEventListener("terminal", to);
+    return () => window.removeEventListener("terminal", to);
+  }, []);
   const windows = navigator.userAgent.includes("Windows");
   const open = (p: { folder?: string; shell?: Shell["shell"] } = {}) =>
     act(async () => {
@@ -51,13 +67,13 @@ export function Terminal() {
       <header className="term-head">
         <div className="term-tabs" role="tablist" aria-label="Terminals">
           {all.map((s) => (
-            <div key={s.id} className={`term-tab${s.id === one?.id && !making ? " on" : ""}${s.over ? " over" : ""}`}>
-              <button role="tab" aria-selected={s.id === one?.id} onClick={() => pick(s.id)} title={`${NAMES[s.shell]} in ${s.folder}`}>
+            <div key={s.id} className={`term-tab${s.id === one?.id && !making ? " on" : ""}${s.over && !s.view ? " over" : ""}`}>
+              <button role="tab" aria-selected={s.id === one?.id} onClick={() => pick(s.id)} title={s.view ? `What ${s.view.of} does in ${s.folder}` : `${NAMES[s.shell]} in ${s.folder}`}>
                 {s.id === one?.id && !making && <motion.span layoutId="term-on" className="term-on" transition={{ duration: t(0.36), ease }} />}
                 <span>{s.name}</span>
-                {s.by === "jini" && <small>Jini</small>}
+                {s.view ? !s.over && <i className="term-live" title="Working right now" /> : s.by === "jini" && <small>Jini</small>}
               </button>
-              <button className="mini" onClick={() => void act(() => client.call("shells.close", { id: s.id })).then(r.reload)} aria-label={`Close ${s.name}`} title="Close it, and what runs in it"><X size={14} /></button>
+              <button className="mini" onClick={() => void act(() => client.call("shells.close", { id: s.id })).then(r.reload)} aria-label={`Close ${s.name}`} title={s.view ? "Close this view. The work goes on" : "Close it, and what runs in it"}><X size={14} /></button>
             </div>
           ))}
           <button className="mini term-new" onClick={() => setMaking(!making)} aria-expanded={making} aria-label="New terminal" title="New terminal"><Plus size={17} /></button>
@@ -74,7 +90,26 @@ export function Terminal() {
         ) : (
           <motion.div key={one.id} className="term-box" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: t(0.2), ease }}>
             <View s={one} />
-            {one.over && <p className="term-over">It has ended{one.code ? ` with code ${one.code}` : ""}. <button onClick={() => void act(() => client.call("shells.close", { id: one.id })).then(() => open({ folder: one.folder, shell: one.shell }))}>Start it again</button></p>}
+            {one.view && (
+              <p className="term-over" role="status">
+                {one.over ? `${one.view.of} is done here. ` : `This is ${one.view.of} at work, live. `}
+                {!one.over && <button onClick={() => void act(() => client.call("coders.stop", { runId: one.view!.run }))}>Stop it</button>}
+                {one.over && one.view.canGoOn && (
+                  <button
+                    onClick={() =>
+                      void act(async () => {
+                        const s = await client.call<Shell>("shells.goOn", { id: one.id }, 30000);
+                        r.reload();
+                        pick(s.id);
+                      })
+                    }
+                  >
+                    Go on in {one.view.of} yourself
+                  </button>
+                )}
+              </p>
+            )}
+            {one.over && !one.view && <p className="term-over">It has ended{one.code ? ` with code ${one.code}` : ""}. <button onClick={() => void act(() => client.call("shells.close", { id: one.id })).then(() => open({ folder: one.folder, shell: one.shell }))}>Start it again</button></p>}
           </motion.div>
         )}
       </AnimatePresence>
@@ -112,6 +147,23 @@ function Make({ windows, onOpen }: { windows: boolean; onOpen: (p: { folder?: st
   );
 }
 
+/** Above the message box, while a coding agent works: one press from watching it. */
+export function AtWork() {
+  const all = useRpc(() => client.call<Shell[]>("shells.list"), [], ["shells.changed"]).data ?? [];
+  const now = all.filter((s) => s.view && !s.over);
+  return (
+    <AnimatePresence initial={false}>
+      {now.map((s) => (
+        <motion.p key={s.id} className="at-work" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: t(0.36), ease }}>
+          <i className="term-live" />
+          <span>{s.view!.of} is working in {s.folder.split(/[\\/]/).filter(Boolean).at(-1)}</span>
+          <button onClick={() => void showTerminal(s.id)}>Watch it</button>
+        </motion.p>
+      ))}
+    </AnimatePresence>
+  );
+}
+
 /** Colours from the person's own look. Red, amber and the like stay what they are. */
 function colours() {
   const css = getComputedStyle(document.documentElement);
@@ -141,7 +193,7 @@ function View({ s }: { s: Shell }) {
       // Measured with the wrong letters, every line would be too long.
       await document.fonts.load('13.5px "JetBrains Mono"').catch(() => undefined);
       if (!live || !box.current) return;
-      const x = new X({ fontFamily: '"JetBrains Mono", Consolas, monospace', fontSize: 13.5, lineHeight: 1.25, cursorBlink: true, cursorStyle: "bar", cursorWidth: 2, scrollback: 6000, allowTransparency: true, allowProposedApi: true, theme: colours() });
+      const x = new X({ fontFamily: '"JetBrains Mono", Consolas, monospace', fontSize: 13.5, lineHeight: 1.25, cursorBlink: !s.view, disableStdin: !!s.view, ...(s.view ? { cursorInactiveStyle: "none" as const } : {}), cursorStyle: "bar", cursorWidth: 2, scrollback: 6000, allowTransparency: true, allowProposedApi: true, theme: colours() });
       const fit = new FitAddon();
       x.loadAddon(fit);
       x.open(box.current);

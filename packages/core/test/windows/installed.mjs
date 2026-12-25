@@ -42,7 +42,11 @@ try {
   console.log('the terminal works in the installed Jini');
   if (process.platform === 'win32') {
     assert.ok(createRequire(join(res, 'jini-core.mjs'))('sherpa-onnx-node').KeywordSpotter);
-    console.log('the voice engine loads');
+    const { Vad } = createRequire(join(res, 'jini-core.mjs'))('sherpa-onnx-node');
+    const vad = new Vad({ sileroVad: { model: join(res, 'silero_vad.onnx'), threshold: 0.4, windowSize: 512 }, sampleRate: 16000, numThreads: 1, provider: 'cpu' }, 10);
+    vad.acceptWaveform(new Float32Array(512));
+    assert.equal(vad.isDetected(), false);
+    console.log('the voice engine loads, and tells speech from silence');
   }
   stop(0);
 } catch (e) {

@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { generateText, type LanguageModel } from 'ai';
 import { z as z4 } from 'zod/v4';
 import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent } from './agent.js';
@@ -111,6 +112,49 @@ export function savedFiles(steps: Pick<Step, 'tools'>[]): string {
   return seen.length ? `\n\nThe saved files, looked at just now:\n${seen.join('\n')}` : '';
 }
 
+const NOT_LOOKED_IN = /^(node_modules|\.git|\.next|\.venv|venv|__pycache__|\.cache|target)$/;
+const READABLE = /\.(html?|css|jsx?|tsx?|mjs|cjs|json|md|txt|py|java|kt|cs|go|rs|php|rb|vue|svelte|sql|ya?ml|toml|sh|ps1|xml|csv)$/i;
+/** What a coding agent left in its folder, seen by Jini itself. Without this, "the website is ready" looks like a claim nobody can check. */
+export function madeIn(steps: Pick<Step, 'folder' | 'startedAt'>[]): string {
+  const since = new Map<string, number>();
+  for (const s of steps) if (s.folder) since.set(s.folder, Math.min(since.get(s.folder) ?? Infinity, s.startedAt ?? 0));
+  return [...since]
+    .map(([folder, t]) => {
+      const found: { path: string; size: number; at: number }[] = [];
+      let left = 4000;
+      const walk = (dir: string, deep: number) => {
+        try {
+          for (const e of readdirSync(dir, { withFileTypes: true })) {
+            if (--left < 0) return;
+            const path = join(dir, e.name);
+            if (e.isDirectory()) {
+              if (deep < 7 && !NOT_LOOKED_IN.test(e.name)) walk(path, deep + 1);
+            } else if (e.isFile()) {
+              const s = statSync(path);
+              // Clocks of disks are rougher than ours.
+              if (s.mtimeMs >= t - 2000) found.push({ path, size: s.size, at: s.mtimeMs });
+            }
+          }
+        } catch {
+          /* a folder that cannot be read has nothing to show */
+        }
+      };
+      walk(folder, 0);
+      if (!found.length) return `\n\nNo file in ${folder} was made or changed since the work began.`;
+      const first = (p: string) => (/^index\.|^readme/i.test(p.split(/[\\/]/).at(-1)!) ? 0 : 1);
+      found.sort((a, b) => first(a.path) - first(b.path) || a.path.length - b.path.length);
+      const parts = found.filter((f) => READABLE.test(f.path) && f.size < 400000 && !/(^|[\\/])\.env/.test(f.path)).slice(0, 3).map((f) => {
+        try {
+          return `\n${relative(folder, f.path)} begins:\n${readFileSync(f.path, 'utf8').slice(0, 900)}`;
+        } catch {
+          return '';
+        }
+      });
+      return `\n\nMade or changed in ${folder}, looked at just now:\n${found.slice(0, 30).map((f) => `- ${relative(folder, f.path)} (${f.size} bytes)`).join('\n')}${found.length > 30 ? `\n- and ${found.length - 30} more` : ''}${parts.join('')}`;
+    })
+    .join('');
+}
+
 /** A folder the user named. Words after it are cut off until what is left exists. */
 export function folderIn(texts: string[]): string | undefined {
   for (const t of texts)
@@ -126,6 +170,20 @@ export function folderIn(texts: string[]): string | undefined {
       }
     }
   return undefined;
+}
+
+/** Did the person name exactly this folder themselves? "Not in C:\\work" does not count. */
+export function namesFolder(texts: string[], folder: string): boolean {
+  const even = (s: string) => s.replace(/[\\/]+/g, '/').toLowerCase();
+  const want = even(folder).replace(/\/$/, '');
+  return want.length > 3 && texts.some((t) => {
+    const all = even(t.replace(/^~(?=[\\/])|(?<=\s)~(?=[\\/])/g, process.env.USERPROFILE ?? process.env.HOME ?? '~'));
+    for (let at = all.indexOf(want); at >= 0; at = all.indexOf(want, at + 1)) {
+      const after = all.slice(at + want.length);
+      if (/^\/?(?![\w\-/])/.test(after) && !/^\.\w/.test(after) && !/[\w/]$/.test(all.slice(0, at)) && !/\b(?:don'?t|do not|never|not|except|without|leave)\b[^.!?\n]*$/.test(all.slice(0, at))) return true;
+    }
+    return false;
+  });
 }
 
 function isDir(p: string): boolean {
@@ -244,12 +302,12 @@ export class Worksite implements JobWork {
   }
 
   /** Free models stall and connections drop. That says nothing about the step, so the work waits and goes on. */
-  private async patiently<T>(job: Job, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  private async patiently<T>(job: Job, signal: AbortSignal, work: () => Promise<T>, tries = this.waits.length): Promise<T> {
     for (let i = 0; ; i++) {
       try {
         return await work();
       } catch (e) {
-        const ms = this.waits[i];
+        const ms = i < tries ? this.waits[i] : undefined;
         if (signal.aborted || ms === undefined || !isAway(e)) throw e;
         this.host.jobs().hold(job.id, 'the language model does not answer. I try again in a moment');
         try {
@@ -268,7 +326,8 @@ export class Worksite implements JobWork {
   }
 
   check(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
-    return this.patiently(job, signal, () => this.checkOnce(job, step, signal));
+    // The work itself is done, so nobody waits a quarter of an hour for a second opinion on it.
+    return this.patiently(job, signal, () => this.checkOnce(job, step, signal), 2);
   }
 
   private async stepOnce(job: Job, step: Step, signal: AbortSignal): Promise<StepOutcome> {
@@ -277,6 +336,7 @@ export class Worksite implements JobWork {
     if (coder) {
       const folder = folderIn([...job.notes].reverse().concat(step.text, job.request));
       if (!folder) return { state: 'ask', text: `Which folder should ${coder.name} work in? Give me the full path.` };
+      step.folder = folder;
       const r = await this.host.code(coder.id, folder, `${brief}\n\nDo this now: ${step.text}`, job, step, signal);
       return { state: r.status === 'done' ? 'done' : 'failed', text: r.result };
     }
@@ -295,7 +355,7 @@ export class Worksite implements JobWork {
   private async checkOnce(job: Job, step: Step, signal: AbortSignal): Promise<{ met: boolean; evidence: string; answer: string }> {
     const real = job.steps.filter((s) => !s.check);
     const each = Math.max(700, Math.floor(12000 / Math.max(1, real.length)));
-    const files = savedFiles(real);
+    const files = `${savedFiles(real)}${madeIn(real)}`;
     const text = `${this.brief({ ...job, steps: [] }, step)}\n\nHow to see it: ${step.text}\n\nThe steps:\n${real.map((s) => `- ${s.text} [${s.state}${s.replaced ? ', done another way' : ''}; ${s.tools.filter((t) => t.status === 'ok').length} actions worked]: ${(s.result ?? '').slice(0, each)}`).join('\n')}${files}`;
     const read = (t: string) => {
       const j = firstJsonObject(t.slice(Math.max(0, t.lastIndexOf('{"met"'))));

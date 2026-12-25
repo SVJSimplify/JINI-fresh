@@ -11,6 +11,8 @@ export interface Hand {
   state: "waits" | "works" | "done" | "failed";
   /** One line about right now. */
   line: string;
+  /** The terminal in which it can be watched. */
+  view?: string;
 }
 
 const flat = (s: string) => s.replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim();
@@ -25,7 +27,7 @@ export function crewOf(job: Job): Hand[] {
     const last = steps.filter((s) => s.state !== "todo").at(-1);
     const step = now ?? next ?? last ?? steps[0]!;
     const state = now ? "works" : next ? "waits" : steps.every((s) => s.state === "done") ? "done" : "failed";
-    return { name, steps, step, state, line: lineOf(job, step, state) };
+    return { name, steps, step, state, line: lineOf(job, step, state), view: step.view ?? steps.filter((s) => s.view).at(-1)?.view };
   });
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Gestures, type Hands3D, type SeenHand } from "../src/workshop/gestures";
+import { Shutter } from "../src/workshop/shutter";
 import { verdict } from "../src/workshop/speed";
 import { Turn } from "../src/workshop/turn";
 import { shapeOf, type Part } from "../src/workshop/shape";
@@ -294,4 +295,74 @@ it("says which part is the slow one: the camera, the PC, or none", () => {
   expect(verdict({ ...good, camera: 12, found: 12 }).says).toContain("camera is the slow part: 12");
   expect(verdict({ ...good, found: 9, finding: 104 }).says).toContain("Finding hands is the slow part");
   expect(verdict({ ...good, drawn: 14 }).says).toContain("Drawing is the slow part");
+});
+
+describe("a camera that is slow in dim light", () => {
+  const camera = (o: { caps?: object; works?: boolean; fails?: boolean } = {}) => {
+    const asked: Record<string, unknown>[] = [];
+    let short = false;
+    const lens = {
+      getCapabilities: () => o.caps ?? { exposureMode: ["continuous", "manual"], exposureTime: { min: 3, max: 2047, step: 1 }, brightness: { min: 0, max: 255, step: 1 } },
+      getSettings: () => ({ exposureMode: "continuous", exposureTime: 700, brightness: 128 }),
+      applyConstraints: async (c: { advanced?: Record<string, unknown>[] }) => {
+        if (o.fails) throw new Error("no");
+        asked.push(c.advanced![0]!);
+        short = c.advanced![0]!.exposureMode === "manual";
+      }
+    };
+    return { asked, s: new Shutter(lens as never), rate: () => (short && o.works !== false ? 30 : 12) };
+  };
+  const watch = async (c: ReturnType<typeof camera>, seconds: number, from = 1) => {
+    for (let i = 0; i < seconds * 10; i++) {
+      c.s.see(c.rate(), from + i * 100);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+  };
+  it("gets a shorter shutter and more brightness, and its own setting back at the end", async () => {
+    const c = camera();
+    await watch(c, 8);
+    expect(c.s.helps).toBe(true);
+    expect(c.asked.at(-1)).toMatchObject({ exposureMode: "manual", exposureTime: 250, brightness: expect.any(Number) });
+    expect(c.asked).toHaveLength(2);
+    await c.s.back();
+    expect(c.asked.at(-1)).toEqual({ exposureMode: "continuous", brightness: 128 });
+  });
+  it("is left as it was when that does not help", async () => {
+    const c = camera({ works: false });
+    await watch(c, 12);
+    expect(c.s.helps).toBe(false);
+    expect(c.asked.at(-1)).toEqual({ exposureMode: "continuous", brightness: 128 });
+    expect(c.asked).toHaveLength(3);
+  });
+  it("is not touched when it is quick, or cannot be set", async () => {
+    const quick = camera();
+    for (let i = 0; i < 100; i++) quick.s.see(29, 1 + i * 100);
+    const old = camera({ caps: {} });
+    await watch(old, 8);
+    const no = camera({ fails: true });
+    await watch(no, 8);
+    expect([quick.asked, old.asked, no.asked]).toEqual([[], [], []]);
+  });
+  it("the model glides on between two pictures, and does not run away", () => {
+    const way = (gap: number) => {
+      const w = new Turn();
+      w.gap = gap;
+      w.hold(true, 0);
+      const steps: number[] = [];
+      let was = w.yaw;
+      for (let f = 0; f < 120; f++) {
+        // Twelve pictures a second from the camera, sixty of the window. The hand goes evenly.
+        if (f % 5 === 0) w.by(0.1, 0, f / 60);
+        w.step(1 / 60, true);
+        if (f > 40) steps.push(w.yaw - was);
+        was = w.yaw;
+      }
+      const mean = steps.reduce((a, b) => a + b) / steps.length;
+      return { mean, rough: Math.sqrt(steps.reduce((a, b) => a + (b - mean) ** 2, 0) / steps.length) / mean };
+    };
+    expect(way(0.083).mean).toBeCloseTo(0.02, 2);
+    expect(way(0.083).rough).toBeLessThan(way(0).rough * 0.6);
+  });
 });

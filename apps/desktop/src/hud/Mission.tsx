@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, MessageSquareText, Route, Square, X } from "lucide-react";
+import { Check, MessageSquareText, Route, Square, SquareTerminal, X } from "lucide-react";
 import { Echo } from "../components/Echo";
 import { Face } from "../components/Face";
 import { ease } from "../components/Page";
@@ -8,6 +8,7 @@ import { useAct } from "../hooks";
 import { count, isOpen, jobWord, stopJob, wantJob, type Job } from "../jobs";
 import { t, useLook } from "../look";
 import { go } from "../nav";
+import { showTerminal } from "../screens/Terminal";
 import * as voice from "../voice";
 import { clockOf, crewOf, type Hand } from "./crew";
 import { Orb } from "./Hud";
@@ -128,6 +129,12 @@ function Card({ h, now, from, delay, ref }: { h: Hand; now: number; from: number
       </div>
       <p>{h.step.text}</p>
       <small title={h.line}>{h.line}</small>
+      {h.view && (
+        <button className="hand-see" onClick={() => void showTerminal(h.view!)}>
+          <SquareTerminal size={14} strokeWidth={1.8} aria-hidden />
+          {h.state === "works" ? "Watch it work" : "See what it did"}
+        </button>
+      )}
       {h.steps.length > 1 && (
         <span className="hand-ticks" aria-hidden>
           {h.steps.map((s) => (

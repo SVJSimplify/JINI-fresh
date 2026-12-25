@@ -149,15 +149,29 @@ export const carefulWhy = (command: string): string | undefined => CAREFUL.find(
 /** Goes out to other people or the internet, deletes, or throws work away. A folder being trusted does not cover these. */
 const REACHES =
   /\bgit\b[^|;&\n]*\s(push|clean|filter-branch|reflog)\b|\bgit\b[^|;&\n]*\s(reset\s+--hard|checkout\s+(--\s|\.)|restore\b|branch\s+-D|remote\s+(add|set-url))|\b(npm|pnpm|yarn|bun|cargo|twine|gem|dotnet\s+nuget)\s+(publish|unpublish|deprecate|owner|upload|push)\b|\bgh\s+(?!(auth\s+status|\w+\s+(list|view|status|diff|checks))\b)|\b(vercel|netlify|firebase|wrangler|fly|flyctl|heroku|supabase|terraform|kubectl|helm|aws|az|gcloud|docker\s+push|eas)\b|\bdeploy\b|\b(ssh|scp|sftp|rsync|ftp|telnet|nc|ncat)\b|\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n]*\s-{1,2}(x|d|f|t|request|data\S*|form|upload-file|method|body|infile|post-\S+)\b|\b(rm|ri|del|erase|rd|rmdir|remove-item|unlink|shred|truncate|clear-content)\b|\s-delete\b|\b(drop|truncate)\s+(table|database|schema)\b|\b(shutdown|restart-computer|stop-computer|taskkill|stop-process|pkill|killall|kill)\b|\b(winget|choco|scoop|apt|apt-get|brew|msiexec)\b|\b(npm|pnpm|yarn|pip3?)\b[^|;&\n]*\s(-g|--global|--user)\b/i;
+/** Git's bash writes C:\\Users as /c/Users. */
+const fromBash = (p: string) => (process.platform === 'win32' ? p.replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : p);
 /** In a trusted folder a command goes ahead when all of it stays in there. */
 export function staysHere(command: string, folder: string, covers: (path: string) => boolean): boolean {
   if (carefulWhy(command) || refused(command) || REACHES.test(command)) return false;
+  // Places that are named instead of written out are not in the folder.
+  if (/\$(?:\{|env:|\{env:)?(?:home|userprofile|homepath|appdata|localappdata|programfiles|programdata|systemroot|windir|onedrive|public)\b|%(?:userprofile|homepath|appdata|localappdata|programfiles|programdata|systemroot|windir|onedrive|public)%/i.test(command)) return false;
+  const here = (p: string) => covers(resolve(folder, fromBash(p).replace(/^~/, homedir())));
+  // One path in quotes, so spaces in it are part of it. With more than that between the quotes it is read like the rest.
+  let away = false;
+  command = command.replace(/"([^"]*)"|'([^']*)'/g, (all, a?: string, b?: string) => {
+    const p = a ?? b ?? '';
+    if (!/^(?:[a-z]:[\\/]|\/|~[\\/]|\.\.)/i.test(p) || !/\s/.test(p) || /[;&|<>`$*\n]|\s(?:[a-z]:[\\/]|\/|~|\.\.|\\\\|-)/i.test(p)) return all;
+    if (!here(p)) away = true;
+    return ' a-path-looked-at ';
+  });
+  if (away) return false;
   // Every full path, and everything that climbs out of the folder, has to be in a trusted one too.
   const paths = command.match(/(?:^|[\s"'=:(])((?:[a-z]:[\\/]|\/(?![/\s])|~|\.\.[\\/]?|\\\\)[^\s"'|;&<>()]*)/gi) ?? [];
   return paths.every((m) => {
     const p = m.replace(/^[\s"'=:(]+/, '');
     if (/^\/dev\/(null|stdout|stderr)$|^\/[a-z?]{1,3}$/i.test(p)) return true;
-    return covers(resolve(folder, p.replace(/^~/, homedir())));
+    return here(p);
   });
 }
 export const refused = (command: string): boolean => NEVER.test(command);

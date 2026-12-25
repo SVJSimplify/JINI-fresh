@@ -9,6 +9,8 @@ export interface Run {
   name: string;
   task: string;
   folder?: string;
+  /** The terminal in which it can be watched. */
+  view?: string;
   plan?: { text: string; done: boolean; now?: boolean }[];
   byHand?: boolean;
   status: "running" | "done" | "failed" | "stopped";

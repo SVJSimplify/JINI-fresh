@@ -31,11 +31,17 @@ export class Trust {
     return this.store.getSetting<string[]>('trust.folders') ?? [];
   }
 
-  add(folder: string): string[] {
+  /** The folder of one project. Throws, with the reason, when it is a drive, holds everything, or belongs to the system. */
+  fit(folder: string): string {
     const at = realPlace(resolve(folder.trim()));
     if (!folder.trim() || parse(at).root === at) throw new Error('That is a whole drive. Choose the folder of one project.');
     if (low(at) === low(realPlace(this.home())) || low(realPlace(this.home())).startsWith(low(at) + sep)) throw new Error('That holds everything you have. Choose the folder of one project.');
-if (SYSTEM.test(at) || !/[\\/][^\\/]+[\\/]?$/.test(at)) throw new Error('Programs and settings live there. Choose the folder of one project.');
+    if (SYSTEM.test(at) || !/[\\/][^\\/]+[\\/]?$/.test(at)) throw new Error('Programs and settings live there. Choose the folder of one project.');
+    return at;
+  }
+
+  add(folder: string): string[] {
+    const at = this.fit(folder);
     const all = this.folders().filter((f) => low(f) !== low(at));
     this.store.setSetting('trust.folders', [...all, at].slice(-30));
     return this.folders();

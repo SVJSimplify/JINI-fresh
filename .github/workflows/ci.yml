@@ -82,6 +82,7 @@ jobs:
           if (-not (Test-Path "$res/node_modules/npm/bin/npm-cli.js")) { throw 'npm-cli.js missing from staged resources' }
           # Jini's ears and voice: the engine as a native module, next to the process that uses it.
           Copy-Item packages/core/dist-bundle/speech-worker.mjs "$res/speech-worker.mjs"
+          Copy-Item packages/core/assets/silero_vad.onnx "$res/silero_vad.onnx"
           foreach ($m in 'sherpa-onnx-node', 'sherpa-onnx-win-x64') { Copy-Item "node_modules/$m" "$res/node_modules/$m" -Recurse -Force }
           # The terminals the user and Jini share.
           New-Item -ItemType Directory -Force "$res/node_modules/@lydell" | Out-Null
