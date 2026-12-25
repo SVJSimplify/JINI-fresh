@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AppWindow, Blocks, Bot, Box, Brain, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
+import { AppWindow, Blocks, Bot, Box, Brain, Earth, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
@@ -11,10 +11,11 @@ export interface Place {
   also: string[];
 }
 
-/** Four screens for every day, Settings, and the rest behind it. */
+/** The screens for every day, Settings, and the rest behind it. */
 export const EVERYDAY: Place[] = [
   { id: "home", label: "Chat", icon: MessageSquare, also: ["home", "talk", "message"] },
   { id: "agents", label: "Agents", icon: Bot, also: ["employees", "helpers", "claude code", "codex", "opencode"] },
+  { id: "globe", label: "Globe", icon: Earth, about: "The world right now: flights, satellites, storms, your people and trips", also: ["world", "earth", "map", "flights", "planes", "satellites", "sky", "stars", "earthquakes", "ships"] },
   { id: "workshop", label: "Workshop", icon: Box, about: "Things in 3D, built for you, to turn and take apart", also: ["3d", "hologram", "model", "build", "hands", "webcam"] },
   { id: "terminal", label: "Terminal", icon: SquareTerminal, about: "One terminal for you and Jini", also: ["shell", "powershell", "console", "command", "bash"] },
   { id: "memory", label: "Memory", icon: Brain, also: ["facts", "remember", "know", "people", "learned", "fabric"] },

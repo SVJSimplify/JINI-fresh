@@ -101,7 +101,9 @@ describe('the workshop', () => {
 });
 
 it('shows new screens once in a sidebar that was saved before', () => {
-  expect(mix({ side: ['agents', 'memory'] }, {}).side).toEqual(['agents', 'workshop', 'terminal', 'memory']);
+  expect(mix({ side: ['agents', 'memory'] }, {}).side).toEqual(['agents', 'globe', 'workshop', 'terminal', 'memory']);
+  expect(mix({ side: ['agents', 'memory'], since: 2 }, {}).side).toEqual(['agents', 'globe', 'memory']);
+  expect(mix({ side: ['agents', 'memory'], since: 3 }, {}).side).toEqual(['agents', 'memory']);
   // Taken off again, it stays off.
   expect(mix({ ...PLAIN, side: ['agents'] }, {}).side).toEqual(['agents']);
   expect(mix(mix({ side: ['agents', 'memory'] }, { side: ['memory'] }), {}).side).toEqual(['memory']);

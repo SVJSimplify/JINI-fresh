@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' blob: ws://127.0.0.1:7777 ipc: http://ipc.localhost; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://api.openverse.org https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' blob: mediastream:; frame-src 'self' blob: data: https://www.youtube-nocookie.com; font-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self' blob: ws://127.0.0.1:7777 ipc: http://ipc.localhost; img-src 'self' data: blob: https://upload.wikimedia.org https://thumb.wikimedia.org https://api.openverse.org https://i.ytimg.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; media-src 'self' https: blob: mediastream:; frame-src 'self' blob: data: https://www.youtube-nocookie.com; font-src 'self' data:"
     }
   },
   "bundle": {

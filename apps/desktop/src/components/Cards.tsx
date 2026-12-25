@@ -10,6 +10,7 @@ import { go } from "../nav";
 import { folderName, useBoard } from "../runs";
 import { showTerminal } from "../screens/Terminal";
 import { shell } from "../shell";
+import { GlobeCard } from "../globe/GlobeCard";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { LivePage } from "./LivePage";
 import { ease, when } from "./Page";
@@ -31,6 +32,7 @@ type Body =
   | { kind: "note"; text: string }
   | { kind: "reminders" }
   | { kind: "agents" }
+  | { kind: "globe" }
   | { kind: "browser"; page: string; url: string; held: boolean };
 export type Card = Body & { id: string; title: string; big?: boolean; n: number; at: number };
 type Of<K extends Card["kind"]> = Extract<Card, { kind: K }>;
@@ -176,6 +178,8 @@ function inside(c: Card): ReactNode {
       return <Reminders />;
     case "agents":
       return <Agents />;
+    case "globe":
+      return <GlobeCard />;
     case "browser":
       return <LivePage id={c.id} page={c.page} url={c.url} held={c.held} big={!!c.big} />;
   }

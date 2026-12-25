@@ -1,0 +1,301 @@
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowUp, AudioLines, ExternalLink, Layers, Locate, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
+import { client } from "../api";
+import * as chats from "../chat";
+import { Echo } from "../components/Echo";
+import { HandsCam } from "../components/HandsCam";
+import { ease, Offline } from "../components/Page";
+import { VoiceBar, VoiceTrouble } from "../components/Voice";
+import type { Mark } from "../globe/stage";
+import { useGlobe, type Doing as Going } from "../globe/useGlobe";
+import { useAct, useOnline, useRpc } from "../hooks";
+import { change, t, type Look } from "../look";
+import { go } from "../nav";
+import * as voice from "../voice";
+import { stepWords } from "../words";
+import type { Doing } from "../workshop/gestures";
+
+const HOW: [Doing, string, string][] = [
+  ["turn", "Pinch and move", "turns it"],
+  ["zoom", "Two pinches", "closer, further, lean"],
+  ["point", "Point", "names what is there"]
+];
+const GROUPS: [string, string[]][] = [
+  ["Up there", ["flights", "military", "satellites", "launches"]],
+  ["Weather and air", ["rain", "weather", "air"]],
+  ["The earth", ["quakes", "storms", "fires", "volcanoes"]],
+  ["People and places", ["mine", "people", "news", "ships", "cameras", "radio"]]
+];
+const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
+const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over"];
+
+/** The world right now, drawn from numbers. Nothing on it is fetched before somebody wants to see it. */
+export function GlobeScreen() {
+  const online = useOnline();
+  const act = useAct();
+  const [canvas, over, hands] = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
+  const [at, setAt] = useState<Mark>();
+  const [panel, setPanel] = useState(false);
+  const [spin, setSpin] = useState(() => localStorage.getItem("globe.spin") !== "0");
+  const flip = useRef<(way: 1 | -1) => void>(() => undefined);
+  const keep = useRef<() => void>(() => undefined);
+  const g = useGlobe(canvas, over, { onPoint: setAt, onFlip: (w) => flip.current(w), onSave: () => keep.current() });
+  const { stage, state, known, doing } = g;
+
+  useEffect(() => {
+    if (!g.ready) return;
+    const c = canvas.current!;
+    const fit = () => stage.current?.resize(c.clientWidth, c.clientHeight, panel && c.clientWidth > 900 ? 330 : 0);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, [g.ready, panel]);
+  useEffect(() => {
+    stage.current?.setSpin(spin);
+    try {
+      localStorage.setItem("globe.spin", spin ? "1" : "0");
+    } catch {
+      /* only a convenience */
+    }
+  }, [spin, g.ready]);
+
+  flip.current = (way) => {
+    const all = state?.places ?? [];
+    if (!all.length) return;
+    const m = stage.current!.middle;
+    const now = all.reduce((b, p, i) => (Math.hypot(p.lat - m.lat, p.lon - m.lon) < Math.hypot(all[b]!.lat - m.lat, all[b]!.lon - m.lon) ? i : b), 0);
+    const next = all[(now + way + all.length) % all.length]!;
+    stage.current!.go({ lat: next.lat, lon: next.lon, km: Math.min(m.km, 700) });
+  };
+  keep.current = () => void act(async () => {
+    const picture = stage.current?.shot();
+    if (!picture) throw new Error("There is nothing to keep yet");
+    await client.call("workshop.keep", { name: "Globe", picture });
+  }, "Kept a picture in Documents, Jini");
+
+  if (!online) return <div className="page"><Offline /></div>;
+  const label = (id: string) => known?.layers.find((l) => l.id === id)?.label ?? id;
+  const wrong = state?.layers.map((id) => [id, doing[id]] as const).filter(([id, d]) => d?.wrong || (id !== "rain" && d && !d.n && d.note)) ?? [];
+  return (
+    <div className={`shop globe${panel ? " globe-open" : ""}`} style={{ "--flame": g.flame, "--flame2": g.flame, "--lamp": g.flame, "--on-flame": g.light ? "#0b120d" : undefined } as React.CSSProperties}>
+      <canvas ref={canvas} className="shop-canvas" tabIndex={0} aria-label="The world right now. Arrow keys turn it, plus and minus zoom" />
+      <canvas ref={over} className="globe-names" aria-hidden />
+      <canvas ref={hands} className="shop-hands" aria-hidden />
+      {g.broken && <p className="shop-sorry">This PC's graphics driver does not give Jini a 3D picture. Updating it usually helps.</p>}
+
+      <header className="shop-head">
+        <div>
+          <h1>{state?.sky ? `The sky over ${state.sky.name}` : "Globe"}</h1>
+          <p>{state?.sky ? "Drag to look around. Stars, planets and what flies up there, where they are right now." : state?.layers.length ? <>{state.layers.map(label).join(", ")}{state.places.length > 0 && ` over ${state.places.map((p) => p.name).join(", ")}`}</> : "Nothing is loaded until you ask for it."}</p>
+          {wrong.map(([id, d]) => <p key={id} className="globe-note">{label(id)}: {d!.wrong ?? d!.note}</p>)}
+        </div>
+        <div className="shop-acts">
+          <button className="shop-btn" aria-pressed={!!state?.sky} onClick={() => void act(() => client.call("globe.do", state?.sky ? { what: "earth" } : { what: "sky", at: known?.home ?? stage.current?.middle }))}>
+            <Telescope size={16} aria-hidden /> {state?.sky ? "Back to earth" : "Look up"}
+          </button>
+          <button className="shop-btn" onClick={() => setPanel(!panel)} aria-expanded={panel}>
+            <Layers size={16} aria-hidden /> Layers
+          </button>
+        </div>
+      </header>
+
+      <AnimatePresence>
+        {at && at.layer !== "land" && <Point key="point" m={at} follow={state?.follow} onFollow={(id) => void client.call("globe.do", { what: "follow", name: id }).catch(() => undefined)} onClose={() => stage.current?.pin()} />}
+        {at?.layer === "land" && (
+          <motion.aside className="shop-part" key="land" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: t(0.2) }}>
+            <b>{at.name}</b>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {!panel && <HandsCam to={() => stage.current} over={hands} flame={g.flame} how={HOW} extras={["twist", "fist", "swipe", "thumb", "home", "peace", "stop", "city"]} />}
+
+      <footer className="shop-foot">
+        <div className="shop-tools">
+          <button className="shop-btn shop-icon" aria-pressed={spin} onClick={() => setSpin(!spin)} title={spin ? "Stop turning" : "Turn by itself"} aria-label="Turn by itself"><Rotate3d size={17} /></button>
+          <button className="shop-btn shop-icon" onClick={() => stage.current?.reset()} title="The whole world" aria-label="The whole world"><Scan size={17} /></button>
+          {known?.home && !state?.sky && <button className="shop-btn shop-icon" onClick={() => stage.current?.go({ lat: known.home!.lat, lon: known.home!.lon, km: 900 })} title={`To ${known.home.name}`} aria-label={`To ${known.home.name}`}><Locate size={17} /></button>}
+        </div>
+        <Ask />
+      </footer>
+
+      <AnimatePresence>
+        {panel && (
+          <motion.aside className="shop-shelf globe-panel" key="panel" aria-label="Layers" initial={{ opacity: 0, x: 26 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: t(0.42), ease }}>
+            <header>
+              <b>Layers</b>
+              <button className="mini" onClick={() => setPanel(false)} aria-label="Close"><X size={16} /></button>
+            </header>
+            <div className="globe-list">
+              {GROUPS.map(([name, ids]) => (
+                <section key={name}>
+                  <h2>{name}</h2>
+                  {ids.map((id) => <Switch key={id} label={label(id)} on={!!state?.layers.includes(id)} d={doing[id]} onClick={() => void act(() => client.call("globe.toggle", { layer: id, on: !state?.layers.includes(id) }))} />)}
+                </section>
+              ))}
+              {state && state.layers.length > 0 && <button className="globe-clear" onClick={() => void act(() => client.call("globe.do", { what: "clear" }))}>Clear the globe</button>}
+              <Mine />
+              <section>
+                <h2>How much it may ask of this PC</h2>
+                <div className="globe-light" role="radiogroup" aria-label="How much it may ask of this PC">
+                  {LIGHT.map(([id, word]) => <button key={id} role="radio" aria-checked={g.look.globe === id} onClick={() => change({ globe: id })}>{word}</button>)}
+                </div>
+                <p className="globe-hint">{g.look.globe === "auto" ? `Now: ${LIGHT.find(([l]) => l === g.level)![1].toLowerCase()}. It steps down by itself when the picture gets choppy.` : "Light shows fewer things with simpler coasts, and refreshes less often."}</p>
+              </section>
+              {known && <ShipKey has={known.ships} />}
+              <p className="globe-hint">{[...new Set(Object.values(doing).map((d) => d.from).filter(Boolean))].map((f) => f).join(", ") || "Every layer says here where it comes from."}</p>
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function Switch({ label, on, d, onClick }: { label: string; on: boolean; d?: Going; onClick: () => void }) {
+  return (
+    <button className="globe-switch" role="switch" aria-checked={on} onClick={onClick}>
+      <span>{label}</span>
+      {on && <small>{d?.wrong ? "no answer" : d?.n ?? (d?.loading ? "loading" : "")}</small>}
+      <i aria-hidden />
+    </button>
+  );
+}
+
+/** What is pointed at. A camera shows its picture, a station plays. */
+function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onFollow: (id?: string) => void; onClose: () => void }) {
+  const [picture, setPicture] = useState<string>();
+  const [wrong, setWrong] = useState("");
+  const [play, setPlay] = useState(false);
+  useEffect(() => {
+    setPicture(undefined);
+    setWrong("");
+    setPlay(false);
+    if (!m.picture) return;
+    let live = true;
+    const get = () => void client.call<string>("globe.picture", { url: m.picture }, 20_000).then((p) => live && setPicture(p), (e: Error) => live && setWrong(e.message));
+    // Going past with the pointer is no reason to fetch.
+    const first = window.setTimeout(get, 220);
+    const again = window.setInterval(get, 30_000);
+    return () => {
+      live = false;
+      window.clearTimeout(first);
+      window.clearInterval(again);
+    };
+  }, [m.id]);
+  const moves = /^[fos]:/.test(m.id);
+  return (
+    <motion.aside className="shop-part globe-point" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -6 }} transition={{ duration: t(0.3), ease }}>
+      <b>{m.name}</b>
+      <p>{m.info.startsWith(m.name) && /^[.,] /.test(m.info.slice(m.name.length)) ? m.info.charAt(m.name.length + 2).toUpperCase() + m.info.slice(m.name.length + 3) : m.info}</p>
+      {m.picture && (picture ? <img src={picture} alt={`What the camera at ${m.name} sees`} /> : <span className="globe-wait">{wrong || "Getting the picture"}</span>)}
+      {(m.sound || m.link || moves) && (
+        <div>
+          {m.sound && <button className="shop-btn" onClick={() => setPlay(!play)}>{play ? <VolumeX size={15} aria-hidden /> : <Volume2 size={15} aria-hidden />} {play ? "Stop" : "Listen"}</button>}
+          {moves && <button className="shop-btn" aria-pressed={follow === m.id} onClick={() => onFollow(follow === m.id ? undefined : m.id)}>{follow === m.id ? "Let go" : "Follow"}</button>}
+          {m.link && <button className="shop-btn" onClick={() => void client.call("link.open", { url: m.link })}><ExternalLink size={14} aria-hidden /> Read more</button>}
+          <button className="shop-btn shop-icon" onClick={onClose} aria-label="Close"><X size={15} /></button>
+        </div>
+      )}
+      {play && m.sound && <audio src={m.sound} autoPlay onError={() => (setPlay(false), setWrong("This station does not answer right now"))} />}
+      {!m.picture && wrong && <p>{wrong}</p>}
+    </motion.aside>
+  );
+}
+
+/** Home, people, trips, and what Jini looks out for. */
+function Mine() {
+  const act = useAct();
+  const { data, reload } = useRpc(() => client.call<{ home?: string; people: { who: string; place: string }[]; trips: { id: string; to: string; when: string }[]; alerts: { id: string; name: string }[] }>("globe.mine"), [], ["globe.changed", "changed"]);
+  const [home, setHome] = useState("");
+  if (!data) return null;
+  const away = (kind: string, id: string) => void act(() => client.call("globe.forget", { kind, id })).then(() => reload());
+  const rows: [string, string, string, string][] = [...data.people.map((p): [string, string, string, string] => ["person", p.who, p.who, p.place]), ...data.trips.map((x): [string, string, string, string] => ["trip", x.id, `To ${x.to}`, x.when]), ...data.alerts.map((a): [string, string, string, string] => ["alert", a.id, a.name, "Jini tells you"])];
+  return (
+    <section>
+      <h2>Yours</h2>
+      <form className="globe-home" onSubmit={(e) => (e.preventDefault(), home.trim() && void act(() => client.call("globe.do", { what: "home", name: home.trim() })).then(() => (setHome(""), reload())))}>
+        <input value={home} onChange={(e) => setHome(e.target.value)} placeholder={data.home ? `Home: ${data.home}` : "Which city do you live in?"} aria-label="Home city" maxLength={60} />
+        <button disabled={!home.trim()}>Set</button>
+      </form>
+      {rows.map(([kind, id, name, more]) => (
+        <p key={kind + id} className="globe-row"><span>{name}<small>{more}</small></span><button className="mini" onClick={() => away(kind, id)} aria-label={`Remove ${name}`} title="Remove"><X size={14} /></button></p>
+      ))}
+      {!rows.length && <p className="globe-hint">Say "my sister Priya lives in Pune", "I'm flying to Tokyo on Friday" or "tell me when the ISS comes over", and it shows up here.</p>}
+    </section>
+  );
+}
+
+function ShipKey({ has }: { has: string }) {
+  const act = useAct();
+  const [key, setKey] = useState("");
+  const [now, setNow] = useState(has);
+  const put = (k: string) => void act(() => client.call("globe.shipKey", { key: k }), k ? "Ships from everywhere from now on" : "The key is gone").then((ok) => ok && (setKey(""), setNow(k ? "set" : "")));
+  return (
+    <section>
+      <h2>Ships of the whole world</h2>
+      {now ? (
+        <p className="globe-row"><span>Your aisstream.io key is in use</span><button className="mini" onClick={() => put("")} aria-label="Remove the key"><X size={14} /></button></p>
+      ) : (
+        <>
+          <form className="globe-home" onSubmit={(e) => (e.preventDefault(), key.trim() && put(key.trim()))}>
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key from aisstream.io" aria-label="aisstream.io key" autoComplete="off" />
+            <button disabled={!key.trim()}>Set</button>
+          </form>
+          <p className="globe-hint">Without one Jini shows the Baltic Sea. The key is free: <button onClick={() => void client.call("link.open", { url: "https://aisstream.io" })}>get one</button>.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** The same chat as everywhere, right under the globe. */
+function Ask() {
+  const v = voice.useVoice();
+  const talking = v.state !== "off" && v.mode === "talk";
+  const { chat, current } = chats.useChats();
+  const [text, setText] = useState("");
+  const [mine, setMine] = useState("");
+  const [idea] = useState(() => TRY[Math.floor(Math.random() * TRY.length)]!);
+  const step = chat.live?.items.filter((i) => i.kind === "tool" && i.status === "running").at(-1);
+  const says = chat.live ? (step?.kind === "tool" ? stepWords(step) : chat.live.text.trim().split("\n").at(-1)?.slice(-140) || "Looking") : mine === current ? chat.lines.at(-1)?.role !== "you" && chat.lines.at(-1)?.text.trim() : "";
+  const talk = () => {
+    if (v.setup?.state !== "ready") go("home");
+    window.dispatchEvent(new CustomEvent("voice-ready", { detail: "talk" }));
+  };
+  const send = () => {
+    const q = text.trim();
+    if (!q) return;
+    setMine(current);
+    setText("");
+    void chats.send(q);
+  };
+  return (
+    <div className="shop-ask">
+      <AnimatePresence initial={false}>
+        {says && !talking && (
+          <motion.div key="says" className="shop-says" role="status" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} transition={{ duration: t(0.36), ease }}>
+            <Echo size={22} mood={chat.live ? "thinking" : "idle"} />
+            <p>{says}</p>
+            {!chat.live && <button className="mini" onClick={() => setMine("")} aria-label="Hide"><X size={14} /></button>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <VoiceTrouble />
+      {talking ? <VoiceBar /> : (
+        <form onSubmit={(e) => (e.preventDefault(), send())}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Try "${idea}"`} aria-label="Ask about the world" maxLength={2000} />
+          {chat.live ? (
+            <button type="button" className="shop-go" onClick={() => void chats.stop()} aria-label="Stop"><Square size={13} fill="currentColor" /></button>
+          ) : !text.trim() ? (
+            <button type="button" className="shop-go" onClick={talk} onPointerEnter={voice.warm} aria-label="Talk" title="Talk, and point at what you mean"><AudioLines size={17} strokeWidth={2} /></button>
+          ) : (
+            <button className="shop-go" aria-label="Send"><ArrowUp size={17} strokeWidth={2.2} /></button>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}

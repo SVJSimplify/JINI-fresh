@@ -99,6 +99,8 @@ export type RpcMethod =
   | "news"
   | "workshop.keep"
   | "globe.data"
+  | "globe.mine"
+  | "globe.forget"
   | "globe.point"
   | "globe.state"
   | "globe.toggle"

@@ -31,10 +31,11 @@ import { Yours } from "./screens/Yours";
 import { Visual } from "./screens/Visual";
 import { shell } from "./shell";
 import { Terminal } from "./screens/Terminal";
+import { GlobeScreen } from "./screens/Globe";
 import { Workshop } from "./screens/Workshop";
 import { want, type Show } from "./workshop/now";
 
-const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings, yours: Yours, workshop: Workshop, terminal: Terminal };
+const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings, yours: Yours, workshop: Workshop, globe: GlobeScreen, terminal: Terminal };
 
 /** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
 export function useCoreLink() {
@@ -88,8 +89,8 @@ function useNews() {
     } else if (e.type === "extension.changed") void remoteExtensions.refresh();
     // Called by its name: the conversation is in the chat.
     else if (e.type === "voice.woke") {
-      // In the workshop one goes on pointing while talking.
-      if (here() !== "workshop" || !e.ready) go("home");
+      // In the workshop and on the globe one goes on pointing while talking.
+      if (!["workshop", "globe"].includes(here()) || !e.ready) go("home");
     }
     // What Jini builds, and the terminal it opens, come to the front.
     else if (e.type === "workshop.show") (want(e as unknown as Show), go("workshop"));

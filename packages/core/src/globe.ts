@@ -20,8 +20,11 @@ export interface GlobeState {
   follow?: string;
   /** Turned inside out: the sky over a place. */
   sky?: Place;
-  /** Grows with every change that Jini made, so the window knows when to fly. */
+  /** The way of what is followed, from where to where. */
+  line?: [number, number][];
   n: number;
+  /** Grows only when the view should go somewhere, so that switching a layer on does not pull it away. */
+  at: number;
 }
 export interface Person extends Place {
   who: string;
@@ -69,13 +72,13 @@ export interface GlobeDeps {
   now?(): number;
 }
 
-const EMPTY: GlobeState = { layers: [], places: [], n: 0 };
+const EMPTY: GlobeState = { layers: [], places: [], n: 0, at: 0 };
 const PLACE = z.string().min(2).max(80);
 const list = (l: string[]): string => (l.length < 2 ? (l[0] ?? '') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
 const clock = (t: number, tz?: string): string => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz });
 const dayOf = (t: number, now: number): string => {
   const d = (x: number) => new Date(x).toDateString();
-  return d(t) === d(now) ? 'today' : d(t) === d(now + 86400_000) ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', { weekday: 'long' });
+  return d(t) === d(now) ? 'today' : d(t) === d(now + 86400_000) ? 'tomorrow' : new Date(t).toLocaleDateString('en-US', t - now < 6 * 86400_000 && t > now ? { weekday: 'long' } : { month: 'long', day: 'numeric' });
 };
 
 export class Globe {
@@ -132,6 +135,11 @@ export class Globe {
     return [this.home(), ...this.people(), ...this.trips().map((t) => t.to)].filter((p): p is Place => !!p);
   }
 
+  /** What the user has on it, for the list beside the globe. */
+  mine(): { home?: string; people: { who: string; place: string }[]; trips: { id: string; to: string; when: string }[]; alerts: { id: string; name: string }[] } {
+    const now = this.now();
+    return { home: this.home()?.name, people: this.people().map((p) => ({ who: p.who, place: p.name })), trips: this.trips().map((t) => ({ id: t.id, to: t.to.name, when: `${dayOf(this.start(t), now)}${t.time ? `, ${t.time}` : ''}${t.flight ? `, ${t.flight}` : ''}` })), alerts: this.alerts().map((a) => ({ id: a.id, name: a.name })) };
+  }
   /** The window says what it shows and what is pointed at. */
   look(p: { on?: unknown; at?: unknown; middle?: unknown }): void {
     const on = p.on === true;
@@ -157,11 +165,16 @@ export class Globe {
   // ---- what is on it
 
   private set(p: Partial<GlobeState>, go = true): void {
-    this.state = { ...this.state, ...p, n: this.state.n + 1 };
+    const s = this.state;
+    const moves = !!p.focus || (!!p.follow && p.follow !== s.follow) || ('sky' in p && p.sky?.name !== s.sky?.name);
+    this.state = { ...s, ...('follow' in p ? { line: undefined } : {}), ...p, n: s.n + 1, at: s.at + (moves ? 1 : 0) };
     this.d.changed(this.state, go);
   }
   clear(): void {
     this.set({ layers: [], places: [], follow: undefined, sky: undefined }, false);
+  }
+  stay(id?: string): void {
+    this.set({ follow: id }, false);
   }
   toggle(layer: LayerId, on = !this.state.layers.includes(layer)): void {
     this.set({ layers: on ? [...new Set([...this.state.layers, layer])] : this.state.layers.filter((l) => l !== layer), ...(on ? { sky: undefined } : {}) }, false);
@@ -175,15 +188,24 @@ export class Globe {
     const places = this.state.places.length ? this.state.places : LAYERS[layer].needsPlace && m && m.km < 3500 ? [{ name: 'here', lat: m.lat, lon: m.lon }] : [];
     const km = this.state.places.length ? 160 : Math.min(460, (m?.km ?? 300) * 0.6);
     const ask: Ask = { places, km, most: Math.max(10, Math.min(600, Math.round(most))) };
-    const key = `${layer} ${ask.most} ${places.map((p) => `${p.lat.toFixed(1)},${p.lon.toFixed(1)}`).join(' ')} ${LAYERS[layer].needsPlace ? Math.round(km / 60) : ''}`;
+    const key = `${layer} ${layer === 'flights' ? (this.state.follow ?? '') : ''} ${ask.most} ${places.map((p) => `${p.lat.toFixed(1)},${p.lon.toFixed(1)}`).join(' ')} ${LAYERS[layer].needsPlace ? Math.round(km / 60) : ''}`;
     const old = this.had.get(key);
     if (old && this.now() - old.at < LAYERS[layer].keep * 1000) return old.layer;
-    const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships });
+    const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships }).then((l) => (layer === 'flights' ? this.withPlane(l) : l));
     this.had.set(key, { at: this.now(), layer: got });
     got.catch(() => this.had.get(key)?.layer === got && this.had.delete(key));
     // What nobody has looked at for a while is let go.
     if (this.had.size > 24) this.had.delete(this.had.keys().next().value!);
     return got;
+  }
+
+  private plane?: { id: string; call: string };
+  /** The one that is followed is always there, however many others are around it. */
+  private async withPlane(l: Layer): Promise<Layer> {
+    const p = this.plane;
+    if (!p || this.state.follow !== p.id || l.items.some((m) => m.id === p.id)) return l;
+    const at = await planeCalled(this.d.get, p.call).catch(() => undefined);
+    return at ? { ...l, items: [...l.items, at], note: undefined } : l;
   }
 
   private persons(): Mark[] {
@@ -214,12 +236,16 @@ export class Globe {
     const all = near ? [near] : places;
     this.set({ layers: add ? [...new Set([...this.state.layers, ...layers])] : layers, places: all, follow: undefined, sky: undefined, focus: this.frame(all, layers) });
     const said = await Promise.all(layers.map((l) => this.sum(l, all).catch((e: Error) => `${LAYERS[l].label}: ${e.message}.`)));
+    // Without a place, the strongest one is where to look first.
+    const worth = all.length ? undefined : layers.find((l) => ['quakes', 'storms', 'launches'].includes(l));
+    const top = worth && (await this.data(worth).catch(() => undefined))?.items.reduce<Mark | undefined>((a, b) => (!a || (worth !== 'launches' && (b.size ?? 0) > (a.size ?? 0)) ? b : a), undefined);
+    if (top) this.set({ focus: { lat: top.lat, lon: top.lon, km: worth === 'storms' ? 6000 : 10_000 } }, false);
     return [said.join(' '), lost.length ? `I could not find ${list(lost)}.` : ''].filter(Boolean).join(' ');
   }
   /** So that all of the places fit. */
   private frame(p: Place[], layers: LayerId[]): GlobeState['focus'] {
     if (!p.length) return layers.length ? undefined : this.state.focus;
-    if (p.length === 1) return { lat: p[0]!.lat, lon: p[0]!.lon, km: layers.some((l) => ['flights', 'ships', 'cameras'].includes(l)) ? 420 : 1600 };
+    if (p.length === 1) return { lat: p[0]!.lat, lon: p[0]!.lon, km: layers.includes('cameras') ? (p[0]!.name === 'Finland' ? 1300 : 90) : layers.some((l) => l === 'flights' || l === 'ships') ? 420 : 1600 };
     // The middle on the round of the earth, not on the paper.
     const v = p.map((q) => [Math.cos((q.lat * Math.PI) / 180) * Math.cos((q.lon * Math.PI) / 180), Math.cos((q.lat * Math.PI) / 180) * Math.sin((q.lon * Math.PI) / 180), Math.sin((q.lat * Math.PI) / 180)]);
     const [x, y, z] = [0, 1, 2].map((i) => v.reduce((a, b) => a + b[i]!, 0)) as [number, number, number];
@@ -250,9 +276,18 @@ export class Globe {
     this.set({ focus: { lat: p.lat, lon: p.lon, km: 900 }, follow: undefined, sky: undefined });
     return `${p.name}.`;
   }
-  async skyOver(name?: string): Promise<string> {
-    const p = name ? await this.place(name) : this.home();
+  /** What was on it before one looked up. */
+  private before?: LayerId[];
+  earth(): string {
+    const p = this.state.sky;
+    if (p) this.set({ sky: undefined, layers: this.before ?? this.state.layers, focus: { lat: p.lat, lon: p.lon, km: 5200 } }, false);
+    return 'Back on earth.';
+  }
+  async skyOver(name?: string, at?: { lat: number; lon: number }): Promise<string> {
+    const near = at && CITIES.map((c) => ({ c, d: apart(at, c) })).sort((a, b) => a.d - b.d)[0];
+    const p = at ? (near && near.d < 60 ? near.c : { name: near && near.d < 900 ? `the area of ${near.c.name}` : 'this spot', lat: at.lat, lon: at.lon }) : name ? await this.place(name) : this.home();
     if (!p) return name ? `I could not find ${name} on the map.` : 'Tell me where you are, and I show you the sky over it.';
+    if (!this.state.sky) this.before = this.state.layers;
     this.set({ sky: p, follow: undefined, layers: ['satellites'] });
     const h = sunHeight(p.lat, p.lon, new Date(this.now()));
     return `The sky over ${p.name}. ${h > 0 ? 'The sun is up there now, so the stars are only to be seen here.' : h > -12 ? 'It is getting dark there.' : 'It is night there.'}`;
@@ -292,7 +327,8 @@ export class Globe {
     const name = `${route?.airline ? `${route.airline} ` : ''}${n}`;
     const way = route?.from && route.to ? ` from ${route.from.name} to ${route.to.name}` : '';
     if (!at) return { route, say: `${name}${way} is not in the air where anybody can hear it right now.${route ? '' : ' I do not know its route either, so check the number.'}` };
-    if (show) this.set({ layers: ['flights'], places: [], follow: at.id, sky: undefined, focus: { lat: at.lat, lon: at.lon, km: 700 } });
+    if (show) this.plane = { id: at.id, call: route?.call ?? n };
+    if (show) this.set({ layers: ['flights'], places: [], follow: at.id, line: route?.from && route.to ? [[route.from.lat, route.from.lon], [route.to.lat, route.to.lon]] : undefined, sky: undefined, focus: { lat: at.lat, lon: at.lon, km: 700 } });
     const left = route?.to && at.fast && at.fast > 200 ? (apart(at, route.to) / at.fast) * 60 + 12 : undefined;
     return { route, at, left, say: `${name}${way}: ${at.info.split('. ').at(-1)}${left ? ` About ${left < 90 ? `${Math.round(left)} minutes` : `${(left / 60).toFixed(1)} hours`} to go, landing around ${clock(this.now() + left * 60_000, route?.to?.tz)}${route?.to?.tz ? ' there' : ''}.` : ''}` };
   }
@@ -593,7 +629,7 @@ export class Globe {
       const l3 = r && this.layer(r[1]!);
       if (l3 && this.state.layers.includes(l3)) return this.toggle(l3, false), `${LAYERS[l3].label} are off.`.replace(/^(Rain|Air quality|News) are/, '$1 is');
       if (m('(?:clear|empty) (?:the globe|it|everything|the map)')) return this.clear(), 'An empty globe.';
-      if (m('(?:back to (?:the )?(?:globe|earth|world)|show (?:me )?the (?:globe|earth) again)')) return this.set({ sky: undefined }, false), 'Back on earth.';
+      if (m('(?:back to (?:the )?(?:globe|earth|world)|show (?:me )?the (?:globe|earth) again)')) return this.earth();
       const f = this.state.focus ?? { lat: this.seen.middle?.lat ?? 20, lon: this.seen.middle?.lon ?? 0, km: this.seen.middle?.km ?? 9000 };
       const mid = this.seen.middle ?? f;
       if (m('(?:zoom|go|come|move) (?:in|closer)(?: more| a bit)?|closer')) return this.set({ focus: { ...mid, km: mid.km * 0.42 }, places: this.state.places }, false), 'Closer.';
