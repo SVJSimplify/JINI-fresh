@@ -144,9 +144,14 @@ async function oneOf(get: Get, q: string, by?: { lat: number; lon: number }): Pr
   const word = kind && `(?:international |domestic |main )?(?:${kind[0].source})`;
   const town = kind && bare(q.replace(/,/g, ' ')).replace(new RegExp(`^${word} | ${word}$`), '').trim();
   if (!kind || !town || town === bare(q)) return undefined;
+  // The town first. An airport is seldom in it by address, but it is always near it.
+  const t = await findPlace(get, town, by);
+  if (!t) return undefined;
+  const near = (f: Feature) => apart(t, { lat: f.geometry!.coordinates![1]!, lon: f.geometry!.coordinates![0]! }) < 70;
   const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], ...(by ? { lat: by.lat.toFixed(3), lon: by.lon.toFixed(3) } : {}) });
-  const its = all.filter((f) => ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
-  const f = its.find((x) => bare(x.properties.name).startsWith(town)) ?? its[0];
+  let its = all.filter((f) => near(f) && ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
+  if (!its.length) its = await ask(get, 'reverse', { lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), radius: 60, limit: 20, lang: 'en', osm_tag: kind[1] });
+  const f = its.find((x) => bare(x.properties.name).startsWith(town)) ?? its.find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
   const h = hitOf(f, q, its);
   return h && { ...h, sure: true };
 }
