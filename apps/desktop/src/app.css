@@ -1088,6 +1088,13 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .shop-cam li { transition: color var(--quick) var(--ease); }
 .shop-cam li b { font-weight: 500; color: #dddcd6; transition: color var(--quick) var(--ease); }
 .shop-cam li.on, .shop-cam li.on b { color: color-mix(in srgb, var(--flame) 75%, #fff); }
+.shop-moves { display: grid; gap: 7px; margin: 0; padding: 9px 8px 0; border: 0; font-size: 12.5px; line-height: 17px; color: var(--quiet); }
+.shop-moves legend { padding: 0; color: #dddcd6; font-weight: 500; }
+.shop-moves label { display: grid; grid-template-columns: 16px 1fr; gap: 9px; align-items: start; cursor: pointer; }
+.shop-moves input { width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--flame); cursor: pointer; }
+.shop-moves b { display: block; font-weight: 500; color: #dddcd6; }
+.shop-more { display: inline-flex; align-items: center; gap: 6px; margin: 9px 8px 0; padding: 0; border: 0; background: none; color: #c9c8c1; font: inherit; font-size: 12.5px; cursor: pointer; }
+.shop-more:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 .shop-cam > p { padding: 7px 8px 0; color: var(--quiet); font-size: 12px; line-height: 17px; }
 .shop-cam > p.warn { color: #f0cb7a; }
 .shop-cam > small { display: block; padding: 3px 8px 0; color: #8b8a84; font-size: 11px; font-variant-numeric: tabular-nums; }

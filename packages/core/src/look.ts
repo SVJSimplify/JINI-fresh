@@ -5,6 +5,8 @@ import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
 const hex = z.string().regex(/^#[0-9a-f]{6}$/i).transform((s) => s.toLowerCase());
 const id = z.string().regex(/^[\w-]{1,40}$/);
 
+export const GESTURES = ['twist', 'fist', 'swipe', 'thumb', 'home', 'peace', 'stop', 'city'] as const;
+
 export const LOOK = z.object({
   /** The lamp's colour, and a second one when it is a gradient. */
   accent: hex.catch('#5fe37a'),
@@ -33,6 +35,10 @@ export const LOOK = z.object({
   /** How it answers. */
   talk: z.enum(['short', 'normal', 'full']).catch('normal'),
   manner: z.string().max(400).catch(''),
+  /** Movements of the hands that are switched on besides the five that always count. */
+  gestures: z.array(z.enum(GESTURES)).max(8).catch([]),
+  /** How much the globe may ask of this PC. */
+  globe: z.enum(['auto', 'low', 'medium', 'high']).catch('auto'),
   /** Who it is to talk to. */
   persona: z.enum(['dry', 'warm', 'plain']).catch('dry')
 });
@@ -84,13 +90,14 @@ export const STYLES: Record<string, Partial<Look>> = {
 export function lookTool(d: { get(): Look; set(patch: Partial<Look>): Look }): ToolDef {
   return defineTool({
     name: 'change_look',
-    summary: "Change how Jini's own window looks: colours, gradients, text size, corners, the first screen.",
+    summary: "Change how Jini's own window looks and is used: colours, gradients, text size, corners, the first screen, extra hand movements, quality of the globe.",
     doc: `Use when the user wants Jini itself to look different. style is a ready-made look: ${Object.keys(STYLES).join(', ')}. Or give colours as #rrggbb: accent is the main colour, accent2 makes it a gradient, ground is one to three background colours. It does not change other apps. The user can put it back with undo.`,
-    args: z.object({ style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional() }).strict(),
+    args: z.object({ style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional(), gestures: z.array(z.enum(GESTURES)).max(8).optional().describe('All extra hand movements that should be on from now: twist a wrist to tilt, fist to move it, swipe for the next one, thumb up to keep a picture, home (palms together) back to the start, peace sign for real or hologram, stop (open palm) to hold it still, city (pinch one on the globe) to fly there'), globe: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('How finely the globe is drawn and how much is on it') }).strict(),
     examples: [
       { say: 'make yourself purple', call: { style: 'orchid' } },
       { say: 'I want a blue to pink gradient', call: { accent: '#5cc8ff', accent2: '#ff8fc0' } },
-      { say: 'your text is too small', call: { size: 1.15 } }
+      { say: 'your text is too small', call: { size: 1.15 } },
+      { say: 'switch on the swipe gesture', call: { gestures: ['swipe'] } }
     ],
     risk: 'automatic',
     async run({ style, ...rest }) {

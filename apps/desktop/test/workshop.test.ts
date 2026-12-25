@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Gestures, type Hands3D, type SeenHand } from "../src/workshop/gestures";
+import { EXTRAS, Gestures, type Arm, type Hands3D, type SeenHand } from "../src/workshop/gestures";
 import { Shutter } from "../src/workshop/shutter";
 import { verdict } from "../src/workshop/speed";
 import { Turn } from "../src/workshop/turn";
@@ -36,7 +36,14 @@ function stage(at = 0, part = false) {
     drag: (x: number, y: number) => void did.push(["drag", x, y]),
     drop: () => void did.push(["drop"]),
     hover: () => void did.push(["hover"]),
-    unhover: () => void did.push(["unhover"])
+    unhover: () => void did.push(["unhover"]),
+    shift: (a: number, b: number) => void did.push(["shift", a, b]),
+    flip: (w: number) => void did.push(["flip", w]),
+    save: () => void did.push(["save"]),
+    reset: () => void did.push(["reset"]),
+    swap: () => void did.push(["swap"]),
+    still: () => void did.push(["still"]),
+    near: (x: number) => (did.push(["near", x]), true)
   };
   const g = new Gestures(s as Hands3D);
   let t = 0;
@@ -49,6 +56,60 @@ function stage(at = 0, part = false) {
   const sum = (what: string, i = 1) => did.filter((d) => d[0] === what).reduce((a, d) => a + (d[i] as number), 0);
   return { did, film, sum, say, g, s };
 }
+
+/** Another shape of the hand: which fingers are out (first to little), and the thumb up. */
+function sign(x: number, y: number, out: number[], thumb = false): SeenHand {
+  const h = hand("Right", x, y, false, true);
+  for (const f of out) for (let k = 0; k < 4; k++) h.points[5 + f * 4 + k] = { x: x + (f - 1.5) * 0.03, y: y - k * 0.05 };
+  // The thumb of a fist lies over the fingers, not near the first one's tip.
+  h.points[2] = { x: x - 0.05, y: y + 0.08 };
+  h.points[3] = { x: x - 0.09, y: y + 0.02 };
+  h.points[4] = thumb ? { x: x - 0.09, y: y - 0.16 } : { x: x - 0.1, y: y + 0.03 };
+  return h;
+}
+
+describe("extra movements", () => {
+  const swipe = (k: number) => [hand("Right", 0.75 - 0.5 * k, 0.5)];
+  const does = (e: (typeof EXTRAS)[number], f: (s: ReturnType<typeof stage>) => void, on = true, at = 0) => {
+    const s = stage(at);
+    if (on) s.g.extra = new Set([e]);
+    f(s);
+    return s;
+  };
+  const what: [(typeof EXTRAS)[number], string, (s: ReturnType<typeof stage>) => void][] = [
+    ["swipe", "flip", (s) => (s.film(6, () => swipe(0)), s.film(7, swipe))],
+    ["thumb", "save", (s) => s.film(30, () => [sign(0.5, 0.6, [], true)])],
+    ["peace", "swap", (s) => s.film(30, () => [sign(0.5, 0.5, [0, 1])])],
+    ["stop", "still", (s) => s.film(45, () => [hand("Right", 0.5, 0.5)])],
+    ["fist", "shift", (s) => (s.film(12, () => [sign(0.5, 0.5, [])]), s.film(12, (k) => [sign(0.5 - 0.2 * k, 0.5, [])]))],
+    ["home", "reset", (s) => (s.film(8, () => [hand("Left", 0.2, 0.5), hand("Right", 0.8, 0.5)]), s.film(14, (k) => [hand("Left", 0.2 + 0.24 * k, 0.5), hand("Right", 0.8 - 0.24 * k, 0.5)]))],
+    ["city", "near", (s) => s.film(6, () => [hand("Right", 0.5, 0.5, true)])],
+    ["twist", "tilt", (s) => (s.film(8, () => [hand("Right", 0.5, 0.5, true)]), s.film(14, (k) => [turned(hand("Right", 0.5, 0.5, true), k * 0.7)]))]
+  ];
+  function turned(h: SeenHand, a: number): SeenHand {
+    const o = { x: 0.5, y: 0.5 };
+    return { ...h, points: h.points.map((p) => ({ x: o.x + (p.x - o.x) * Math.cos(a) - ((p.y - o.y) * Math.sin(a)) / (4 / 3), y: o.y + (p.x - o.x) * (4 / 3) * Math.sin(a) + (p.y - o.y) * Math.cos(a) })) };
+  }
+  it.each(what)("%s: %s, once it is switched on, and once each time", (e, name, f) => {
+    const s = does(e, f);
+    expect(s.say()).toContain(name);
+    if (!["shift", "tilt"].includes(name)) expect(s.did.filter((d) => d[0] === name)).toHaveLength(1);
+    expect(does(e, f, false).say()).not.toContain(name);
+  });
+  it("a swipe tells left from right, and the way back is not another one", () => {
+    const s = does("swipe", (s) => (s.film(6, () => swipe(0)), s.film(7, swipe), s.film(14, (k) => swipe(1 - k))));
+    // To the left in the picture is to the right for the person.
+    expect(s.did.filter((d) => d[0] === "flip")).toEqual([["flip", -1]]);
+  });
+  it("with all of them on, the five from before still work", () => {
+    const s = stage();
+    s.g.extra = new Set(EXTRAS.filter((e) => e !== "city"));
+    s.film(6, () => [hand("Right", 0.5, 0.5, true)]);
+    s.film(12, (k) => [hand("Right", 0.5 - 0.2 * k, 0.5, true)]);
+    expect(s.sum("rotate")).toBeGreaterThan(0.8);
+    expect(s.did.some((d) => ["flip", "save", "swap", "shift"].includes(d[0]))).toBe(false);
+  });
+});
 
 describe("hands", () => {
   it("an open hand does nothing, a pinch turns it the way the hand goes", () => {
@@ -159,6 +220,48 @@ describe("hands", () => {
     expect(did.filter((d) => d[0] === "drop")).toHaveLength(1);
     g.rest();
   });
+  it("hands that cross stay who they are, also while one covers the other", () => {
+    const { film } = stage();
+    const at = (k: number) => 0.25 + 0.5 * k;
+    const first = film(4, () => [hand("Right", at(0), 0.5), hand("Left", 1 - at(0), 0.5)]).hands;
+    // The camera sees only one of them in the middle, and mixes up the order after that.
+    const seen: number[][] = [];
+    for (let i = 1; i <= 30; i++) {
+      const k = i / 30;
+      const [r, l] = [hand("Right", at(k), 0.5), hand("Left", 1 - at(k), 0.5)];
+      const v = film(1, () => (Math.abs(at(k) - 0.5) < 0.09 ? [i % 2 ? r : l] : i > 15 ? [l, r] : [r, l]));
+      seen.push(v.hands.map((h) => h.id));
+      expect(v.hands, `picture ${i}`).toHaveLength(2);
+    }
+    const end = film(1, () => [hand("Left", 1 - at(1), 0.5), hand("Right", at(1), 0.5)]).hands;
+    const x = (hs: typeof end, id: number) => hs.find((h) => h.id === id)!.points[0]!.x;
+    for (const h of first) expect(Math.sign(x(end, h.id) - 0.5)).toBe(-Math.sign(h.points[0]!.x - 0.5));
+  });
+
+  it("a hand that is not seen for a moment goes on the way it went, and does not jump", () => {
+    const { film } = stage();
+    film(12, (k) => [hand("Right", 0.3 + 0.12 * k, 0.5), hand("Left", 0.8, 0.5)]);
+    const was = film(1, () => [hand("Right", 0.431, 0.5), hand("Left", 0.8, 0.5)]).hands[0]!.points[0]!.x;
+    const v = film(3, () => [hand("Left", 0.8, 0.5)]).hands.find((h) => h.guess)!;
+    expect(v.points[0]!.x).toBeLessThan(was - 0.015);
+    expect(film(30, () => [hand("Left", 0.8, 0.5)]).hands).toHaveLength(1);
+  });
+
+  it("goes by the arm a hand hangs on, and draws it", () => {
+    const { film, g } = stage();
+    const arm = (x: number): Arm => ({ shoulder: { x: 0.5, y: 0.6 }, elbow: { x, y: 0.95 }, wrist: { x, y: 0.7 }, sure: 0.9 });
+    film(3, () => [hand("Right", 0.3, 0.5), hand("Left", 0.7, 0.5)]);
+    g.limbs([arm(0.3), arm(0.7)], 0.1);
+    const v = film(1, () => [hand("Right", 0.3, 0.5), hand("Left", 0.7, 0.5)]).hands;
+    expect(v[0]!.arm).toHaveLength(3);
+    expect(v[0]!.arm![2]).toEqual({ x: v[0]!.points[0]!.x, y: v[0]!.points[0]!.y });
+    // One is covered, and its wrist went up to 0.45 meanwhile: that is where the hand is drawn.
+    film(1, () => [hand("Left", 0.7, 0.5)]);
+    g.limbs([arm(0.45), arm(0.7)], 0.17);
+    const c = film(1, () => [hand("Left", 0.7, 0.5)]).hands.find((h) => h.guess)!;
+    expect(c.points[0]!.x).toBeCloseTo((1 - 0.45 - 0.12) / 0.76, 1);
+  });
+
   it("fingers that only look closed, because they point at the camera, are not a pinch", () => {
     const { film, did } = stage();
     const h = hand("Right", 0.5, 0.5, true);

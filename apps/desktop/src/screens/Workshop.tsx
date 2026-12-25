@@ -11,9 +11,8 @@ import { blend, paint, t, useLight, useLook } from "../look";
 import { go } from "../nav";
 import * as voice from "../voice";
 import { stepWords } from "../words";
+import { HandsCam } from "../components/HandsCam";
 import type { Doing } from "../workshop/gestures";
-import { HandLight, watchHands, type Speed, type Watching } from "../workshop/hands";
-import { numbers, verdict } from "../workshop/speed";
 import { Labels } from "../workshop/labels";
 import { done, keepThumb, thumb, useWanted } from "../workshop/now";
 import type { Model } from "../workshop/shape";
@@ -79,7 +78,7 @@ export function Workshop() {
     void import("../workshop/stage")
       .then(({ Stage }) => {
         if (!live) return;
-        stage.current = new Stage(canvas.current!, { onPoint: setPart, onPick: setPick, onTags: (x) => labels.put(x), onApart: (v) => setApart(v) });
+        stage.current = new Stage(canvas.current!, { onPoint: setPart, onPick: setPick, onTags: (x) => labels.put(x), onApart: (v) => setApart(v), onSwap: () => setMode((m) => (m === "real" ? "holo" : "real")), onSpin: setSpin, onFlip: (way) => flip.current(way), onSave: () => keep.current() });
         setReady(true);
       })
       .catch(() => live && setBroken(true));
@@ -155,6 +154,20 @@ export function Workshop() {
     },
     []
   );
+
+  // What hands can do besides holding it: the next model, and a picture to keep.
+  const flip = useRef<(way: 1 | -1) => void>(() => undefined);
+  const keep = useRef<() => void>(() => undefined);
+  flip.current = (way) => {
+    const all = list.data?.items ?? [];
+    const next = all[(all.findIndex((i) => i.id === item?.id) + way + all.length) % all.length];
+    if (next && next.id !== item?.id) void act(() => put(next.id));
+  };
+  keep.current = () => void act(async () => {
+    const picture = stage.current?.shot();
+    if (!picture || !item) throw new Error("There is nothing to keep yet");
+    await client.call("workshop.keep", { name: item.name, picture });
+  }, "Kept a picture in Documents, Jini");
 
   // The first one: what was asked for, what was there last, or the engine.
   const began = useRef(false);
@@ -238,7 +251,7 @@ export function Workshop() {
         )}
       </AnimatePresence>
 
-      <Watch stage={stage} over={over} flame={flame} />
+      <HandsCam to={() => stage.current} over={over} flame={flame} how={HOW} extras={["twist", "fist", "swipe", "thumb", "home", "peace", "stop"]} />
 
       <footer className="shop-foot">
         <div className="shop-tools">
@@ -391,97 +404,5 @@ function TripoKey({ s }: { s: Tripo }) {
         <button type="submit" disabled={!key.trim() || busy}>{busy ? "Trying it out" : "Connect"}</button>
       </div>
     </form>
-  );
-}
-
-// ------------------------------------------------------------- hands
-
-/** The webcam, only while it is switched on here, and with a sign that it is. */
-function Watch({ stage, over, flame }: { flame: string; stage: React.RefObject<Stage | undefined>; over: React.RefObject<HTMLCanvasElement | null> }) {
-  const [on, setOn] = useState<"off" | "starting" | "on">("off");
-  const [wrong, setWrong] = useState("");
-  const [doing, setDoing] = useState<Doing>("");
-  const [seen, setSeen] = useState(false);
-  const watching = useRef<Watching>(undefined);
-  const video = useRef<HTMLVideoElement>(null);
-  const alive = useRef(true);
-  const [speed, setSpeed] = useState<Speed>();
-  const told = useRef(0);
-  const [light] = useState(() => new HandLight(() => over.current));
-  light.colour = flame;
-  const stop = useCallback(() => {
-    watching.current?.stop();
-    watching.current = undefined;
-    light.stop();
-    stage.current?.watch(false);
-    over.current?.parentElement?.classList.remove("shop-watched");
-    setOn("off");
-    setSeen(false);
-    setSpeed(undefined);
-  }, [light, stage, over]);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      watching.current?.stop();
-      watching.current = undefined;
-      light.stop();
-    };
-  }, []);
-  const start = async () => {
-    if (!stage.current) return;
-    setWrong("");
-    setOn("starting");
-    try {
-      const w = await watchHands(
-        stage.current,
-        ({ hands, doing, speed }) => {
-          light.put(hands);
-          // Numbers that change thirty times a second say nothing, and drawing them costs time.
-          if (performance.now() - told.current > 700) (told.current = performance.now()), setSpeed(speed);
-          setDoing(doing);
-          setSeen(hands.length > 0);
-        },
-        (why) => (setWrong(why), stop())
-      );
-      // Gone to another screen while the camera was starting.
-      if (!alive.current) return w.stop();
-      watching.current = w;
-      stage.current?.watch(true);
-      over.current?.parentElement?.classList.add("shop-watched");
-      setOn("on");
-    } catch (e) {
-      if (alive.current) (setWrong((e as Error).message), setOn("off"));
-    }
-  };
-  useEffect(() => {
-    if (on === "on" && video.current && watching.current) (video.current.srcObject = watching.current.stream), void video.current.play().catch(() => undefined);
-  }, [on]);
-  return (
-    <div className="shop-watch">
-      <AnimatePresence initial={false} mode="popLayout">
-        {on === "on" ? (
-          <motion.div key="on" className="shop-cam" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: t(0.42), ease }}>
-            <div className="shop-eye">
-              <video ref={video} muted playsInline aria-label="What the camera sees" />
-              <span><i /> Camera on</span>
-              <button className="mini" onClick={stop} aria-label="Switch the camera off" title="Switch the camera off"><X size={15} /></button>
-            </div>
-            <ul>
-              {HOW.map(([id, what, does]) => (
-                <li key={id} className={doing === id ? "on" : ""}><b>{what}</b> {does}</li>
-              ))}
-            </ul>
-            {!seen || !speed ? <p>Hold a hand up to the camera</p> : <p className={verdict(speed).ok ? "" : "warn"}>{verdict(speed).says}</p>}
-            {speed && <small>{numbers(speed)}</small>}
-          </motion.div>
-        ) : (
-          <motion.button key="off" className="shop-btn shop-hand" onClick={() => void start()} disabled={on === "starting"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Hand size={16} aria-hidden /> {on === "starting" ? "Getting ready" : "Use your hands"}
-          </motion.button>
-        )}
-      </AnimatePresence>
-      {wrong && <p className="shop-wrong" role="alert">{wrong}</p>}
-    </div>
   );
 }

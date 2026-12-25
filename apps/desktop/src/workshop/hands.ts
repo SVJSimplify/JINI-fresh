@@ -1,5 +1,5 @@
 import { Shutter } from "./shutter";
-import { Gestures, type Doing, type HandView, type Hands3D, type SeenHand } from "./gestures";
+import { Gestures, type Arm, type Doing, type Extra, type HandView, type Hands3D, type SeenHand } from "./gestures";
 
 /**
  * Watches hands through the webcam. The pictures are looked at on this PC and forgotten: none is saved, and none
@@ -31,6 +31,8 @@ export interface Speed {
 }
 export interface Watching {
   stream: MediaStream;
+  /** Which of the extra movements count. */
+  extras(on: readonly Extra[]): void;
   stop(): void;
 }
 type Answer = { ready?: boolean; error?: string; at?: number; ms?: number; gap?: number; hands?: SeenHand[] };
@@ -55,6 +57,7 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
   const end = () => void shutter.back().finally(() => stream.getTracks().forEach((t) => t.stop()));
   const video = document.createElement("video");
   const worker = new Worker("/hands-worker.js");
+  const arms = new Worker("/arms-worker.js");
   try {
     video.muted = true;
     video.playsInline = true;
@@ -74,6 +77,7 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
       live = false;
       g.rest();
       worker.terminate();
+      arms.terminate();
       stopStream();
       end();
       video.srcObject = null;
@@ -112,6 +116,14 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
         next();
       };
       requestAnimationFrame(beat);
+      // Whoever sees the arms gets its pictures from whoever sees the hands. Without it, everything else still works.
+      const line = new MessageChannel();
+      worker.postMessage({ arms: line.port1 }, [line.port1]);
+      arms.postMessage({ port: line.port2 }, [line.port2]);
+      arms.onmessage = ({ data }: MessageEvent<{ at?: number; arms?: Arm[]; error?: string }>) => {
+        if (data.error) console.warn(`Arms are not seen: ${data.error}`);
+        else if (live && data.arms) g.limbs(data.arms, data.at! / 1000);
+      };
       const Direct = (window as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
       if (Direct) {
         // Straight from the camera to the worker. Through the window, pictures would come only as often as it can draw.
@@ -130,9 +142,10 @@ export async function watchHands(to: Hands3D, tell: (s: Seeing) => void, gone: (
     });
     // Pulled out, or taken by another program.
     stream.getVideoTracks()[0]?.addEventListener("ended", () => live && (stop(), gone("The camera went away.")));
-    return { stream, stop };
+    return { stream, stop, extras: (on) => void (g.extra = new Set(on)) };
   } catch (e) {
     worker.terminate();
+    arms.terminate();
     end();
     throw new Error(why(e));
   }
@@ -159,7 +172,7 @@ export class HandLight {
       const s = this.shown.find((x) => x.id === w.id);
       if (!s) return w;
       const go = (a: number, b: number) => a + (b - a) * k;
-      return { ...w, x: go(s.x, w.x), y: go(s.y, w.y), pinch: go(s.pinch, w.pinch), points: w.points.map((p, i) => ({ x: go(s.points[i]!.x, p.x), y: go(s.points[i]!.y, p.y) })) };
+      return { ...w, x: go(s.x, w.x), y: go(s.y, w.y), pinch: go(s.pinch, w.pinch), points: w.points.map((p, i) => ({ x: go(s.points[i]!.x, p.x), y: go(s.points[i]!.y, p.y) })), arm: w.arm?.map((p, i) => (s.arm?.[i] ? { x: go(s.arm[i]!.x, p.x), y: go(s.arm[i]!.y, p.y) } : p)) };
     });
     if (c) drawHands(c, this.shown, this.colour);
     this.raf = this.want.length ? requestAnimationFrame((n) => this.step(n)) : 0;
@@ -187,16 +200,31 @@ function drawHands(c: HTMLCanvasElement, hands: HandView[], colour: string): voi
   g.strokeStyle = g.fillStyle = colour;
   for (const m of hands) {
     const at = (i: number): [number, number] => [m.points[i]!.x * w, m.points[i]!.y * h];
+    // One that the camera does not see right now is fainter.
+    const dim = m.guess ? 0.4 : 1;
+    if (m.arm) {
+      for (const [width, alpha] of [[16, 0.035], [2, 0.32]] as const) {
+        g.lineWidth = width;
+        g.globalAlpha = alpha * dim;
+        g.beginPath();
+        m.arm.forEach((p, i) => (i ? g.lineTo(p.x * w, p.y * h) : g.moveTo(p.x * w, p.y * h)));
+        g.stroke();
+      }
+      g.globalAlpha = 0.6 * dim;
+      g.beginPath();
+      g.arc(m.arm[1]!.x * w, m.arm[1]!.y * h, 5, 0, Math.PI * 2);
+      g.fill();
+    }
     for (const [width, alpha] of [[13, 0.05], [7, 0.1], [1.6, 0.8]] as const) {
       g.lineWidth = width;
-      g.globalAlpha = alpha;
+      g.globalAlpha = alpha * dim;
       for (const b of BONES) {
         g.beginPath();
         b.forEach((i, k) => (k ? g.lineTo(...at(i)) : g.moveTo(...at(i))));
         g.stroke();
       }
     }
-    g.globalAlpha = 0.95;
+    g.globalAlpha = 0.95 * dim;
     for (let i = 0; i < 21; i++) {
       g.beginPath();
       g.arc(...at(i), i % 4 === 0 && i ? 3.6 : 2, 0, Math.PI * 2);

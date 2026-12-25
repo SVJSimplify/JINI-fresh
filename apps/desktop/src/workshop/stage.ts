@@ -19,6 +19,11 @@ export interface Tag {
   y: number;
 }
 export interface StageEvents {
+  /** The extra movements of hands that the screen does, not the picture. */
+  onFlip?(way: 1 | -1): void;
+  onSave?(): void;
+  onSwap?(): void;
+  onSpin?(on: boolean): void;
   /** The part under the pointer. */
   onPoint(p: { name: string; note?: string } | null): void;
   /** A part was picked: pressed with the mouse, or pointed at for a moment by hand. It stays until another one is. */
@@ -318,9 +323,7 @@ export class Stage {
     this.composer.setSize(this.box.w, this.box.h);
     this.cam.aspect = this.box.w / this.box.h;
     // The lower edge belongs to the buttons, so the model stands a little higher.
-    if (this.foot) this.cam.setViewOffset(this.box.w, this.box.h, 0, this.foot / 2, this.box.w, this.box.h);
-    else this.cam.clearViewOffset();
-    this.cam.updateProjectionMatrix();
+    this.frameIt();
     (this.motes.material as ShaderMaterial).uniforms.uPx!.value = px;
   }
 
@@ -578,11 +581,34 @@ export class Stage {
   setSpin(on: boolean): void {
     this.spinning = on;
   }
+  flip(way: 1 | -1): void {
+    this.on.onFlip?.(way);
+  }
+  save(): void {
+    this.on.onSave?.();
+  }
+  swap(): void {
+    this.on.onSwap?.();
+  }
+  still(): void {
+    this.way.stop();
+    this.on.onSpin?.(false);
+  }
+  /** Moves the whole thing over the screen. */
+  private readonly aside = { x: 0, y: 0 };
+  private readonly asideTo = { x: 0, y: 0 };
+  shift(dx: number, dy: number): void {
+    const keep = (v: number, most: number) => Math.max(-most, Math.min(most, v));
+    this.asideTo.x = keep(this.asideTo.x + dx * 1.3, 0.7);
+    this.asideTo.y = keep(this.asideTo.y + dy * 1.3, 0.6);
+    this.touched = this.time;
+  }
   reset(): void {
     this.explode(0);
     this.way.yawTo = Math.round((this.way.yaw - 0.6) / TAU) * TAU + 0.6;
     this.way.pitchTo = this.high;
     this.zoomTo = 1;
+    this.asideTo.x = this.asideTo.y = 0;
     this.roll = 0;
     this.way.stop();
   }
@@ -815,6 +841,10 @@ export class Stage {
     if (this.spinning && this.moves && idle) this.way.yawTo += dt * 0.16 * (1 - this.apart * 0.6);
     this.way.step(dt, this.moves);
     this.zoom = smooth(this.zoom, this.zoomTo, this.moves ? 12 : 60, dt);
+    if (Math.abs(this.aside.x - this.asideTo.x) + Math.abs(this.aside.y - this.asideTo.y) > 0.0005) {
+      for (const k of ["x", "y"] as const) this.aside[k] = smooth(this.aside[k], this.asideTo[k], this.moves ? 18 : 60, dt);
+      this.frameIt();
+    }
     this.apart = smooth(this.apart, this.apartTo, this.moves ? (this.watching ? 14 : 5) : 60, dt);
     if (this.apartTo !== this.told) this.on.onApart((this.told = this.apartTo));
     this.mix = smooth(this.mix, this.look === "holo" ? 1 : 0, 5, dt);
@@ -864,6 +894,14 @@ export class Stage {
     (this.motes.material as ShaderMaterial).uniforms.uOn!.value = this.mix;
     (this.back.material as ShaderMaterial).uniforms.uHolo!.value = this.mix;
     this.aim(this.way.yaw);
+  }
+
+  /** The lower edge belongs to the buttons, and somebody may have moved the whole thing. */
+  private frameIt(): void {
+    const { w, h } = this.box;
+    if (this.foot || this.aside.x || this.aside.y) this.cam.setViewOffset(w, h, -this.aside.x * w, this.foot / 2 - this.aside.y * h, w, h);
+    else this.cam.clearViewOffset();
+    this.cam.updateProjectionMatrix();
   }
 
   private aim(yaw: number): void {
@@ -937,6 +975,12 @@ export class Stage {
   }
 
   /** For tests and pictures: as if some time had passed. */
+  /** What one sees right now, as a picture to keep. */
+  shot(): string {
+    this.composer.render(0);
+    return this.canvas.toDataURL("image/jpeg", 0.92).split(",")[1]!;
+  }
+
   skip(seconds: number): void {
     for (let t = 0; t < seconds; t += 0.04) this.step(0.04);
   }

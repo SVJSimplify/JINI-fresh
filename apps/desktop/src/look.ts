@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { client } from "./api";
+import type { Extra } from "./workshop/gestures";
 
 /** How Jini looks for this person. The core keeps it (look.ts there); here it is turned into the few colours the whole window is painted with. */
 export interface Look {
@@ -21,9 +22,11 @@ export interface Look {
   talk: "short" | "normal" | "full";
   manner: string;
   persona: "dry" | "warm" | "plain";
+  gestures: Extra[];
+  globe: "auto" | "low" | "medium" | "high";
 }
 
-export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "workshop", "terminal", "memory", "reach"], buttons: [], talk: "normal", manner: "", persona: "dry" };
+export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "workshop", "terminal", "memory", "reach"], buttons: [], talk: "normal", manner: "", persona: "dry", gestures: [], globe: "auto" };
 
 export const STYLES: { id: string; name: string; look: Pick<Look, "accent" | "accent2" | "ground"> & { angle?: number } }[] = [
   { id: "lamp", name: "Lamp", look: { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"] } },

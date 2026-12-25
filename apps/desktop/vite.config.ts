@@ -12,6 +12,7 @@ function hands(): Plugin {
     "vision_bundle.js": join(lib, "vision_bundle.cjs"),
     "vision_wasm_internal.js": join(lib, "wasm/vision_wasm_internal.js"),
     "vision_wasm_internal.wasm": join(lib, "wasm/vision_wasm_internal.wasm"),
+    "pose_landmarker.task": join(import.meta.dirname, "models/pose_landmarker.task"),
     "hand_landmarker.task": join(import.meta.dirname, "models/hand_landmarker.task")
   };
   let out = "dist";
