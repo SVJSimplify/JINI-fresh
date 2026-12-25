@@ -1294,6 +1294,18 @@ export class Jini extends EventEmitter {
     return this.freefall.start();
   }
 
+  /** A picture out of the workshop or the globe, into the user's own documents. */
+  keepPicture(name: string, base64: string): string {
+    const bytes = Buffer.from(base64, 'base64');
+    if (bytes.length > 20_000_000 || bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('That is not a picture');
+    const dir = join(this.files.documents(), 'Pictures');
+    mkdirSync(dir, { recursive: true });
+    const clean = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim().slice(0, 60) || 'Picture';
+    const at = join(dir, `${clean} ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.jpg`);
+    writeFileSync(at, bytes);
+    return at;
+  }
+
   /** What comes up, for the card and to be said. */
   private sayReminders(now = Date.now()): string {
     const next = this.scheduler

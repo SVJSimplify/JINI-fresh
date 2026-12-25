@@ -355,6 +355,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'workshop.bring': (p) => jini.workshop.bring(need(p.name, 'name'), Buffer.from(need(p.data, 'data'), 'base64')),
     'workshop.remove': (p) => jini.workshop.remove(need(p.id, 'id')),
     'workshop.back': (p) => jini.workshop.back(need(p.id, 'id')) ?? null,
+    'workshop.keep': (p) => jini.keepPicture(need(p.name, 'name'), need(p.picture, 'picture')),
     'workshop.at': (p) => ((jini.workshop.current = need(p.id, 'id')), true),
     // Tripo, with the user's own key. It only travels inwards.
     'sculpt.status': () => jini.sculptor.status(),
