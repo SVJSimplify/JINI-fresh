@@ -1,0 +1,14 @@
+import { Jini } from '../packages/core/dist/orchestrator.js';
+import { LAYER_IDS } from '../packages/core/dist/globe-layers.js';
+const j = new Jini({ dbPath: ':memory:', env: { HOME: '/tmp/h' }, dataDir: '/tmp/h', launcher: async () => undefined });
+j.windowsOpen = () => 1; const g = j.globe; g.look({ on: true, middle: { lat: 17, lon: 78, km: 9000 } });
+const t = async (n, f) => { const s = Date.now(); try { console.log(`${n} [${Date.now() - s}ms]`, String(await f()).slice(0, 420)); } catch (e) { console.log(`${n} FAILED`, e.message); } };
+await t('home', () => g.setHome('Hyderabad'));
+for (const s of ['show me flights over Berlin, Hyderabad and Tokyo', 'show me military planes', 'show me the satellites', 'show me earthquakes', 'show me the storms', 'show me wildfires', 'show me volcanoes', 'show me rain on the globe', 'show me the air quality on the globe', 'show me temperatures on the globe', 'show me rocket launches', 'show me ships', 'show me public cameras in London', 'show me public cameras in Singapore', 'show me radio stations on the globe', 'show me the news on the globe', 'where is the space station', 'show me the sky over Hyderabad', 'is it safe to go for a run', 'track flight AI 302', 'fly to Solapur']) await t(s, () => g.quick(s));
+for (const l of LAYER_IDS) await t('layer ' + l, async () => { const d = await g.data(l); return `${d.items.length} items, ${d.orbits?.length ?? 0} orbits, picture ${d.picture?.length ?? 0}, from ${d.from}; ${d.note ?? ''}`; });
+await t('camera picture', async () => { g.state.places = [{ name: 'London', lat: 51.5, lon: -0.1 }]; const c = (await g.data('cameras')).items[0]; return (await g.picture(c.picture)).slice(0, 60); });
+await t('what is this', async () => { g.state.places = [{ name: 'Berlin', lat: 52.5, lon: 13.4 }]; const l = await g.data('flights'); const m = l.items.find((x) => x.call); g.look({ on: true, at: m, middle: { lat: 52, lon: 13, km: 400 } }); return g.quick("what's this?"); });
+await t('passes', async () => (await g.nextPasses('ISS', g.home(), 72)).map((p) => `${new Date(p.rise).toISOString()} ${p.high} ${p.seen}`).join(', '));
+await t('trip', async () => (await g.addTrip({ date: new Date(Date.now() + 864e5).toISOString().slice(0, 10), time: '19:00', flight: 'AI 302', from: 'Delhi' })).say);
+await t('briefing', () => g.briefing());
+j.close(); process.exit(0);

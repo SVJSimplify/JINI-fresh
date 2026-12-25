@@ -1,0 +1,37 @@
+name: Try
+on: { push: { branches: [feat/setup-try] } }
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -w @jini/core
+      - run: node .github/live.mjs | grep -i news
+        timeout-minutes: 8
+  shell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        working-directory: apps/desktop/src-tauri
+        run: |
+          mkdir -p ../dist && echo '<html><body>hi</body></html>' > ../dist/index.html
+          TAURI_CONFIG='{"bundle":{"resources":[]}}' cargo build 2>&1 | tail -40
+      - shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        run: |
+          Add-Type @"
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public class W { public delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+          public static string All(uint pid) { var r = new List<string>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) { var s = new StringBuilder(200); GetWindowText(h, s, 200); if (s.Length > 0) r.Add(s + "=" + IsWindowVisible(h)); } return true; }, IntPtr.Zero); return string.Join("; ", r); } }
+          "@
+          $exe = (Get-ChildItem target/debug/jini-desktop.exe).FullName
+          $c = Start-Process $exe -ArgumentList '--tucked' -PassThru; Start-Sleep 10
+          Write-Output "RES tucked: $([W]::All($c.Id))"
+          $d = Start-Process $exe -PassThru; Start-Sleep 4
+          Write-Output "RES started again: $([W]::All($c.Id))"
+          Stop-Process $c.Id -Force
