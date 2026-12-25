@@ -1198,6 +1198,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 /* The panels beside the genie make way, and so does the genie for a big one. */
 .hud-side, .hud-mid, .cards-sides { transition: opacity var(--enter) var(--ease); }
 .stage:has(.cards[data-n]:not([data-n="0"])) .hud-side, .stage:has(.cards[data-big]) .hud-mid, .cards[data-big] .cards-sides { opacity: 0; pointer-events: none; }
+@media (max-width: 1180px) { .stage:has(.stage-in:not([hidden]) .hud) :is(.cards-left, .cards-right) { bottom: 150px; width: calc(50% - 32px); max-width: 340px; } .stage:has(.cards[data-n]:not([data-n="0"])) .hud-mid { opacity: 0.25; } }
 /* Anywhere else they get a column of their own, so nothing lies under them. */
 .stage-in { box-sizing: border-box; transition: padding-right var(--enter) var(--ease); }
 .stage:has(.cards[data-n]:not([data-n="0"]):not([data-big])):not(:has(.stage-in:not([hidden]) .hud)) .stage-in { padding-right: 372px; }
