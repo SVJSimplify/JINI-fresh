@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
-import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, routesOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
 import { passes, satOf, sunHeight, under, type Orbit, type Pass } from './globe-sky.js';
@@ -283,14 +283,13 @@ export class Globe {
     return at ? { ...l, items: [...l.items, at], note: undefined } : l;
   }
 
-  /** Where each plane comes from and goes to. It is asked once for each, for all of them together, and never holds the planes up. */
+  /** Where each plane comes from and goes to. It is asked once for each, twelve at a time, and never holds the planes up. */
   private readonly routed = new Map<string, { at: number; r?: Route }>();
   private asking?: Promise<void>;
-  private batchRests = 0;
   private async withTrips(l: Layer): Promise<Layer> {
     const known = (m: Mark) => this.routed.get(m.call!);
     // Private planes and helicopters fly no route.
-    const lost = l.items.filter((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !(this.now() - (known(m)?.at ?? 0) < (known(m)?.r ? 6 : 1) * 3600_000)).slice(0, 100);
+    const lost = l.items.filter((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !(this.now() - (known(m)?.at ?? 0) < (known(m)?.r ? 6 : 1) * 3600_000)).slice(0, 12);
     if (lost.length && !this.asking) this.asking = this.learn(lost as (Mark & { call: string })[]).catch(() => undefined).finally(() => (this.asking = undefined));
     if (this.asking) await Promise.race([this.asking, new Promise((r) => setTimeout(r, 1200).unref?.())]);
     return {
@@ -302,15 +301,9 @@ export class Globe {
       })
     };
   }
+  /** A few at a time: the routes come from a free service that is asked for one plane after the other. */
   private async learn(m: (Mark & { call: string })[]): Promise<void> {
-    if (this.now() > this.batchRests) {
-      const got = await routesOf(this.d.get, m).catch(() => undefined);
-      if (got) for (const x of m) this.routed.set(x.call, { at: this.now(), r: got.get(x.call) });
-      else this.batchRests = this.now() + 300_000;
-      if (got) return this.trim();
-    }
-    // One by one from the other service, and only a few at a time.
-    await Promise.all(m.slice(0, 10).map(async (x) => this.routed.set(x.call, { at: this.now(), r: await this.route(x.call).catch(() => undefined) })));
+    await Promise.all(m.map(async (x) => this.routed.set(x.call, { at: this.now(), r: await this.route(x.call).catch(() => undefined) })));
     this.trim();
   }
   private trim(): void {

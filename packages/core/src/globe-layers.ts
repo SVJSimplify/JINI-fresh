@@ -61,7 +61,7 @@ export interface Ask {
   km: number;
   most: number;
 }
-export type Get = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
+export type Get = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
 export const LAYERS: Record<LayerId, { label: string; words: RegExp; /** So long an answer is good for, in seconds. */ keep: number; needsPlace?: boolean }> = {
   flights: { label: 'Flights', words: /^(?:live )?(?:flights?|planes?|air ?planes?|aircraft|air traffic)$/, keep: 4, needsPlace: true },
@@ -85,8 +85,8 @@ export const LAYERS: Record<LayerId, { label: string; words: RegExp; /** So long
 export const LAYER_IDS = Object.keys(LAYERS) as LayerId[];
 
 const UA = { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)', 'accept-language': 'en' };
-export async function json<T>(get: Get, url: string, signal?: AbortSignal, send?: unknown): Promise<T> {
-  const r = await get(url, { ...(send ? { method: 'POST', body: JSON.stringify(send) } : {}), headers: send ? { ...UA, 'content-type': 'application/json' } : UA, signal: signal ?? AbortSignal.timeout(20_000) });
+export async function json<T>(get: Get, url: string, signal?: AbortSignal): Promise<T> {
+  const r = await get(url, { headers: UA, signal: signal ?? AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`${new URL(url).hostname} answered with error ${r.status}`);
   return JSON.parse(await r.text()) as T;
 }
@@ -177,16 +177,6 @@ export interface Route {
   airline?: string;
   from?: Port;
   to?: Port;
-}
-/** The routes of up to a hundred planes in one question. Without those that cannot be true where the plane is. */
-export async function routesOf(get: Get, planes: { call: string; lat: number; lon: number }[]): Promise<Map<string, Route>> {
-  type Airport = { name: string; iata: string; icao: string; location: string; countryiso2: string; lat: number; lon: number };
-  const r = await json<{ callsign: string; plausible?: boolean | number; _airports?: Airport[] }[]>(get, 'https://api.adsb.lol/api/0/routeset', AbortSignal.timeout(9000), { planes: planes.slice(0, 100).map((p) => ({ callsign: p.call, lat: p.lat, lng: p.lon })) });
-  const port = (a: Airport): Port => ({ code: a.iata || a.icao, name: a.location || a.name, lat: a.lat, lon: a.lon, country: a.countryiso2 });
-  return new Map((Array.isArray(r) ? r : []).flatMap((x): [string, Route][] => {
-    const l = x._airports ?? [];
-    return x.plausible === false || x.plausible === 0 || l.length < 2 ? [] : [[x.callsign, { call: x.callsign, from: port(l[0]!), to: port(l.at(-1)!) }]];
-  }));
 }
 /** Which airline a flight number belongs to, and from where to where it goes. */
 export async function routeOf(get: Get, call: string, signal?: AbortSignal): Promise<Route | undefined> {

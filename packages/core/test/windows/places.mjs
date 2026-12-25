@@ -24,7 +24,7 @@ const t = Buffer.from((await g.tile(14, 11763, 7389).catch((e) => (console.log(e
 ck('streets of Hyderabad', t.length > 20_000 && t.includes('transportation') && t.includes('building'), `${t.length} bytes`);
 // Photos from the street, and the next one along the drive.
 import { Street } from '../../dist/globe-street.js';
-import { routeOf, routesOf } from '../../dist/globe-layers.js';
+import { routeOf } from '../../dist/globe-layers.js';
 for (const [q, lat, lon] of [['Charminar', 17.3616, 78.4747], ['Hitech City, Hyderabad', 17.4474, 78.3762], ['Connaught Place, Delhi', 28.6315, 77.2167], ['MG Road, Bengaluru', 12.9756, 77.6068], ['Eiffel Tower', 48.857, 2.2955], ['Alexanderplatz', 52.5219, 13.4132], ['Times Square', 40.758, -73.9855], ['Shibuya', 35.6595, 139.7005]]) {
   const s = new Street(get);
   const p = await s.at({ lat, lon }).catch((e) => ({ id: '', e: e.message }));
@@ -33,8 +33,6 @@ for (const [q, lat, lon] of [['Charminar', 17.3616, 78.4747], ['Hitech City, Hyd
 }
 // Planes over a busy place, and where they come from and go to.
 const air = (await (await fetch('https://api.adsb.lol/v2/lat/51.47/lon/-0.45/dist/60', { headers: { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)' } })).json()).ac.filter((x) => /^[A-Z]{3}\d/.test(x.flight ?? '')).slice(0, 40).map((x) => ({ call: x.flight.trim(), lat: x.lat, lon: x.lon }));
-const r = await routesOf(get, air).catch((e) => (console.log('routeset', e.message), new Map()));
-ck('routes of all planes at once', r.size > air.length / 3, `${r.size} of ${air.length}: ${[...r.values()].slice(0, 5).map((x) => `${x.call} ${x.from.code} (${x.from.name}) to ${x.to.code} (${x.to.name})`).join('; ')}`);
-const one = await routeOf(get, air[0]?.call ?? 'BAW117');
-ck('the airline of one', !!one?.airline, JSON.stringify(one));
+const r = (await Promise.all(air.slice(0, 12).map((x) => routeOf(get, x.call)))).filter((x) => x?.from && x.to);
+ck('where planes come from and go to', r.length > 4, `${r.length} of 12: ${r.slice(0, 6).map((x) => `${x.call} (${x.airline}) ${x.from.code} to ${x.to.code}`).join('; ')}`);
 process.exit(bad ? 1 : 0);

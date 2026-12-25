@@ -156,11 +156,15 @@ async function oneOf(get: Get, q: string, by?: { lat: number; lon: number }): Pr
   const t = known && (!by || apart(by, known) < 800) ? known : await findPlace(get, town, by);
   if (!t) return undefined;
   const near = (f: Feature) => apart(t, { lat: f.geometry!.coordinates![1]!, lon: f.geometry!.coordinates![0]! }) < 70;
-  const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) });
-  let its = all.filter((f) => near(f) && ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
-  // By name and not by a search around the town: one that wide is too much for a free service, and it stops answering.
-  if (!its.length) its = (await ask(get, 'api/', { q: airports(kind[1]) ? 'international airport' : 'station', limit: 12, lang: 'en', osm_tag: kind[1], lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) })).filter(near);
-  const f = its.find((x) => bare(x.properties.name) === town) ?? its.find((x) => bare(x.properties.name).startsWith(`${town} `)) ?? its.find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
+  // In plain words, and picked here. Narrowed down by the service itself, "Tokyo" and "stations" was so much work that it stopped answering.
+  const what = airports(kind[1]) ? 'airport' : 'station';
+  const look = async (q: string) => (await ask(get, 'api/', { q, limit: 30, lang: 'en', lat: t.lat.toFixed(3), lon: t.lon.toFixed(3) })).filter((f) => near(f) && f.properties.osm_key === kind[1].split(':')[0] && f.properties.osm_value === kind[1].split(':')[1]);
+  const named = (all: Feature[]) => all.find((x) => bare(x.properties.name) === town) ?? all.find((x) => bare(x.properties.name).startsWith(`${town} `));
+  let its = await look(`${town} ${what}`);
+  let f = named(its);
+  if (!f && what === 'station') f = named((its = await ask(get, 'reverse', { lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), radius: 8, limit: 30, lang: 'en', osm_tag: kind[1] })));
+  // An airport may be called after anybody. The one near the town is meant, and of several the international one.
+  if (!f && what === 'airport') f = (its = [...its, ...(await look('international airport'))]).find((x) => /\binternational\b/i.test(x.properties.name ?? '')) ?? its.find((x) => x.properties.name);
   const h = hitOf(f, q, its);
   return h && { ...h, sure: true };
 }
