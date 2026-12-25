@@ -299,7 +299,7 @@ export class Globe {
 
   async show(layers: LayerId[], names: string[] = [], add = false): Promise<string> {
     const lost: string[] = [];
-    const places: Place[] = (await Promise.all(names.slice(0, 6).map(async (n) => (await this.place(n).catch((e: unknown) => ((down = e), undefined))) ?? (lost.push(n), undefined)))).filter((p): p is Hit => !!p);
+    const places: Place[] = (await Promise.all(names.slice(0, 6).map(async (n) => (await this.place(n).catch(() => undefined)) ?? (lost.push(n), undefined)))).filter((p): p is Hit => !!p);
     if (names.length && !places.length) return `I could not find ${list(lost)} on the map.`;
     const near = !places.length && layers.some((l) => LAYERS[l].needsPlace) && !this.seen.middle ? this.home() : undefined;
     const all = near ? [near] : places;
@@ -349,7 +349,7 @@ export class Globe {
   async find(names: string[], add = false): Promise<{ hits: Hit[]; lost: string[] }> {
     const lost: string[] = [];
     let down: unknown;
-    const hits = (await Promise.all(names.slice(0, 8).map(async (n) => (await this.place(n).catch(() => undefined)) ?? (lost.push(n), undefined)))).filter((h): h is Hit => !!h);
+    const hits = (await Promise.all(names.slice(0, 8).map(async (n) => (await this.place(n).catch((e: unknown) => ((down = e), undefined))) ?? (lost.push(n), undefined)))).filter((h): h is Hit => !!h);
     if (!hits.length && down) throw down;
     if (hits.length) this.pin(hits, add);
     return { hits, lost };
