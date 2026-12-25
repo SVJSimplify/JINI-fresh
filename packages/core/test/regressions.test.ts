@@ -133,7 +133,7 @@ describe('server', () => {
 describe('turns', () => {
   it('can be stopped, and says so in the chat', async () => {
     const j = jini({ model: scripted([{ hang: true }]) });
-    const s = j.currentSession();
+    const s = j.newSession();
     const run = j.handle('do something slow');
     await vi.waitFor(() => expect(j.activeTurns()).toHaveLength(1));
     expect(j.cancelTurn(s.id)).toBe(true);
@@ -184,7 +184,7 @@ describe('turns', () => {
 
   it('survives its chat being deleted mid-reply', async () => {
     const j = jini({ model: scripted([{ hang: true }]) });
-    const s = j.currentSession();
+    const s = j.newSession();
     const run = j.handle('slow');
     await vi.waitFor(() => expect(j.activeTurns()).toHaveLength(1));
     expect(j.deleteSession(s.id)).toBe(true);

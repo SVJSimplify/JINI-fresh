@@ -164,6 +164,6 @@ describe('damage', () => {
     const j = new Jini({ dbPath: join(dir, 'jini.db'), env: {} });
     open.push(j);
     expect(j.store.setAside && readFileSync(j.store.setAside, 'utf8')).toContain('not a database');
-    expect(j.sessions.list()).toHaveLength(0);
+    expect(j.sessions.list().map((s) => [s.kind, s.messageCount])).toEqual([['main', 0]]);
   });
 });

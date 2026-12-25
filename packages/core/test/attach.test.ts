@@ -71,6 +71,7 @@ describe('a file in a chat', () => {
   it('goes with its message, is not taken for the user\'s words, and is known later on', async () => {
     const { j, asked, last } = make(() => 'It leaves on Friday.');
     const f = await j.attached.add('Goa.md', strToU8('The train leaves on Friday'));
+    j.newSession();
     await j.handle('when does it leave?', { files: [f.id] });
     expect(last()).toContain('The train leaves on Friday');
     const sid = j.currentSession().id;

@@ -53,6 +53,7 @@ import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { newsOf, newsPage, noteVersion, type News } from './news.js';
 import { Cards, sayWeather, sky, weatherAt } from './cards.js';
+import { Channels } from './channels.js';
 import { Globe } from './globe.js';
 import { Ships } from './globe-ships.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
@@ -129,11 +130,16 @@ export interface JiniOptions {
   model?: LanguageModel;
 }
 
+/** What a task that keeps an eye on something says when there is nothing to say. */
+const NOTHING = /^\W*nothing (?:new|has changed|changed)\W*$/i;
+
 export interface HandleOptions {
   goalId?: string;
   signal?: AbortSignal;
   origin?: 'user' | 'automation';
   sessionId?: string;
+  /** Passed on by another chat, not said by the user just now: nothing here is a word to the window. */
+  passed?: boolean;
   /** Files that go with the message, by the id they got when they were added. */
   files?: string[];
 }
@@ -276,6 +282,7 @@ export class Jini extends EventEmitter {
   readonly sculptor: Sculptor;
   /** The world, live, and what Jini does with it for the user. */
   readonly globe: Globe;
+  readonly channels: Channels;
   private readonly ships = new Ships(() => this.store.getSetting<string>('globe.aisKey'));
   /** What the user has up to look at. */
   readonly cards: Cards;
@@ -379,7 +386,7 @@ export class Jini extends EventEmitter {
     this.workforce = new Workforce(this.store, new TaskQueue({ concurrency: opts.concurrency }));
     this.webFetch = opts.webFetch ?? guardedFetch;
     this.launcher = opts.launcher ?? defaultLauncher;
-    this.scheduler = new AutomationScheduler(this.store, (a) => this.fireAutomation(a));
+    this.scheduler = new AutomationScheduler(this.store, (a, late) => this.fireAutomation(a, late));
     this.scheduler.onFired = (automation, run) => this.emitEvent({ type: 'automation.fired', automation, run });
     this.scheduler.onCreated = (automation) => this.emitEvent({ type: 'automation.created', automation });
     this.scheduler.start();
@@ -653,6 +660,23 @@ export class Jini extends EventEmitter {
       ships: (a) => (this.store.getSetting('globe.aisKey') ? this.ships.around(a) : undefined)
     });
     this.tools.registerAll(this.globe.tools());
+    this.channels = new Channels({
+      sessions: this.sessions,
+      main: () => this.mainChat(),
+      current: () => this.currentSession(),
+      busy: (id) => this.chatBusy(id),
+      answer: (id, text) => this.handle(text, { sessionId: id, passed: true }).then((r) => ({ reply: r.reply, job: r.job })),
+      tell: (id, text) => void this.tell(id, text, undefined, true),
+      show: (id) => {
+        if (!this.windowsOpen()) return false;
+        this.openSession(id);
+        this.emitEvent({ type: 'chat.go', sessionId: id });
+        return true;
+      },
+      changed: () => this.emitEvent({ type: 'changed', topics: ['chats'] })
+    });
+    this.tools.registerAll(this.channels.tools());
+    this.mainChat();
     this.globe.run();
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
@@ -961,6 +985,7 @@ export class Jini extends EventEmitter {
   }
 
   deleteSession(id: string): boolean {
+    if (this.sessions.get(id)?.kind === 'main') throw new Error('The main chat stays');
     this.cancelTurn(id);
     this.store.deleteSetting(`todos.${id}`);
     this.store.deleteSetting(`learn.upto.${id}`);
@@ -1118,10 +1143,12 @@ export class Jini extends EventEmitter {
     const clean = text.trim();
     if (!clean) throw new Error('empty request');
     // "Make this red", said while pointing at something in the workshop, is done before anybody has to think.
-    if (opts.origin !== 'automation' && !opts.files?.length) {
+    if (opts.origin !== 'automation' && !opts.passed && !opts.files?.length) {
       const says = this.shopTalk.quick(clean);
       const session = () => (opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession());
       if (says) return this.say(session(), clean, says);
+      const channel = await this.channels.quick(clean, session());
+      if (channel) return this.say(session(), clean, channel);
       const place = wantsPlace(clean);
       if (place && this.toPlace(place.id)) return this.say(session(), clean, SAY_PLACE[place.id] ?? `${place.label} is open.`);
       // "Pull up the weather", and "bigger", "next" or "close it" for what is up already.
@@ -1136,7 +1163,7 @@ export class Jini extends EventEmitter {
     const session = opts.origin === 'automation' ? undefined : opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession();
     if (session) {
       this.sessions.append(session.id, 'user', [{ type: 'text', text: clean }]);
-      if (session.messageCount === 0) this.sessions.rename(session.id, clean.slice(0, 60));
+      if (session.messageCount === 0 && session.kind === 'chat') this.sessions.rename(session.id, clean.slice(0, 60));
     }
     const r = await this.handleByRules(clean, opts);
     if (session && this.sessions.get(session.id)) {
@@ -1248,8 +1275,16 @@ export class Jini extends EventEmitter {
 
   currentSession(): SessionInfo {
     const id = this.store.getSetting<string>('session.current');
-    const s = id ? this.sessions.get(id) : undefined;
-    return s ?? this.newSession();
+    return (id && this.sessions.get(id)) || this.openSession(this.mainChat().id);
+  }
+
+  /** The one chat for everything. It is made once, and on that day the window starts in it. */
+  mainChat(): SessionInfo {
+    const m = this.sessions.main();
+    if (m) return m;
+    const made = this.sessions.create('Main chat', 'main');
+    this.store.setSetting('session.current', made.id);
+    return made;
   }
 
   newSession(title?: string): SessionInfo {
@@ -1261,6 +1296,9 @@ export class Jini extends EventEmitter {
   openSession(id: string): SessionInfo {
     const s = this.sessions.get(id);
     if (!s) throw new Error(`no session ${id}`);
+    // What was open until now has been read, and so is this.
+    const was = this.store.getSetting<string>('session.current');
+    for (const x of new Set([was, id])) if (x) this.sessions.about(x, { seenAt: Date.now() });
     this.store.setSetting('session.current', s.id);
     return s;
   }
@@ -1438,6 +1476,20 @@ export class Jini extends EventEmitter {
 
   // ---- Work in the background ----
 
+  /** What a chat is on right now, or what it waits for. */
+  private chatBusy(id: string): { working?: string; needs?: string } | undefined {
+    const short = (t: string) => t.split('\n')[0]!.replace(/\s+/g, ' ').slice(0, 110);
+    const jobs = this.jobs.open().filter((j) => j.sessionId === id);
+    const turn = this.turns.get(id);
+    const asks = this.broker.waiting().find((r) => jobs.some((j) => r.actor === `job:${j.no}` || r.actor.startsWith(`job:${j.no} `)) || (turn && r.actor === 'jini'));
+    if (asks) return { needs: short(asks.action.description) };
+    const waits = jobs.find((j) => j.state === 'waiting');
+    if (waits) return { needs: short(waits.draft ? `Should I start with "${waits.goal}"?` : waits.goal) };
+    const doing = jobs.find((j) => j.state === 'working');
+    if (turn || doing) return { working: short(turn?.text ?? doing!.goal) };
+    return undefined;
+  }
+
   /** A message Jini writes without asking a model. */
   private tell(sessionId: string, text: string, goalId: string = randomUUID(), news = false, steps: MessagePart[] = []): HandleResult {
     this.sessions.append(sessionId, 'assistant', [...steps, { type: 'text', text }], goalId);
@@ -1562,6 +1614,7 @@ export class Jini extends EventEmitter {
       if (!news.length && !idea) return;
       this.jobs.tell(news.map((j) => j.id));
       this.tell(sessionId, [news.length ? newsText(news) : '', idea].filter(Boolean).join('\n\n'), undefined, true, news.flatMap(partsOf));
+      if (news.length) this.channels.news(sessionId, newsText(news), this.jobs.open().some((j) => j.sessionId === sessionId));
     }, Math.min(quiet, 700));
     t.unref?.();
     this.newsTimers.set(sessionId, t);
@@ -1768,7 +1821,7 @@ export class Jini extends EventEmitter {
     for (const id of videoIdsIn(`${said}\n${text}`)) this.videos.add(id);
     if (session) {
       this.sessions.append(session.id, 'user', [{ type: 'text', text: said }, ...files.map((f) => ({ type: 'file' as const, ...f }))], goal.id);
-      if (session.messageCount === 0) this.sessions.rename(session.id, said.slice(0, 60));
+      if (session.messageCount === 0 && session.kind === 'chat') this.sessions.rename(session.id, said.slice(0, 60));
     }
 
     const parts: MessagePart[] = [];
@@ -1887,7 +1940,7 @@ export class Jini extends EventEmitter {
         maxSteps: MAX_STEPS,
         secondLook: (reply: string, done: ToolOutcome[], round: number) => (round === 0 ? gaveUp(reply, said, done.length, (n) => !!this.tools.get(n) && (mode !== 'plan' || planFilter(this.tools)(n))) : undefined) ?? (check ? check(reply, done, round) : undefined),
         roomForTurn: Math.round((await this.contextOf(model)) * 0.5),
-        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mannerText(this.look())}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
+        system: `${AGENT_SYSTEM}${this.callMe() ? `\n- The user likes to be called "${this.callMe()}". Use it now and then, not in every reply.` : ''}${mannerText(this.look())}${mode === 'plan' ? PLAN_PROMPT : ''}${this.runtimeContext()}${await this.skillContext(text)}${this.helperContext()}${page.text}${this.todoContext(session?.id)}${this.jobContext(session?.id)}${this.channels.page(session?.id)}${prompt.context ? `\n\nNotes from plugins:\n${prompt.context}` : ''}`,
         allowTools: mode === 'plan' ? planFilter(this.tools) : undefined,
         onAside: (a) => {
           if (late?.job) return late.job.aside({ ...a, text: a.text.slice(0, 3000) });
@@ -2789,13 +2842,27 @@ export class Jini extends EventEmitter {
     }
   }
 
-  private async fireAutomation(a: Automation): Promise<string> {
+  private async fireAutomation(a: Automation, late?: number): Promise<string> {
+    const from = late ? ` (from ${new Date(late).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}, your PC was off or asleep)` : '';
     if (a.action.type === 'notify') {
-      this.emitEvent({ type: 'reminder', id: a.id, text: a.action.message });
-      this.emitEvent({ type: 'message', goalId: a.id, text: a.action.message });
+      const text = `${a.action.message}${from}`;
+      this.emitEvent({ type: 'reminder', id: a.id, text });
+      this.emitEvent({ type: 'message', goalId: a.id, text });
       return a.action.message;
     }
-    const r = await this.handle(a.action.text, { origin: 'automation' });
-    return r.reply;
+    const last = a.onlyNews ? a.history.filter((h) => h.ok && !NOTHING.test(h.result)).at(-1)?.result : undefined;
+    const ask = `${a.action.text}\n\n(This runs by itself, ${describeSchedule(a.schedule)}, set by the user. Nobody is there to answer, so do not ask anything back.${late ? ` It is late${from}.` : ''}${a.onlyNews ? ` The user only wants to hear about it when something is different. ${last ? `The last thing they heard: "${last.slice(0, 700)}". ` : ''}If nothing that matters has changed, answer with exactly: Nothing new.` : ''})`;
+    // A briefing has its facts even on a day without a language model.
+    const brief = /\bbrief(?:ing| me)\b/i.test(a.action.text);
+    const r = await this.handle(ask, { origin: 'automation' }).catch((e: Error) => (brief ? { reply: '', goal: { status: 'failed' } } : Promise.reject(e)));
+    let say = r.reply;
+    if (r.goal.status === 'failed' || r.goal.status === 'blocked') {
+      if (!brief) throw new Error(say.slice(0, 600) || 'It did not work');
+      say = (await this.globe.briefing()).replace(/^Weather: unknown.*$/m, '').trim();
+    }
+    if (a.onlyNews && NOTHING.test(say)) return 'Nothing new';
+    const to = (a.sessionId && this.sessions.get(a.sessionId)?.id) || this.mainChat().id;
+    this.tell(to, `${late ? `This was for ${new Date(late).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. ` : ''}${say}`, undefined, true);
+    return say;
   }
 }

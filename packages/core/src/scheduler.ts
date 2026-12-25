@@ -5,7 +5,10 @@ import type { Store } from './store.js';
 const UNIT_MS: Record<string, number> = { second: 1000, sec: 1000, minute: 60000, min: 60000, hour: 3600000, hr: 3600000, day: 86400000 };
 const PERIOD_HOUR: Record<string, number> = { morning: 8, afternoon: 14, evening: 18, night: 21 };
 const MAX_HISTORY = 50;
-const MAX_TIMER = 2 ** 31 - 1;
+/** A sleeping PC stops the clock of a timer. So nothing is waited for longer than this in one piece. */
+const CHUNK = 30_000;
+/** A morning briefing is still worth having at noon, not at midnight. */
+const LATE = 6 * 3600_000;
 
 function parseTime(s: string, period?: string): { hour: number; minute: number } | null {
   const m = /(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?/i.exec(s);
@@ -135,7 +138,25 @@ export function nextRun(a: Pick<Automation, 'schedule' | 'lastRun' | 'createdAt'
   return d.getTime();
 }
 
-export type FireHandler = (a: Automation) => Promise<string | void>;
+/** The last time it should have run by now, for what has a time of day. */
+export function lastDue(s: Schedule, now: number): number | undefined {
+  if (s.kind !== 'daily' && s.kind !== 'weekly') return undefined;
+  const d = new Date(now);
+  d.setHours(s.hour, s.minute, 0, 0);
+  if (d.getTime() > now) d.setDate(d.getDate() - 1);
+  if (s.kind === 'weekly') for (let i = 0; i < 7 && !s.days.includes(d.getDay()); i++) d.setDate(d.getDate() - 1);
+  return d.getTime();
+}
+
+/** The PC was off or asleep when it was time, and it is not too late yet. */
+export function missed(a: Pick<Automation, 'schedule' | 'lastRun' | 'createdAt' | 'since'>, now: number): number | undefined {
+  const due = lastDue(a.schedule, now);
+  const from = Math.max(a.lastRun ?? 0, a.createdAt ?? 0, a.since ?? 0);
+  return due && from && due > from && now - due < LATE ? due : undefined;
+}
+
+/** `late`: when it should have been, if the PC was off or asleep then. */
+export type FireHandler = (a: Automation, late?: number) => Promise<string | void>;
 
 export class AutomationScheduler {
   private timers = new Map<string, NodeJS.Timeout>();
@@ -146,7 +167,8 @@ export class AutomationScheduler {
   constructor(
     private readonly store: Store,
     private readonly fire: FireHandler,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly settle = 20_000
   ) {}
 
   start(): number {
@@ -175,11 +197,11 @@ export class AutomationScheduler {
     return parseNatural(text);
   }
 
-  create(input: { name: string; action: AutomationAction; schedule?: Schedule; when?: string }): Automation {
+  create(input: { name: string; action: AutomationAction; schedule?: Schedule; when?: string; sessionId?: string; onlyNews?: boolean }): Automation {
     const schedule = input.schedule ?? (input.when ? parseNatural(input.when) : null);
     if (!schedule) throw new Error('could not determine schedule');
     assertSchedule(schedule);
-    const a: Automation = { id: randomUUID(), name: input.name, schedule, action: input.action, enabled: true, createdAt: this.now(), history: [] };
+    const a: Automation = { id: randomUUID(), name: input.name, schedule, action: input.action, enabled: true, createdAt: this.now(), history: [], ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.onlyNews ? { onlyNews: true } : {}) };
     this.store.saveAutomation(a);
     if (this.started) this.arm(a);
     this.onCreated?.(a);
@@ -210,6 +232,7 @@ export class AutomationScheduler {
     const a = this.must(id);
     if (a.schedule.kind === 'once' && a.schedule.at <= this.now()) throw new Error('Its time has already passed. Set a new one instead.');
     a.enabled = true;
+    a.since = this.now();
     this.store.saveAutomation(a);
     if (this.started) this.arm(a);
     return a;
@@ -226,11 +249,11 @@ export class AutomationScheduler {
     return ok;
   }
 
-  async runNow(id: string): Promise<AutomationRun> {
+  async runNow(id: string, late?: number): Promise<AutomationRun> {
     const a = this.must(id);
     let run: AutomationRun;
     try {
-      const r = await this.fire(a);
+      const r = await this.fire(a, late);
       run = { at: this.now(), ok: true, result: typeof r === 'string' ? r : 'ok' };
     } catch (e) {
       run = { at: this.now(), ok: false, result: (e as Error).message };
@@ -263,20 +286,28 @@ export class AutomationScheduler {
 
   private arm(a: Automation): void {
     this.disarm(a.id);
-    const delay = Math.max(0, nextRun(a, this.now()) - this.now());
+    const late = missed(a, this.now());
+    // The window, the model and the network need a moment after a start.
+    this.wait(a.id, late ? this.now() + this.settle : nextRun(a, this.now()), late);
+  }
+  /** Looks again every half minute, so that sleep, a changed clock and another time zone do no harm. */
+  private wait(id: string, due: number, late?: number): void {
     const t = setTimeout(() => {
-      this.timers.delete(a.id);
-      if (delay > MAX_TIMER) {
-        const cur = this.get(a.id);
-        if (cur?.enabled) this.arm(cur);
-        return;
-      }
-      void this.runNow(a.id).finally(() => {
-        const cur = this.get(a.id);
-        if (this.started && cur?.enabled) this.arm(cur);
+      this.timers.delete(id);
+      const cur = this.get(id);
+      if (!this.started || !cur?.enabled) return;
+      const now = this.now();
+      if (now < due) return this.wait(id, late ? due : Math.min(due, nextRun(cur, now)), late);
+      // Woken up hours after it was time: it counts as late too.
+      const was = late ?? missed(cur, now);
+      const away = cur.schedule.kind === 'daily' || cur.schedule.kind === 'weekly' ? was === undefined : false;
+      if (away) return this.arm(cur);
+      void this.runNow(id, was !== undefined && now - was > 5 * 60_000 ? was : undefined).finally(() => {
+        const after = this.get(id);
+        if (this.started && after?.enabled) this.arm(after);
       });
-    }, Math.min(delay, MAX_TIMER));
+    }, Math.max(0, Math.min(due - this.now(), CHUNK)));
     t.unref?.();
-    this.timers.set(a.id, t);
+    this.timers.set(id, t);
   }
 }

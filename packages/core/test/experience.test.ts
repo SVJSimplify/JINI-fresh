@@ -140,7 +140,7 @@ describe('one system', () => {
     await expect.poll(() => j.jobs.list()[0]!.state, { timeout: 4000 }).toBe('done');
     const id = `job:${j.jobs.list()[0]!.id}`;
     const ties = j.fabric.about(id)!.ties.map((t) => `${t.rel} ${t.kind} ${t.name}`);
-    expect(ties).toEqual(expect.arrayContaining(['led to chat Plan a birthday for Meera: find three gift ideas and then sa', 'given to agent Scout', 'made file Meera gifts.md', 'set reminder Buy the gift for Meera', 'about person Meera', 'taught howto Plan Meera birthday']));
+    expect(ties).toEqual(expect.arrayContaining(['led to chat Main chat', 'given to agent Scout', 'made file Meera gifts.md', 'set reminder Buy the gift for Meera', 'about person Meera', 'taught howto Plan Meera birthday']));
     expect(readFileSync(join(home, 'Documents', 'Jini', 'Meera gifts.md'), 'utf8')).toBe('- book');
     // The agent saw what is known about the user, the next plan sees how it went, and the window heard about all of it.
     expect(seen.find((s) => s.includes('You are a helper'))).toContain('user has sister Meera');

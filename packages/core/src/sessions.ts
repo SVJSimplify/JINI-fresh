@@ -28,7 +28,25 @@ export interface SessionInfo {
   createdAt: number;
   updatedAt: number;
   messageCount: number;
+  /** One main chat, channels for what goes on, and all the older chats. */
+  kind: 'main' | 'channel' | 'chat';
+  purpose?: string;
+  folder?: string;
+  helpers?: string[];
+  /** When the user last had it open. */
+  seenAt?: number;
 }
+interface Row {
+  id: string;
+  title: string;
+  created: number;
+  updated: number;
+  n: number;
+  kind: SessionInfo['kind'];
+  about: string | null;
+}
+const COLS = 's.id, s.title, s.created, s.updated, s.kind, s.about, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS n';
+const infoOf = (r: Row): SessionInfo => ({ id: r.id, title: r.title, createdAt: r.created, updatedAt: r.updated, messageCount: r.n, kind: r.kind, ...(r.about ? (JSON.parse(r.about) as object) : {}) });
 
 export class SessionStore {
   /** What is said about files the user attached, when an old message is read again. */
@@ -42,6 +60,11 @@ export class SessionStore {
       CREATE TABLE IF NOT EXISTS summaries (session_id TEXT PRIMARY KEY, upto TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS messages_find USING fts5(id UNINDEXED, session_id UNINDEXED, text, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
+    if (!(db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[]).some((c) => c.name === 'kind')) {
+      // Every chat there is stays as it is, with the older ones.
+      db.exec("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'");
+      db.exec('ALTER TABLE sessions ADD COLUMN about TEXT');
+    }
     // Chats from before they could be searched.
     if (!db.prepare('SELECT 1 FROM messages_find LIMIT 1').get() && db.prepare('SELECT 1 FROM messages LIMIT 1').get()) {
       db.exec('BEGIN');
@@ -87,25 +110,36 @@ export class SessionStore {
     return out;
   }
 
-  create(title = 'New chat'): SessionInfo {
+  create(title = 'New chat', kind: SessionInfo['kind'] = 'chat'): SessionInfo {
     const now = Date.now();
     const id = randomUUID();
-    this.db.prepare('INSERT INTO sessions (id, title, created, updated) VALUES (?, ?, ?, ?)').run(id, title, now, now);
-    return { id, title, createdAt: now, updatedAt: now, messageCount: 0 };
+    this.db.prepare('INSERT INTO sessions (id, title, created, updated, kind) VALUES (?, ?, ?, ?, ?)').run(id, title, now, now, kind);
+    return { id, title, createdAt: now, updatedAt: now, messageCount: 0, kind };
   }
 
   get(id: string): SessionInfo | undefined {
-    const r = this.db
-      .prepare('SELECT s.id, s.title, s.created, s.updated, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS n FROM sessions s WHERE s.id = ?')
-      .get(id) as { id: string; title: string; created: number; updated: number; n: number } | undefined;
-    return r ? { id: r.id, title: r.title, createdAt: r.created, updatedAt: r.updated, messageCount: r.n } : undefined;
+    const r = this.db.prepare(`SELECT ${COLS} FROM sessions s WHERE s.id = ?`).get(id) as unknown as Row | undefined;
+    return r && infoOf(r);
   }
 
+  /** The main chat and the channels first, whatever their age: they never fall off the end. */
   list(limit = 100): SessionInfo[] {
-    const rows = this.db
-      .prepare('SELECT s.id, s.title, s.created, s.updated, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS n FROM sessions s ORDER BY s.updated DESC LIMIT ?')
-      .all(limit) as { id: string; title: string; created: number; updated: number; n: number }[];
-    return rows.map((r) => ({ id: r.id, title: r.title, createdAt: r.created, updatedAt: r.updated, messageCount: r.n }));
+    return (this.db.prepare(`SELECT ${COLS} FROM sessions s ORDER BY s.kind = 'chat', s.updated DESC LIMIT ?`).all(limit) as unknown as Row[]).map(infoOf);
+  }
+  main(): SessionInfo | undefined {
+    const r = this.db.prepare(`SELECT ${COLS} FROM sessions s WHERE s.kind = 'main'`).get() as unknown as Row | undefined;
+    return r && infoOf(r);
+  }
+  /** What a chat is for. What is not given stays; an empty text takes it away. */
+  about(id: string, p: { kind?: SessionInfo['kind']; purpose?: string; folder?: string; helpers?: string[]; seenAt?: number }): void {
+    const s = this.get(id);
+    if (!s) return;
+    const a = { purpose: p.purpose ?? s.purpose, folder: p.folder ?? s.folder, helpers: p.helpers ?? s.helpers, seenAt: p.seenAt ?? s.seenAt };
+    this.db.prepare('UPDATE sessions SET kind = ?, about = ? WHERE id = ?').run(p.kind ?? s.kind, JSON.stringify({ ...(a.purpose ? { purpose: a.purpose } : {}), ...(a.folder ? { folder: a.folder } : {}), ...(a.helpers?.length ? { helpers: a.helpers } : {}), ...(a.seenAt ? { seenAt: a.seenAt } : {}) }), id);
+  }
+  last(sessionId: string): ChatMessage | undefined {
+    const r = this.db.prepare('SELECT id, role, created, data FROM messages WHERE session_id = ? ORDER BY created DESC, rowid DESC LIMIT 1').get(sessionId) as { id: string; role: ChatMessage['role']; created: number; data: string } | undefined;
+    return r && { id: r.id, sessionId, role: r.role, createdAt: r.created, parts: (JSON.parse(r.data) as { parts: MessagePart[] }).parts };
   }
 
   rename(id: string, title: string): boolean {

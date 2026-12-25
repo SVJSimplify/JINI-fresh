@@ -158,6 +158,7 @@ describe('agent loop', () => {
   it('saves conversations and sends earlier turns as history', async () => {
     const { model, prompts } = scripted([[say('Nice to meet you, Amu.')], [say('Your name is Amu.')]]);
     const { j } = makeJini(model);
+    j.newSession();
     const first = await j.handle('my name is Amu');
     await j.handle('what is my name?');
     const msgs = j.sessions.messages(first.sessionId!);

@@ -120,6 +120,12 @@ export interface Automation {
   createdAt?: number;
   lastRun?: number;
   history: AutomationRun[];
+  /** The chat it was asked for in. What comes out is told there. */
+  sessionId?: string;
+  /** It only speaks up when something is different from the last time. */
+  onlyNews?: boolean;
+  /** Switched on again then. What was missed before that is nobody's loss. */
+  since?: number;
 }
 
 export interface AuditEvent {
@@ -191,6 +197,10 @@ export type JiniEvent =
   | { type: 'todos.updated'; sessionId: string; todos: { text: string; status: string }[] }
   | { type: 'plugins.changed' }
   | { type: 'reminder'; id: string; text: string }
+  /** Whether Jini has something to look after while its window is closed. */
+  | { type: 'stay'; on: boolean }
+  /** Jini opens one of its chats for the user. */
+  | { type: 'chat.go'; sessionId: string }
   | { type: 'permission.requested'; request: PermissionRequest }
   | { type: 'permission.decided'; request: PermissionRequest; approved: boolean; reason: string }
   | { type: 'employee.created'; employee: Employee }

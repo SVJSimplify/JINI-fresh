@@ -307,7 +307,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       return { exa: maskKey(jini.searchKeys().exa ?? ''), parallel: maskKey(jini.searchKeys().parallel ?? '') };
     },
     news: () => jini.news(),
-    'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list() }),
+    'sessions.list': () => ({ current: jini.currentSession().id, sessions: jini.sessions.list(300).map((s) => (s.kind === 'chat' ? { ...s, state: jini.channels.view(s).state } : jini.channels.view(s))) }),
+    'sessions.seen': (p) => (jini.sessions.about(need(p.id, 'id'), { seenAt: Date.now() }), true),
+    'channels.make': (p) => jini.channels.create({ name: need(p.name, 'name'), purpose: typeof p.purpose === 'string' ? p.purpose : undefined, folder: typeof p.folder === 'string' ? p.folder : undefined }),
+    'channels.change': (p) => jini.channels.change(need(p.id, 'id'), { name: typeof p.name === 'string' ? p.name : undefined, purpose: typeof p.purpose === 'string' ? p.purpose : undefined, folder: typeof p.folder === 'string' ? p.folder : undefined }),
+    'channels.move': (p) => (jini.channels.move(need(p.id, 'id'), p.to === 'channel' ? 'channel' : 'chat'), true),
     'sessions.get': (p) => {
       const session = jini.sessions.get(need(p.id, 'id'));
       if (!session) throw new Error('that chat no longer exists');
