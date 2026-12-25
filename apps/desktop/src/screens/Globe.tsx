@@ -32,9 +32,11 @@ const GROUPS: [string, string[]][] = [
 const RAD = Math.PI / 180;
 const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => 6371 * Math.acos(Math.min(1, Math.sin(a.lat * RAD) * Math.sin(b.lat * RAD) + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((a.lon - b.lon) * RAD)));
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
-const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
+const DRESS: [Look["earth"], string][] = [["real", "Real"], ["holo", "Hologram"], ["thermal", "Thermal"], ["night", "Night vision"], ["crt", "Old screen"]];
+const TRY = [
+  "switch to thermal", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
 
-/** The world right now, drawn from numbers. Nothing on it is fetched before somebody wants to see it. */
+/** The world right now. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
   const online = useOnline();
   const act = useAct();
@@ -112,7 +114,8 @@ export function GlobeScreen() {
         </div>
       </header>
 
-      {(g.rest?.km ?? 9999) < 700 && !state?.sky && <p className="globe-credit">Map: OpenFreeMap, OpenMapTiles, © OpenStreetMap contributors</p>}
+      {!state?.sky && <Credit km={g.rest?.km ?? 9999} holo={g.look.earth === "holo"} />}
+      {!state?.sky && (state?.boxes || LENS.has(g.look.earth)) && <Where at={() => stage.current?.middle} />}
 
       <AnimatePresence>
         {at && at.layer !== "land" && <Point key="point" m={at} follow={state?.follow} onFollow={(id) => void client.call("globe.do", { what: "follow", name: id }).catch(() => undefined)} onClose={() => stage.current?.pin()} />}
@@ -122,6 +125,8 @@ export function GlobeScreen() {
           </motion.aside>
         )}
       </AnimatePresence>
+
+      <AnimatePresence>{!!state?.wall?.length && <Wall key="wall" all={state.wall} go={(m) => stage.current?.go({ lat: m.lat, lon: m.lon, km: 6 })} />}</AnimatePresence>
 
       <AnimatePresence>{state?.street && <StreetView key="street" s={state.street} />}</AnimatePresence>
 
@@ -144,6 +149,17 @@ export function GlobeScreen() {
               <button className="mini" onClick={() => setPanel(false)} aria-label="Close"><X size={16} /></button>
             </header>
             <div className="globe-list">
+              <section>
+                <h2>How it looks</h2>
+                <div className="globe-light globe-dress" role="radiogroup" aria-label="How it looks">
+                  {DRESS.map(([id, word]) => <button key={id} role="radio" aria-checked={g.look.earth === id} onClick={() => change({ earth: id })}>{word}</button>)}
+                </div>
+                <Switch label="Boxes and figures" on={!!state?.boxes} onClick={() => void act(() => client.call("globe.do", { what: "boxes" }))} />
+                <div className="globe-both">
+                  <button onClick={() => void act(() => client.call("globe.do", { what: "context" }, 60_000))}>Everything here at once</button>
+                  <button onClick={() => void act(() => client.call("globe.do", { what: "before" }))}>Back as it was</button>
+                </div>
+              </section>
               {GROUPS.map(([name, ids]) => (
                 <section key={name}>
                   <h2>{name}</h2>
@@ -167,6 +183,56 @@ export function GlobeScreen() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+const LENS = new Set(["thermal", "night", "crt"]);
+/** Whose pictures and maps these are. Their licences ask for it. */
+function Credit({ km, holo }: { km: number; holo: boolean }) {
+  const of = [
+    !holo && km < 4200 ? "Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017)" : "",
+    !holo && km >= 700 ? "NASA Blue Marble, GIBS" : "",
+    km < 700 ? "OpenFreeMap, OpenMapTiles, © OpenStreetMap contributors" : ""
+  ].filter(Boolean);
+  return of.length ? <p className="globe-credit">{of.join(". ")}</p> : null;
+}
+
+/** Where one looks and what time it is there, as on an instrument. */
+function Where({ at }: { at: () => { lat: number; lon: number; km: number } | undefined }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const v = at();
+  if (!v) return null;
+  const deg = (x: number, a: string, b: string) => `${Math.abs(x).toFixed(3)}° ${x < 0 ? b : a}`;
+  return <p className="globe-where" aria-hidden><span>{deg(v.lat, "N", "S")} {deg(v.lon, "E", "W")}</span><span>{v.km < 10 ? v.km.toFixed(1) : Math.round(v.km).toLocaleString("en-US")} km across</span><span>{new Date().toISOString().slice(11, 19)} UTC</span></p>;
+}
+
+/** Up to six cameras side by side, each with a new picture now and then. */
+function Wall({ all, go }: { all: Mark[]; go: (m: Mark) => void }) {
+  return (
+    <motion.section className="globe-wall" aria-label="Cameras" initial={{ opacity: 0, x: 22 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 14 }} transition={{ duration: t(0.4), ease }}>
+      <header><b>{all.length === 1 ? "Camera" : `${all.length} cameras`}</b><button className="mini" onClick={() => void client.call("globe.do", { what: "wall" }).catch(() => undefined)} aria-label="Close the cameras"><X size={16} /></button></header>
+      <div>{all.map((m, i) => <Eye key={m.id} m={m} wait={i * 180} go={go} />)}</div>
+    </motion.section>
+  );
+}
+function Eye({ m, wait, go }: { m: Mark; wait: number; go: (m: Mark) => void }) {
+  const [p, setP] = useState<{ src?: string; at?: Date; wrong?: string }>({});
+  useEffect(() => {
+    let live = true;
+    const get = () => void (document.hidden || client.call<string>("globe.picture", { url: m.picture }, 25_000).then((src) => live && setP({ src, at: new Date() }), (e: Error) => live && setP((o) => ({ ...o, wrong: e.message }))));
+    const first = window.setTimeout(get, wait);
+    const again = window.setInterval(get, 30_000);
+    return () => ((live = false), window.clearTimeout(first), window.clearInterval(again));
+  }, [m.id]);
+  return (
+    <button onClick={() => go(m)} title="Go there on the globe">
+      {p.src ? <img src={p.src} alt={`What the camera at ${m.name} sees`} /> : <span>{p.wrong ? "This camera does not answer" : "Getting the picture"}</span>}
+      <small>{m.name}{p.at && <time>{p.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>}</small>
+    </button>
   );
 }
 

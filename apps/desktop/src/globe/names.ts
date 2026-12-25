@@ -1,3 +1,5 @@
+import { corners, type Box } from "./boxes";
+
 export interface Name {
   text: string;
   x: number;
@@ -28,13 +30,14 @@ export class Names {
     [this.canvas.width, this.canvas.height] = [Math.round(w * this.px), Math.round(h * this.px)];
   }
   /** `keep`: corners where other words stand. */
-  put(all: Name[], colour: string, keep: [number, number, number, number][] = []): void {
+  put(all: Name[], colour: string, keep: [number, number, number, number][] = [], boxes: Box[] = []): void {
     const { g, px } = this;
     g.setTransform(px, 0, 0, px, 0, 0);
     g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const taken = [...keep];
     g.textBaseline = "middle";
     g.lineJoin = "round";
+    if (boxes.length) this.frames(boxes, taken);
     for (const n of all.sort((a, b) => b.weight - a.weight)) {
       const size = n.tone === "loud" ? 14 : 12;
       const key = `${size}${n.text}`;
@@ -50,6 +53,40 @@ export class Names {
       g.strokeText(n.text, x, n.y);
       g.fillStyle = n.tone === "loud" ? "#ffffff" : n.tone === "quiet" ? "#c9c8c1" : n.tone === "faint" ? "#8f918b" : colour;
       g.fillText(n.text, x, n.y);
+    }
+  }
+  /** All corners of one colour in one stroke. The words after them, where there is room. */
+  private frames(boxes: Box[], taken: [number, number, number, number][]): void {
+    const { g } = this;
+    const by = new Map<string, Box[]>();
+    for (const b of boxes) (by.get(b.colour) ?? by.set(b.colour, []).get(b.colour)!).push(b);
+    for (const [w, ink] of [[3, "#0009"], [1.25, ""]] as const)
+      for (const [colour, all] of by) {
+        g.beginPath();
+        for (const b of all) corners(g, b);
+        g.lineWidth = w;
+        g.strokeStyle = ink || colour;
+        g.stroke();
+      }
+    g.font = `500 11px ui-monospace, "Cascadia Mono", Consolas, monospace`;
+    const one = g.measureText("0").width;
+    for (const b of boxes) {
+      const [name, more] = [b.name.toUpperCase(), b.more];
+      const [w, w2] = [name.length * one, more.length * one];
+      const x = b.x + b.half + 5;
+      const y = b.y - b.half + 5;
+      const box: [number, number, number, number] = [x - 2, y - 7, x + w + (more ? w2 + 8 : 0) + 2, y + 7];
+      if (!b.loud && taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
+      taken.push(box);
+      g.strokeStyle = "#000b";
+      g.lineWidth = 3;
+      g.strokeText(name, x, y);
+      g.fillStyle = b.loud ? "#fff" : b.colour;
+      g.fillText(name, x, y);
+      if (!more) continue;
+      g.strokeText(more, x + w + 6, y);
+      g.fillStyle = "#c3c9c4";
+      g.fillText(more, x + w + 6, y);
     }
   }
 }

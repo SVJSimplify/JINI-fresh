@@ -1,4 +1,4 @@
-import { AdditiveBlending, BufferAttribute, BufferGeometry, CanvasTexture, DynamicDrawUsage, GreaterDepth, Group, InstancedBufferAttribute, InstancedBufferGeometry, LessEqualDepth, LinearFilter, LineSegments, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, SphereGeometry, TextureLoader, Vector3, WebGLRenderer } from "three";
+import { AdditiveBlending, LinearMipmapLinearFilter, Points, Texture, RepeatWrapping, BufferAttribute, BufferGeometry, CanvasTexture, DynamicDrawUsage, GreaterDepth, Group, InstancedBufferAttribute, InstancedBufferGeometry, LessEqualDepth, LinearFilter, LineSegments, Mesh, PerspectiveCamera, PlaneGeometry, Scene, ShaderMaterial, SphereGeometry, TextureLoader, Vector3, WebGLRenderer } from "three";
 import { eciToGeodetic, gstime, json2satrec, propagate, type OMMJsonObject, type SatRec } from "satellite.js";
 import type { Hands3D } from "../workshop/gestures";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
@@ -6,7 +6,10 @@ import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { arc, dot, heading, KM, place, spot, sun, type Earth, type V3 } from "./earth";
 import { LEVELS, type Level } from "./levels";
+import { frames, type Box } from "./boxes";
 import { Names, type Name } from "./names";
+import { clouds, Imagery, PICTURES_KM } from "./imagery";
+import { Lens, type LensId } from "./lens";
 import { Sky } from "./sky";
 import { Streets, STREETS_KM, type GetTile } from "./streets";
 
@@ -74,9 +77,14 @@ interface Tells {
   onSwap(): void;
   /** One piece of the street map. Asked for only from close by. */
   tile: GetTile;
+  /** One piece of the ground from above, and one of yesterday's clouds. */
+  photo: GetTile;
+  cloud: GetTile;
   /** The PC needed it lighter. */
   onLevel(l: Level): void;
 }
+/** How the earth looks: as it is, as light in the air, or as one of three instruments sees it. */
+export type Style = "real" | "holo" | LensId;
 interface Sat {
   id: string;
   name: string;
@@ -112,10 +120,17 @@ export class GlobeStage implements Hands3D {
   private readonly names: Names;
   private readonly u = {
     uFlame: { value: new Vector3(0.37, 0.89, 0.48) }, uGround: { value: new Vector3(0.07, 0.08, 0.08) }, uSun: { value: new Vector3(1, 0, 0) },
-    uNow: { value: 0 }, uPx: { value: 0.001 }, uMove: { value: 1 }, uLand: { value: null as CanvasTexture | null }, uKm: { value: 12000 }, uLift: { value: 0.002 }, uMid: { value: new Vector3() }, uReach: { value: 1 }
+    uNow: { value: 0 }, uPx: { value: 0.001 }, uMove: { value: 1 }, uLand: { value: null as CanvasTexture | null }, uKm: { value: 12000 }, uLift: { value: 0.002 }, uMid: { value: new Vector3() }, uReach: { value: 1 },
+    uReal: { value: 0 }, uPale: { value: 0.12 }, uAir: { value: new Vector3() }, uDay: { value: null as Texture | null }, uNight: { value: null as Texture | null }, uRelief: { value: null as Texture | null }, uCloud: { value: null as Texture | null }, uClouds: { value: 0 }, uFine: { value: 1 }
   };
+  private style: Style = "holo";
+  private readonly pictures: Imagery;
+  private lens?: Lens;
+  private stars?: Points<BufferGeometry, ShaderMaterial>;
+  private dressing = 0;
   private readonly streets: Streets;
   private streetsAt = 0;
+  private photosAt = 0;
   private way?: Line2;
   private readonly marked = new Group();
   private zones: Area[] = [];
@@ -185,10 +200,30 @@ export class GlobeStage implements Hands3D {
       new ShaderMaterial({
         uniforms: this.u,
         vertexShader: "varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-        fragmentShader: `uniform vec3 uFlame, uGround, uSun; uniform sampler2D uLand; uniform float uKm; varying vec2 vUv; varying vec3 vN; ${NOISE}
+        fragmentShader: `uniform vec3 uFlame, uGround, uSun, uAir; uniform sampler2D uLand, uDay, uNight, uRelief, uCloud; uniform float uKm, uReal, uClouds, uFine; varying vec2 vUv; varying vec3 vN; ${NOISE}
+vec3 real(vec3 n, vec3 v){
+  vec3 base = texture2D(uDay, vUv).rgb; float land = texture2D(uLand, vUv).r; float face = max(dot(n, v), 0.); float close = 1. - smoothstep(500., 3000., uKm);
+  // The mountains throw shade, from how high the ground is on both sides.
+  vec3 east = normalize(vec3(n.z, 0., -n.x) + vec3(1e-5, 0., 0.)); vec3 north = cross(n, east); vec2 t = vec2(1. / 2048., 1. / 1024.);
+  float hx = texture2D(uRelief, vUv + vec2(t.x, 0.)).r - texture2D(uRelief, vUv - vec2(t.x, 0.)).r; float hy = texture2D(uRelief, vUv + vec2(0., t.y)).r - texture2D(uRelief, vUv - vec2(0., t.y)).r;
+  vec3 b = normalize(n - (east * hx + north * hy) * 2.6 * uFine);
+  float s = dot(n, uSun); float day = smoothstep(-.12, .2, s); float lit = max(dot(b, uSun), 0.) * .92 + .16;
+  vec3 c = base * mix(vec3(1.02, .99, .95), vec3(1.), land); c = pow(c, vec3(.9));
+  vec3 bright = c * lit * 1.28;
+  bright = mix(bright, bright * vec3(1.25, .86, .62), exp(-pow((s - .03) * 9., 2.)) * .55);
+  vec3 h = normalize(v + uSun); bright += vec3(1., .92, .76) * pow(max(dot(n, h), 0.), 120.) * (1. - land) * .55 * day;
+  vec3 dark = c * vec3(.1, .125, .19); vec3 l = texture2D(uNight, vUv).rgb; float warm = max(0., l.r * 1.7 - l.b * 1.05 - .015); dark += vec3(1., .78, .45) * pow(warm, .85) * 2.9;
+  vec3 o = mix(dark, bright, max(day, close * .7));
+  if (uClouds > .01) {
+    float la = (vUv.y - .5) * 3.14159265; if (abs(la) < 1.47) { vec2 q = vec2(vUv.x, log(tan(.785398163 + la / 2.)) / 6.28318530718 + .5); vec3 k = texture2D(uCloud, q).rgb;
+      float whole = min(k.r, min(k.g, k.b)); float a = smoothstep(.16, .62, whole - min(base.r, min(base.g, base.b)) * .62) * uClouds;
+      o = mix(o, mix(vec3(.1, .12, .165), vec3(1.02) * (.22 + .86 * max(s, 0.)), day), a * mix(.5, .93, day)); } }
+  float rim = pow(1. - face, 2.6); o = mix(o, uAir * (.1 + 1.05 * day), rim * .72 * (1. - close * .8)); o += uAir * .05 * day * (1. - close);
+  return o; }
 float grid(vec2 deg, float each){ vec2 g = deg / each; vec2 w = fwidth(g); w = min(w, vec2(1.)); vec2 l = abs(fract(g - .5) - .5) / max(w, vec2(1e-5)); return 1. - min(min(l.x, l.y), 1.); }
 void main(){
   vec3 n = normalize(vN); vec3 v = normalize(cameraPosition - n);
+  if (uReal > .5) { gl_FragColor = vec4(real(n, v) + grain(), 1.); return; }
   float land = texture2D(uLand, vUv).r;
   float face = max(dot(n, v), 0.);
   float day = smoothstep(-.14, .22, dot(n, uSun));
@@ -215,11 +250,11 @@ void main(){
       new ShaderMaterial({
         transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { ...this.u, uRim: { value: 1 }, uSunAt: { value: new Vector3() } },
         vertexShader: "varying vec2 vP; void main(){ vP = position.xy * 1.9; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-        fragmentShader: `uniform vec3 uFlame, uSunAt; varying vec2 vP; ${NOISE}
-void main(){ float r = length(vP); float o = max(r - 1., 0.); float a = .4 * exp(-o * 30.) + .13 * exp(-o * 6.5); a *= smoothstep(1.9, 1.3, r); float s = dot(normalize(vP), uSunAt.xy); a *= .55 + .45 * smoothstep(-.8, .9, s); gl_FragColor = vec4(uFlame * a + grain(), 1.); }`
+        fragmentShader: `uniform vec3 uFlame, uSunAt, uAir; uniform float uReal; varying vec2 vP; ${NOISE}
+void main(){ float r = length(vP); float o = max(r - 1., 0.); float a = .4 * exp(-o * 30.) + .13 * exp(-o * 6.5); a *= smoothstep(1.9, 1.3, r); float s = dot(normalize(vP), uSunAt.xy); if (uReal > .5) { float w = smoothstep(-.75, .75, s); a = (.62 * exp(-o * 34.) + .2 * exp(-o * 9.)) * smoothstep(1.9, 1.3, r) * (.06 + .94 * w); gl_FragColor = vec4(uAir * a + grain(), 1.); return; } a *= .55 + .45 * smoothstep(-.8, .9, s); gl_FragColor = vec4(uFlame * a + grain(), 1.); }`
       })
     );
-    const line = (alpha: number, behind = false) => new ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: behind ? GreaterDepth : LessEqualDepth, uniforms: { ...this.u, uA: { value: alpha } }, vertexShader: "uniform float uLift; void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position * (1. + uLift * .6), 1.); }", fragmentShader: "uniform vec3 uFlame; uniform float uA; void main(){ gl_FragColor = vec4(mix(uFlame, vec3(1.), .12), uA); }" });
+    const line = (alpha: number, behind = false) => new ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: behind ? GreaterDepth : LessEqualDepth, uniforms: { ...this.u, uA: { value: alpha } }, vertexShader: "uniform float uLift; void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position * (1. + uLift * .6), 1.); }", fragmentShader: "uniform vec3 uFlame; uniform float uA, uPale; void main(){ gl_FragColor = vec4(mix(uFlame, vec3(1.), uPale), uA); }" });
     this.inks = [line(0.85), line(0.32), line(0.1, true)];
     this.ways = new LineSegments(new BufferGeometry(), new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: this.u, vertexShader: "attribute vec2 how; varying vec2 vHow; void main(){ vHow = how; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }", fragmentShader: `uniform vec3 uFlame; varying vec2 vHow; ${TONES} void main(){ gl_FragColor = vec4(mix(toned(uFlame, vHow.y), vec3(1.), .2), vHow.x); }` }));
 
@@ -253,7 +288,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     [this.ball.renderOrder, this.halo.renderOrder, this.ways.renderOrder, this.dots.renderOrder, this.arrows.renderOrder] = [0, 1, 4, 5, 6];
     this.scene.add(this.ball, this.halo, this.coasts, this.ways, this.dots, this.arrows);
     this.streets = new Streets((z, x, y) => this.tells.tile(z, x, y), this.u, () => this.wake(120));
-    this.scene.add(this.streets.group, this.marked);
+    this.pictures = new Imagery((z, x, y) => this.tells.photo(z, x, y), this.u, () => this.wake(120));
+    this.scene.add(this.pictures.group, this.streets.group, this.marked);
     this.fill();
     this.mouse();
     this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -288,11 +324,66 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.u.uLand.value = t;
     this.wake(400);
   }
+  /** Another look. What it needs is fetched now, and what it does not need any more is let go. */
+  dressAs(style: Style): void {
+    if (style === this.style) return;
+    this.style = style;
+    const real = style !== "holo";
+    if (real) void this.fetchEarth();
+    else {
+      this.u.uReal.value = 0;
+      this.pictures.clear();
+      for (const k of ["uDay", "uNight", "uRelief", "uCloud"] as const) (this.u[k].value?.dispose(), (this.u[k].value = null));
+      this.u.uClouds.value = 0;
+    }
+    if (style === "real" || style === "holo") (this.lens?.close(), (this.lens = undefined));
+    this.repaint();
+  }
+  private async fetchEarth(): Promise<void> {
+    const mine = ++this.dressing;
+    const stop = () => this.gone || mine !== this.dressing || this.style === "holo";
+    if (!this.u.uDay.value) {
+      const [day, night, relief] = await Promise.all([import("../assets/earth/day.webp"), import("../assets/earth/night.webp"), import("../assets/earth/relief.webp")]);
+      const wide = this.level === "low" ? 2048 : 4096;
+      const load = async (url: string, w: number): Promise<Texture> => {
+        const b = await createImageBitmap(await (await fetch(url)).blob(), { imageOrientation: "flipY", resizeWidth: Math.min(w, this.gl.capabilities.maxTextureSize), resizeQuality: "high" });
+        const t = new Texture(b);
+        [t.flipY, t.wrapS, t.minFilter, t.magFilter, t.anisotropy, t.needsUpdate] = [false, RepeatWrapping, LinearMipmapLinearFilter, LinearFilter, this.level === "low" ? 1 : 6, true];
+        t.onUpdate = () => b.close();
+        return t;
+      };
+      const got = await Promise.all([load(day.default, wide), load(night.default, wide), load(relief.default, 2048)]);
+      if (stop()) return got.forEach((t) => t.dispose());
+      [this.u.uDay.value, this.u.uNight.value, this.u.uRelief.value] = got;
+    }
+    this.u.uReal.value = 1;
+    this.u.uFine.value = this.level === "low" ? 0.6 : 1;
+    this.repaint();
+    // Clouds are the last to come, and not on a PC that has enough to do.
+    if (this.level === "low" || this.u.uCloud.value) return;
+    const c = await clouds((z, x, y) => this.tells.cloud(z, x, y), this.level === "high" ? 3 : 2).catch(() => undefined);
+    if (!c || stop()) return;
+    const t = new CanvasTexture(c);
+    [t.wrapS, t.minFilter, t.magFilter] = [RepeatWrapping, LinearMipmapLinearFilter, LinearFilter];
+    this.u.uCloud.value = t;
+    this.wake(1200);
+  }
+  private repaint(): void {
+    if (this.painted) this.paint(this.painted);
+  }
+  private painted?: { flame: string; ground: string; moves: boolean };
   paint(p: { flame: string; ground: string; moves: boolean }): void {
+    this.painted = p;
+    // On a real earth things are marked in the yellow of a map, which is seen on land, sea and cloud. The hologram has the person's colour.
+    const real = this.u.uReal.value > 0.5;
+    if (real) p = { ...p, flame: "#ffd25e", ground: "#07090d" };
+    this.u.uPale.value = real ? 0.8 : 0.12;
+    this.u.uAir.value.copy(rgb("#5ea2ff"));
     this.u.uFlame.value.copy(rgb(p.flame));
     // Always dark: light on white is no hologram.
     this.u.uGround.value.copy(mix(rgb("#0b0d0c"), rgb(p.ground), 0.28));
-    this.colour = p.flame;
+    this.colour = real ? "#ffe6a6" : p.flame;
+    if (this.zones.length) this.areas(this.zones);
     this.moves = p.moves;
     this.u.uMove.value = 1;
     this.wake(400);
@@ -308,6 +399,14 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.resize(this.box.w, this.box.h, this.box.right);
     this.streets.coarser = l === "low" ? 1 : 0;
     this.streets.fine = l === "high" ? 1024 : 512;
+    this.pictures.coarser = l === "low" ? 1 : 0;
+    this.pictures.kept = l === "low" ? 40 : l === "medium" ? 80 : 140;
+    if (this.style !== "holo") {
+      // Smaller pictures for a smaller grade, and clouds only from the middle one on.
+      for (const k of ["uDay", "uNight", "uRelief", "uCloud"] as const) (this.u[k].value?.dispose(), (this.u[k].value = null));
+      [this.u.uClouds.value, this.u.uReal.value] = [0, 0];
+      void this.fetchEarth();
+    }
     this.redress();
   }
   /** `right`: covered by something at the right edge, so the middle moves. */
@@ -898,6 +997,15 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.u.uSun.value.set(...sun());
     // The card lets satellites go on by themselves for ten seconds. Then they are worked out anew.
     if (this.sats.length && !this.skyAt && now - this.satsAt > 10_000) (this.satsAt = now), this.fill();
+    if (this.u.uCloud.value && !this.skyAt) {
+      // They clear away where one comes down through them.
+      const c = Math.min(1, Math.max(0, (v.km - 1500) / 3500));
+      if (Math.abs(this.u.uClouds.value - c) > 0.004) (this.u.uClouds.value += (c - this.u.uClouds.value) * (1 - Math.exp(-dt * 3))), this.wake(60);
+    }
+    if (!this.skyAt && this.u.uReal.value > 0.5 && v.km < PICTURES_KM) {
+      if (now - this.photosAt > 160) (this.photosAt = now), this.pictures.look(this.flight && this.flight.t < 0.6 ? this.flight.to : v, this.box.w, this.box.h, this.lean);
+      if (this.pictures.step()) this.wake(140);
+    }
     if (this.skyAt) this.sky!.step(Date.now());
     else if (v.km < STREETS_KM) {
       if (now - this.streetsAt > 160) (this.streetsAt = now), this.streets.look(this.flight && this.flight.t < 0.6 ? this.flight.to : v, this.box.w, this.box.h, this.lean);
@@ -930,13 +1038,16 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     // Close to the ground a thing that floats twelve kilometres up would be above one's head.
     this.u.uLift.value = Math.min(0.002, d * 0.03);
     this.streets.group.visible = v.km < STREETS_KM;
+    this.pictures.group.visible = this.u.uReal.value > 0.5 && v.km < PICTURES_KM;
+    this.space();
     this.u.uMid.value.copy(n);
     this.u.uReach.value = (v.km / KM) * Math.max(1.6, this.box.w / this.box.h) * (this.lean > 0.15 ? 2.3 : 1.4);
     if (this.way) this.way.material.resolution.set(this.box.w, this.box.h);
     for (const o of this.marked.children) if (o instanceof Line2) o.material.resolution.set(this.box.w, this.box.h);
     // The rough coast steps back for the real one.
+    const thin = this.u.uReal.value > 0.5 ? 0.42 : 1;
     const back = this.streets.covers ? Math.min(1, Math.max(0, (v.km - 60) / 260)) : 1;
-    [0.85, 0.32].forEach((a, i) => (this.inks[i]!.uniforms.uA!.value = a * back));
+    [0.85, 0.32].forEach((a, i) => (this.inks[i]!.uniforms.uA!.value = a * back * (i ? Math.min(1, thin * 1.7) : thin)));
     const l = c.position.length();
     const rim = l / Math.sqrt(Math.max(1e-4, l * l - 1));
     this.halo.quaternion.copy(new Mesh().quaternion);
@@ -948,7 +1059,29 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.halo.updateMatrixWorld(true);
     const s = this.u.uSun.value.clone().applyQuaternion(this.halo.quaternion.clone().invert());
     (this.halo.material.uniforms.uSunAt!.value as Vector3).copy(s);
-    this.coasts.children[2] && (this.coasts.children[2].visible = v.km > 6500 && this.level !== "low");
+    this.coasts.children[2] && (this.coasts.children[2].visible = this.u.uReal.value < 0.5 && v.km > 6500 && this.level !== "low");
+  }
+  /** Stars behind the real earth. They are too far away to move when one goes round it. */
+  private space(): void {
+    const on = this.u.uReal.value > 0.5 && this.level !== "low" && this.view.km > 2500;
+    if (on && !this.stars) {
+      const [n, p, c] = [1500, [] as number[], [] as number[]];
+      for (let i = 0; i < n; i++) {
+        const [z, a] = [Math.random() * 2 - 1, Math.random() * Math.PI * 2];
+        const r = Math.sqrt(1 - z * z);
+        p.push(r * Math.cos(a), z, r * Math.sin(a));
+        c.push(0.15 + Math.random() ** 5 * 0.85);
+      }
+      this.stars = new Points(new BufferGeometry().setAttribute("position", new BufferAttribute(new Float32Array(p), 3)).setAttribute("how", new BufferAttribute(new Float32Array(c), 1)), new ShaderMaterial({
+        transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uPx_: { value: 1 } },
+        vertexShader: "attribute float how; uniform float uPx_; varying float vH; void main(){ vH = how; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position * 10., 1.); gl_Position = p.xyww; gl_PointSize = (1.1 + how * 1.7) * uPx_; }",
+        fragmentShader: "varying float vH; void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(vec3(.86, .92, 1.), smoothstep(.5, .1, d) * min(1., vH * 1.5)); }"
+      }));
+      this.stars.frustumCulled = false;
+      this.stars.renderOrder = 0.1;
+      this.scene.add(this.stars);
+    }
+    if (this.stars) (this.stars.visible = on), (this.stars.material.uniforms.uPx_!.value = this.gl.getPixelRatio());
   }
   draw(): void {
     this.frames++;
@@ -963,8 +1096,25 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     const g = this.u.uGround.value;
     this.gl.setClearColor(0, 1);
     this.gl.setClearColor((Math.round(g.x * 255) << 16) | (Math.round(g.y * 255) << 8) | Math.round(g.z * 255), 1);
-    this.gl.render(this.scene, this.cam);
-    this.names.put(this.labels(), this.colour, this.corners());
+    const how = this.style === "real" || this.style === "holo" ? undefined : this.style;
+    if (how) (this.lens ??= new Lens()).through(this.gl, how, this.now(), () => this.gl.render(this.scene, this.cam));
+    else this.gl.render(this.scene, this.cam);
+    this.names.put(this.labels(), this.colour, this.corners(), this.boxed ? this.frames_() : []);
+  }
+  private boxed = false;
+  /** Corners and figures around everything in view. */
+  boxes(on: boolean): void {
+    if (this.boxed === on) return;
+    this.boxed = on;
+    this.wake(200);
+  }
+  private frames_(): Box[] {
+    const { w, h } = this.box;
+    const seen = this.marks.flatMap((x) => {
+      const s = this.onScreen(this.where(x));
+      return s && s.x > 0 && s.x < w && s.y > 0 && s.y < h ? [{ m: x.m, ...s, loud: x.m.id === this.hot?.id || x.m.id === this.follow }] : [];
+    });
+    return frames(seen, { low: 40, medium: 90, high: 180 }[this.level], w, h);
   }
   /** The title and the box to talk stand here. */
   private corners(): [number, number, number, number][] {
@@ -983,7 +1133,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
       const mine = x.m.id === this.hot?.id || x.m.id === this.follow;
       const way = x.m.trip && (mine || km < 900) ? `  ${x.m.trip.from.code} to ${x.m.trip.to.code}` : "";
       const text = mine ? x.m.name + way : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name + way) : ""));
-      if (text) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
+      if (text && !(this.boxed && x.m.layer !== "pin")) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
     }
     for (const a of this.zones) if (a.km < km * 2.5) add(onward(spot(a.lat, a.lon), heading(a.lat, a.lon, 0), a.km / KM)[0], { text: a.name, weight: 44, tone: "loud", on: true });
     const words = km < STREETS_KM ? this.streets.words(km) : [];
@@ -1016,6 +1166,10 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.route();
     this.areas([]);
     this.streets.clear();
+    this.pictures.clear();
+    this.lens?.close();
+    (this.stars?.geometry.dispose(), this.stars?.material.dispose());
+    for (const k of ["uDay", "uNight", "uRelief", "uCloud"] as const) this.u[k].value?.dispose();
     for (const o of [this.ball, this.halo, this.arrows, this.dots, this.ways, ...(this.coasts.children as LineSegments[])]) (o as Mesh).geometry.dispose();
     for (const m of [this.ball.material, this.halo.material, this.arrows.material, this.dots.material, this.ways.material, ...this.inks]) m.dispose();
     this.u.uLand.value?.dispose();

@@ -1353,7 +1353,7 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
   .globe-open .shop-foot { grid-template-columns: auto minmax(0, 1fr); padding-right: 364px; }
 }
 .globe-names { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.globe-credit { position: absolute; right: 24px; bottom: 6px; color: #8b8a84; font-size: 11px; line-height: 14px; pointer-events: none; }
+.globe-credit { position: absolute; right: 24px; bottom: 6px; color: #b9b9b3; text-shadow: 0 0 3px #000, 0 0 6px #000; font-size: 11px; line-height: 14px; pointer-events: none; }
 .globe-note { color: #f0cb7a !important; }
 .globe .shop-head > div:first-child { pointer-events: none; text-shadow: 0 1px 10px #000; }
 .globe-point { pointer-events: auto; max-width: 320px; padding: 13px 16px 14px; border: 1px solid var(--edge); border-left: 2px solid var(--flame); border-radius: 0 calc(14px * var(--round)) calc(14px * var(--round)) 0; background: var(--glass); }
@@ -1409,6 +1409,24 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .globe-clear:hover, .globe-hint button:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 .globe-hint { margin-top: 7px; color: var(--quiet); font-size: 12.5px; line-height: 17px; text-wrap: pretty; }
 .globe-hint button { padding: 0; border: 0; background: none; color: #dddcd6; font: inherit; cursor: pointer; }
+.globe-light.globe-dress { display: flex; flex-wrap: wrap; justify-content: start; gap: 2px 4px; margin: 4px 0 6px -9px; }
+.globe-dress button { white-space: nowrap; }
+.globe-both { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
+.globe-both button { padding: 4px 0; border: 0; background: none; color: var(--color-text-secondary); font: inherit; font-size: 13px; text-decoration: underline; text-decoration-color: #ffffff30; text-underline-offset: 4px; cursor: pointer; }
+.globe-both button:hover { color: #fff; }
+.globe::before { content: ""; position: absolute; inset: 0 0 auto; z-index: 1; height: 150px; background: linear-gradient(#0009, #0004 55%, transparent); pointer-events: none; }
+.globe > .shop-head { z-index: 2; }
+.globe .shop-says { padding: 9px 10px 9px 12px; border-radius: calc(14px * var(--round)); background: var(--glass); }
+.globe-where { position: absolute; left: 32px; bottom: 80px; display: grid; gap: 1px; color: #dfe6df; font: 500 11.5px/16px ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 8px #000; pointer-events: none; }
+.globe-wall { position: absolute; right: 24px; top: 82px; z-index: 3; width: min(470px, 44%); max-height: calc(100% - 180px); overflow: auto; padding: 10px 12px 12px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: var(--glass); }
+.globe-wall header { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 8px 4px; }
+.globe-wall > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.globe-wall > div > button { display: grid; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.globe-wall img, .globe-wall > div > button > span { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; border-radius: calc(9px * var(--round)); background: #0c0d0c; object-fit: cover; color: var(--color-text-secondary); font-size: 12.5px; }
+.globe-wall small { display: flex; justify-content: space-between; gap: 8px; padding: 5px 2px 0; color: var(--color-text-secondary); font-size: 12px; line-height: 16px; }
+.globe-wall time { flex: none; font-variant-numeric: tabular-nums; }
+.globe-wall button:focus-visible, .globe-both button:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; border-radius: 6px; }
+.globe-open .globe-wall { right: 354px; }
 .globe-light { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; margin-top: 4px; }
 .globe-light button { height: 30px; padding: 0 9px; border: 0; border-radius: calc(8px * var(--round)); background: none; color: var(--color-text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
 .globe-light button[aria-checked="true"] { background: #ffffff1f; color: #fff; }

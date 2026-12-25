@@ -96,7 +96,7 @@ describe('the globe and places', () => {
   beforeEach(() => {
     states = [];
     kept.clear();
-    g = new Globe({ get, kept: { get: <T,>(k: string) => kept.get(k) as T, set: (k, v) => void kept.set(k, v) }, isOpen: () => true, changed: (s) => states.push(s), peek: () => undefined, tell: () => undefined, sky: () => '', weather: async () => undefined, reminders: () => '', done: () => [], ships: () => undefined });
+    g = new Globe({ get, kept: { get: <T,>(k: string) => kept.get(k) as T, set: (k, v) => void kept.set(k, v) }, isOpen: () => true, changed: (s) => states.push(s), peek: () => undefined, tell: () => undefined, earth: () => undefined, sky: () => '', weather: async () => undefined, reminders: () => '', done: () => [], ships: () => undefined });
   });
   const tool = (raw: object) => {
     const t = g.tools().find((x) => x.name === 'globe')!;

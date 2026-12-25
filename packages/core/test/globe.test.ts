@@ -66,6 +66,7 @@ describe('the globe', () => {
   let g: Globe;
   let kept: Map<string, unknown>;
   let told: string[];
+  const looks: string[] = [];
   let states: [GlobeState, boolean][];
   let now = T0;
   let open = true;
@@ -73,7 +74,7 @@ describe('the globe', () => {
     [asked, air, quakes, aqi, told, states, now, open] = [[], {}, [], 60, [], [], T0, true];
     forget();
     kept = new Map();
-    g = new Globe({ get, kept: { get: <T,>(k: string) => structuredClone(kept.get(k)) as T, set: (k, v) => void kept.set(k, structuredClone(v)) }, isOpen: () => open, changed: (s, go) => states.push([s, go]), peek: () => undefined, tell: (t) => told.push(t), sky: () => 'clear', weather: async (p) => ({ say: `Fine in ${p}.`, hours: [{ at: '', temp: 20, rain: 0, code: 0 }], now: { temp: 24, feels: 25, code: 0, wind: 9 } }), reminders: () => 'Nothing is coming up.', done: () => ['built a site'], ships: () => undefined, now: () => now });
+    g = new Globe({ get, kept: { get: <T,>(k: string) => structuredClone(kept.get(k)) as T, set: (k, v) => void kept.set(k, structuredClone(v)) }, isOpen: () => open, changed: (s, go) => states.push([s, go]), peek: () => undefined, tell: (t) => told.push(t), earth: (e) => void looks.push(e), sky: () => 'clear', weather: async (p) => ({ say: `Fine in ${p}.`, hours: [{ at: '', temp: 20, rain: 0, code: 0 }], now: { temp: 24, feels: 25, code: 0, wind: 9 } }), reminders: () => 'Nothing is coming up.', done: () => ['built a site'], ships: () => undefined, now: () => now });
     air = { AIC302: [plane('a1', 'AIC302 ', 17.4, 78.6)], DLH1: [plane('b1', 'DLH1', 52.4, 13.2)], JAL5: [plane('c1', 'JAL5', 35.6, 139.8), plane('c2', 'JAL6', 35.7, 139.9)] };
   });
 

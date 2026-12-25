@@ -42,11 +42,11 @@ export const tileX = (lon: number, z: number): number => ((lon + 180) / 360) * 2
 export const tileY = (lat: number, z: number): number => ((1 - Math.asinh(Math.tan(Math.max(-85, Math.min(85, lat)) * RAD)) / Math.PI) / 2) * 2 ** z;
 
 /** Which tiles fill the view, those in the middle first. */
-export function needed(v: { lat: number; lon: number; km: number }, wide: number, tall: number, coarser = 0, most = 30): { z: number; x: number; y: number }[] {
-  if (v.km > STREETS_KM || Math.abs(v.lat) > 84) return [];
+export function needed(v: { lat: number; lon: number; km: number }, wide: number, tall: number, coarser = 0, most = 30, how = { from: STREETS_KM, finest: MOST_Z, finer: 0 }): { z: number; x: number; y: number }[] {
+  if (v.km > how.from || Math.abs(v.lat) > 84) return [];
   // One tile is drawn over 512 points of the screen.
   const perPoint = (v.km * 1000) / tall;
-  const z = Math.max(4, Math.min(MOST_Z, Math.floor(Math.log2((156543.03 * Math.cos(v.lat * RAD)) / perPoint) - 0.65) - coarser));
+  const z = Math.max(3, Math.min(how.finest, Math.floor(Math.log2((156543.03 * Math.cos(v.lat * RAD)) / perPoint) - 0.65 + how.finer) - coarser));
   const [dy, dx] = [v.km / 222.6, (v.km * (wide / tall)) / 222.6 / Math.max(0.1, Math.cos(v.lat * RAD))];
   const n = 2 ** z;
   const [x0, x1] = [tileX(v.lon - dx, z), tileX(v.lon + dx, z)].map(Math.floor) as [number, number];
@@ -268,8 +268,12 @@ export class Streets {
     t.mesh = new Mesh(geo, new ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false, uniforms: { ...this.shared, uMap: { value: map }, uIn: { value: 0 } },
       vertexShader: "varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize((modelMatrix * vec4(position, 1.)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
-      fragmentShader: `uniform sampler2D uMap; uniform vec3 uFlame, uGround, uSun; uniform float uIn, uKm, uReach; uniform vec3 uMid; varying vec2 vUv; varying vec3 vN;
-void main(){ vec3 m = texture2D(uMap, vUv).rgb; float day = smoothstep(-.14, .22, dot(vN, uSun));
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uFlame, uGround, uSun; uniform float uIn, uKm, uReach, uReal; uniform vec3 uMid; varying vec2 vUv; varying vec3 vN;
+void main(){ vec3 m = texture2D(uMap, vUv).rgb; float far = uIn * (1. - smoothstep(${(STREETS_KM * 0.62).toFixed(0)}., ${STREETS_KM}., uKm)) * (1. - smoothstep(uReach * .55, uReach, distance(vN, uMid)));
+  // Over a real picture only the lines, pale, and the houses as a breath of shade where the picture is too coarse for them.
+  if (uReal > .5) { float near = 1. - smoothstep(3., 14., uKm); float line = smoothstep(.1, .75, m.r); vec3 c = mix(vec3(.96, .95, .9), vec3(1., .86, .5), smoothstep(.62, .95, m.r)); float house = m.b * near * .5 * (1. - line);
+    gl_FragColor = vec4(mix(vec3(.93, .9, .84), c, line), (line * mix(.42, .86, near) + house) * far); return; }
+  float day = smoothstep(-.14, .22, dot(vN, uSun));
   vec3 c = mix(uGround * .7 + uFlame * .1, uGround * .5 + uFlame * .03, m.g);
   c += uFlame * .17 * m.b * (1. - m.g * .8);
   c *= mix(.78, 1.12, day);

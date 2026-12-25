@@ -571,6 +571,11 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'globe.toggle': (p) => (jini.globe.toggle(layerId(p.layer), p.on === true), true),
     'globe.do': async (p) => {
       if (p.what === 'clear') jini.globe.clear();
+      else if (p.what === 'boxes') jini.globe.boxes();
+      else if (p.what === 'wall') jini.globe.wallOff();
+      else if (p.what === 'cameras') return jini.globe.watchCameras([]);
+      else if (p.what === 'context') return jini.globe.context();
+      else if (p.what === 'before') return jini.globe.backAsItWas();
       else if (p.what === 'earth') return jini.globe.earth();
       else if (p.what === 'sky') {
         const at = p.at as { lat?: unknown; lon?: unknown } | undefined;
@@ -592,6 +597,8 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'globe.area': (p) => (p.what === 'off' ? jini.globe.removeArea(typeof p.id === 'string' ? p.id : undefined) : jini.globe.addArea({ name: typeof p.name === 'string' ? p.name : undefined, colour: ['amber', 'red', 'blue'].includes(String(p.colour)) ? (p.colour as 'red') : undefined })),
     'globe.photo': (p) => jini.globe.streetPicture(need(p.id, 'id')),
     'ui.answer': (p, from) => from !== 'phone' && jini.pilot.answer(need(p.id, 'id'), p.answer as Parameters<typeof jini.pilot.answer>[1]),
+    'globe.photoTile': (p) => jini.globe.photoTile(Number(p.z), Number(p.x), Number(p.y)),
+    'globe.cloudTile': (p) => jini.globe.cloudTile(Number(p.z), Number(p.x), Number(p.y)),
     'globe.tile': (p) => jini.globe.tile(Number(p.z), Number(p.x), Number(p.y)),
     'globe.picture': (p) => jini.globe.picture(need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),

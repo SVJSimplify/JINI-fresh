@@ -648,6 +648,7 @@ export class Jini extends EventEmitter {
     this.tools.registerAll(this.cards.tools());
     this.globe = new Globe({
       get: this.webFetch,
+      earth: (earth) => void this.setLook({ earth }, true),
       kept: { get: (k) => this.store.getSetting(k), set: (k, v) => this.store.setSetting(k, v) },
       isOpen: () => this.windowsOpen() > 0,
       changed: (state, go) => {

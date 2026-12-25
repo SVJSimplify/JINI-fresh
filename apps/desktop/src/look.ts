@@ -24,12 +24,14 @@ export interface Look {
   persona: "dry" | "warm" | "plain";
   gestures: Extra[];
   globe: "auto" | "low" | "medium" | "high";
+  /** How the globe looks. */
+  earth: "real" | "holo" | "thermal" | "night" | "crt";
   /** A road by its id (scenes/road.ts), "own" for a picture of their own, or "none". */
   scene: string;
   snow: boolean;
 }
 
-export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "globe", "workshop", "terminal", "memory", "reach"], buttons: [], talk: "normal", manner: "", persona: "dry", gestures: [], globe: "auto", scene: "none", snow: false };
+export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"], angle: 160, font: "book", size: 1, round: 1, pace: 1, blur: true, ring: "dial", home: "hud", panels: ["clock", "next", "work", "pc"], hello: "", side: ["agents", "globe", "workshop", "terminal", "memory", "reach"], buttons: [], talk: "normal", manner: "", persona: "dry", gestures: [], globe: "auto", earth: "real", scene: "none", snow: false };
 
 export const STYLES: { id: string; name: string; look: Pick<Look, "accent" | "accent2" | "ground"> & { angle?: number } }[] = [
   { id: "lamp", name: "Lamp", look: { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"] } },

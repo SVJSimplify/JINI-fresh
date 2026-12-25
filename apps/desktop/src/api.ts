@@ -105,6 +105,8 @@ export type RpcMethod =
   | "globe.mine"
   | "ui.answer"
   | "globe.area"
+  | "globe.photoTile"
+  | "globe.cloudTile"
   | "globe.tile"
   | "globe.trip"
   | "globe.street"

@@ -1,3 +1,4 @@
+import { CAMERA_NAMES, camerasAt } from './globe-cameras.js';
 import { CITIES } from './globe-cities.js';
 import { nameOf, type Orbit } from './globe-sky.js';
 
@@ -287,24 +288,9 @@ async function launches(get: Get): Promise<Layer> {
 }
 
 async function cameras(get: Get, a: Ask): Promise<Layer> {
-  type Tfl = { id: string; commonName: string; lat: number; lon: number; additionalProperties: { key: string; value: string }[] };
-  type Sg = { items: { cameras: { camera_id: string; image: string; location: { latitude: number; longitude: number } }[] }[] };
-  type Fi = { features: { id: string; geometry: { coordinates: number[] }; properties: { name: string; presets: { id: string; inCollection: boolean }[] } }[] };
-  type La = { data: { cctv: { location: { locationName: string; nearbyPlace: string; longitude: string; latitude: string }; inService: string; imageData: { static: { currentImageURL: string } } } }[] };
-  const mark = (id: string, name: string, city: string, lat: number, lon: number, picture: string): Mark => ({ id: `c:${id}`, layer: 'cameras', name, lat, lon, picture, size: 0.3, info: `A public traffic camera in ${city}: ${name}.` });
-  const lists: { near: Place; get: () => Promise<Mark[]> }[] = [
-    { near: { name: 'London', lat: 51.51, lon: -0.13 }, get: async () => (await json<Tfl[]>(get, 'https://api.tfl.gov.uk/Place/Type/JamCam')).flatMap((c) => ((p) => (p ? [mark(c.id, c.commonName, 'London', c.lat, c.lon, p)] : []))(c.additionalProperties.find((x) => x.key === 'imageUrl')?.value)) },
-    { near: { name: 'Singapore', lat: 1.35, lon: 103.82 }, get: async () => ((await json<Sg>(get, 'https://api.data.gov.sg/v1/transport/traffic-images')).items[0]?.cameras ?? []).map((c) => mark(`sg${c.camera_id}`, `Camera ${c.camera_id}`, 'Singapore', c.location.latitude, c.location.longitude, c.image)) },
-    { near: { name: 'Finland', lat: 62.5, lon: 25.5 }, get: async () => (await json<Fi>(get, 'https://tie.digitraffic.fi/api/weathercam/v1/stations')).features.flatMap((f) => ((p) => (p ? [mark(f.id, f.properties.name.replace(/^\w+_/, '').replace(/_/g, ' '), 'Finland', f.geometry.coordinates[1]!, f.geometry.coordinates[0]!, `https://weathercam.digitraffic.fi/${p.id}.jpg`)] : []))(f.properties.presets.find((x) => x.inCollection))) },
-    { near: { name: 'Los Angeles', lat: 34.05, lon: -118.24 }, get: async () => (await json<La>(get, 'https://cwwp2.dot.ca.gov/data/d7/cctv/cctvStatusD07.json')).data.flatMap(({ cctv: c }, i) => (c.inService === 'true' && c.imageData?.static?.currentImageURL ? [mark(`la${i}`, c.location.locationName, c.location.nearbyPlace || 'Los Angeles', Number(c.location.latitude), Number(c.location.longitude), c.imageData.static.currentImageURL)] : [])) }
-  ];
-  const wanted = a.places.length ? lists.filter((l) => a.places.some((p) => apart(p, l.near) < (l.near.name === 'Finland' ? 700 : 200))) : lists;
-  if (!wanted.length) return { items: [], from: '', note: 'There are open cameras in London, Singapore, Los Angeles and Finland. Other cities do not share theirs freely.' };
-  const each = Math.ceil(a.most / wanted.length);
-  const got = await Promise.all(wanted.map((l) => l.get().catch(() => [] as Mark[])));
-  // Spread over the city instead of the first ones on the list.
-  const items = got.flatMap((g) => (g.length <= each ? g : Array.from({ length: each }, (_, i) => g[Math.floor((i * g.length) / each)]!)));
-  return { items, from: 'TfL, LTA Singapore, Fintraffic, Caltrans', note: items.length ? 'London, Singapore, Los Angeles and Finland share their cameras.' : 'None of the cities answered.' };
+  const { items, from } = await camerasAt(get, a.places, a.most);
+  const names = `${CAMERA_NAMES.slice(0, -1).join(', ')} and ${CAMERA_NAMES.at(-1)}`;
+  return { items, from, note: items.length ? `${names} share their road cameras.` : a.places.length ? `There are open cameras in ${names}. Other places do not share theirs freely.` : 'None of the cities answered.' };
 }
 
 async function radio(get: Get, a: Ask): Promise<Layer> {

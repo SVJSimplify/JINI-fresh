@@ -26,7 +26,10 @@ export const NEWS: string[] = [
   'Eight dark roads to put behind the first screen, or your own picture, and snow if you like. Say "put a foggy highway behind you and let it snow", or look under Make it yours, First screen.',
   'Hands-free: everything in Jini\'s window works by its name. Say "turn on snow", "open settings", "start with Windows on", "press Layers", "scroll down" or "go back". The conversation goes on beside every screen. Passwords, keys and what Jini may do by itself stay yours.',
   'Jini knows what is in every layer of the Globe, over one place or several: "which flights over Hyderabad go to Delhi, and when do they land", "what lands next", "earthquakes near Tokyo stronger than 5".',
-  'Mark the map: "draw a red circle around the airport with 50 km called No drones". Areas stay until you take them off, and work as places: "flights over No drones".'
+  'Mark the map: "draw a red circle around the airport with 50 km called No drones". Areas stay until you take them off, and work as places: "flights over No drones".',
+  'The Globe looks like the earth now: satellite pictures, yesterday\'s clouds, city lights where it is night, stars behind it. Say "switch to thermal", "night vision", "hologram", "old screen" or "real", or choose under Layers. Light keeps it easy on a slow PC.',
+  'Many eyes at once: "show me the cameras in London and Hong Kong at once" puts live road cameras side by side. New ones: Hong Kong, Toronto, British Columbia, Calgary, Norway, Iceland, San Francisco and San Diego.',
+  'Say "turn on detection boxes" to frame everything in view with its name, height and speed, and "the full picture of Tokyo" for all there is to know about a place. "Go back" brings your view back as it was.'
 ];
 
 interface Seen {

@@ -33,6 +33,9 @@ interface State {
   focus?: View;
   follow?: string;
   street?: Street;
+  /** Cameras side by side. */
+  wall?: Mark[];
+  boxes?: boolean;
   line?: [number, number][];
   sky?: { name: string; lat: number; lon: number };
   n: number;
@@ -67,6 +70,8 @@ const maps: Partial<Record<keyof typeof FROM, Promise<import("./earth").Earth>>>
 /** The coasts, in two grades. The finer one comes only when one is close enough to see the difference. */
 const world = (how: keyof typeof FROM) =>
   (maps[how] ??= Promise.all([import("./earth"), FROM[how]()]).then(([{ Earth }, w]) => new Earth((w as { default: unknown }).default)));
+
+const bytes = (b: string | null) => (b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : null);
 
 export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefObject<HTMLCanvasElement | null>, { small = false, onPoint, onFlip, onSave }: { small?: boolean; onPoint?(m?: Mark): void; onFlip?(way: 1 | -1): void; onSave?(): void } = {}) {
   const online = useOnline();
@@ -111,9 +116,10 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
             if (how) void world(how).then((fine) => live && s.dress(earth, fine, how)).catch(() => undefined);
           },
           tile: async (z, x, y) => {
-            const b = await client.call<string | null>("globe.tile", { z, x, y }, 20_000);
-            return b ? Uint8Array.from(atob(b), (c) => c.charCodeAt(0)) : null;
+            return bytes(await client.call<string | null>("globe.tile", { z, x, y }, 20_000));
           },
+          photo: async (z, x, y) => bytes(await client.call<string | null>("globe.photoTile", { z, x, y }, 20_000)),
+          cloud: async (z, x, y) => bytes(await client.call<string | null>("globe.cloudTile", { z, x, y }, 25_000)),
           onFlip: (way) => calls.current.onFlip?.(way),
           onSave: () => calls.current.onSave?.(),
           onSwap: () => calls.current.swap(),
@@ -148,6 +154,10 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
   useEffect(() => stage.current?.paint({ flame, ground: look.ground[0]!, moves: !still }), [ready, flame, look, still]);
   const chosen = small ? "low" : look.globe === "auto" ? level : look.globe;
   useEffect(() => stage.current?.setLevel(chosen, small || look.globe === "auto"), [ready, chosen, look.globe, small]);
+
+  useEffect(() => void (ready && stage.current?.dressAs(small ? "holo" : look.earth)), [ready, look.earth, small]);
+
+  useEffect(() => void (ready && stage.current?.boxes(!!state?.boxes)), [ready, state?.boxes]);
 
   // Needles and the way between them.
   const pins = state?.pins;

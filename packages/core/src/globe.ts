@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
 import { factsOf, inside, sift, sums, type Area } from './globe-know.js';
 import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
@@ -27,6 +28,10 @@ export interface GlobeState {
   street?: { name: string; at: { lat: number; lon: number }; photo?: Photo; google: string };
   /** What was marked on the map, by the user or by Jini. It stays until it is taken off. */
   areas: Area[];
+  /** Pictures of several cameras side by side. */
+  wall?: Mark[];
+  /** Corners and numbers around everything that moves, and where one looks at the edge. */
+  boxes?: boolean;
   /** One thing the view stays with. */
   follow?: string;
   /** Turned inside out: the sky over a place. */
@@ -74,6 +79,8 @@ export interface GlobeDeps {
   /** Says something to the user without being asked. */
   tell(text: string): void;
   sky(code: number): string;
+  /** How the globe looks. The user keeps it, so it is in their settings. */
+  earth(how: 'real' | 'holo' | 'thermal' | 'night' | 'crt'): void;
   weather(place: string): Promise<Weathers | undefined>;
   reminders(): string;
   /** What agents and jobs got done since then. */
@@ -99,7 +106,7 @@ export function mendGlobe(raw: unknown): unknown {
   const text = (v: unknown): string[] => (typeof v === 'string' && v.trim() ? [v.trim()] : Array.isArray(v) ? v.flatMap(text) : v && typeof v === 'object' && typeof (v as { name?: unknown }).name === 'string' ? [(v as { name: string }).name] : []);
   const at = [...text(a.places), ...text(from ?? origin), ...text(to ?? destination), ...[place, location, address, ...(/^(?:area|unmark|mark|circle)$/i.test(String(a.do ?? action ?? '')) ? [] : [name, query]), city].flatMap(text)].filter((x, i, l) => l.indexOf(x) === i);
   const doing = String(a.do ?? action ?? '').toLowerCase();
-  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', know: 'ask', query: 'ask', list: 'ask', info: 'ask', mark: 'area', circle: 'area', add_area: 'area', remove_area: 'unmark', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
+  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', know: 'ask', query: 'ask', list: 'ask', info: 'ask', mark: 'area', circle: 'area', add_area: 'area', remove_area: 'unmark', camera: 'cameras', webcams: 'cameras', context: 'everything', detection: 'boxes', style: 'look', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
   const l = [...text(a.layers), ...text(layer)];
   // "Show Charminar" has no layer: then it is the place itself that is meant.
   const extra = Object.fromEntries((['area', 'unmark'].includes(did) ? ['name', 'km', 'colour', 'note'] : []).flatMap((k) => ((v) => (v === undefined || v === null || v === '' ? [] : [[k, k === 'km' ? Number(String(v).replace(/[^\d.]/g, '')) : k === 'colour' ? ({ green: 'plain', yellow: 'amber', orange: 'amber' } as Record<string, string>)[String(v)] ?? v : v]]))(k === 'name' ? name : (raw as Record<string, unknown>)[k] ?? (k === 'km' ? (raw as Record<string, unknown>).radius : k === 'colour' ? (raw as Record<string, unknown>).color : undefined))));
@@ -208,6 +215,34 @@ export class Globe {
   private map?: { at: number; url: Promise<string> };
   private readonly tiles = new Map<string, Promise<string | null>>();
   /** One piece of the street map, as it comes from OpenFreeMap. Kept for a while, because one goes back and forth. */
+  private piece(key: string, url: string): Promise<string | null> {
+    let t = this.pieces.get(key);
+    if (!t) {
+      t = this.d.get(url, { headers: { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)' }, signal: AbortSignal.timeout(18_000) }).then(async (r) => {
+        if (r.status === 404 || r.status === 204 || r.status === 400) return null;
+        if (!r.ok || !r.arrayBuffer) throw new Error(`${new URL(url).hostname} answered with error ${r.status}`);
+        return Buffer.from(await r.arrayBuffer()).toString('base64');
+      });
+      t.catch(() => this.pieces.delete(key));
+      this.pieces.set(key, t);
+      // About fifteen megabytes at most.
+      if (this.pieces.size > 500) this.pieces.delete(this.pieces.keys().next().value!);
+    }
+    return t;
+  }
+  private readonly pieces = new Map<string, Promise<string | null>>();
+  /** The ground from above without clouds: Sentinel-2 cloudless 2016 by EOX, the year that is free for everything (CC BY 4.0). */
+  photoTile(z: number, x: number, y: number): Promise<string | null> {
+    if (![z, x, y].every(Number.isInteger) || z < 0 || z > 14 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return Promise.resolve(null);
+    return this.piece(`p${z}/${x}/${y}`, `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`);
+  }
+  /** The whole earth as NASA's satellite saw it yesterday, with its clouds. */
+  cloudTile(z: number, x: number, y: number): Promise<string | null> {
+    if (![z, x, y].every(Number.isInteger) || z < 0 || z > 4 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return Promise.resolve(null);
+    // The newest day that is whole everywhere.
+    const day = new Date(this.now() - 30 * 3600_000).toISOString().slice(0, 10);
+    return this.piece(`c${day}${z}/${x}/${y}`, `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${day}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`);
+  }
   tile(z: number, x: number, y: number): Promise<string | null> {
     if (![z, x, y].every(Number.isInteger) || z < 0 || z > 14 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return Promise.resolve(null);
     const key = `${z}/${x}/${y}`;
@@ -236,8 +271,8 @@ export class Globe {
   }
   /** A picture of a public camera. Only from the cities that share them. */
   async picture(url: string): Promise<string> {
+    if (!isCamera(url)) throw new Error('That is not one of the public cameras');
     const u = new URL(url);
-    if (u.protocol !== 'https:' || !/^(?:s3-eu-west-1\.amazonaws\.com|images\.data\.gov\.sg|weathercam\.digitraffic\.fi|cwwp2\.dot\.ca\.gov)$/.test(u.hostname) || (u.hostname.startsWith('s3') && !u.pathname.startsWith('/jamcams.tfl.gov.uk/'))) throw new Error('That is not one of the public cameras');
     const r = await this.d.get(u.toString(), { headers: { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)' }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok || !r.arrayBuffer) throw new Error('That camera does not answer right now');
     const b = Buffer.from(await r.arrayBuffer());
@@ -250,11 +285,11 @@ export class Globe {
   private set(p: Partial<GlobeState>, go = true): void {
     const s = this.state;
     const moves = !!p.focus || (!!p.follow && p.follow !== s.follow) || ('sky' in p && p.sky?.name !== s.sky?.name);
-    this.state = { ...s, ...('follow' in p ? { line: undefined } : {}), ...p, n: s.n + 1, at: s.at + (moves ? 1 : 0) };
+    this.state = { ...s, ...('follow' in p ? { line: undefined } : {}), ...(moves ? { wall: undefined } : {}), ...p, n: s.n + 1, at: s.at + (moves ? 1 : 0) };
     this.d.changed(this.state, go);
   }
   clear(): void {
-    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined, street: undefined }, false);
+    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined, street: undefined, wall: undefined, boxes: false }, false);
   }
   stay(id?: string): void {
     this.set({ follow: id }, false);
@@ -566,6 +601,51 @@ export class Globe {
     return out.length ? ` Shown right now. ${out.join('. ')}. For all of it, for other places and for details use globe with do "ask".` : '';
   }
   private readonly shownNow = new Map<LayerId, Mark[]>();
+
+  // ---- eyes, instruments, and the whole picture
+
+  /** Live pictures from cameras in one place or in several, all at once. */
+  async watchCameras(names: string[]): Promise<string> {
+    const m = this.seen.middle;
+    const places: Place[] = [];
+    const lost: string[] = [];
+    for (const n of names.slice(0, 6)) ((h) => (h ? places.push(h) : lost.push(n)))(await this.place(n).catch(() => undefined));
+    if (!places.length && !names.length && this.seen.on && m && m.km < 2000) places.push({ name: 'here', lat: m.lat, lon: m.lon });
+    const each = Math.max(1, Math.floor(6 / Math.max(1, places.length)));
+    const got = await Promise.all((places.length ? places : [undefined]).map((p) => camerasAt(this.d.get, p ? [p] : [], p ? each : 12, false)));
+    const wall = got.flatMap((g) => g.items.slice(0, places.length ? each : 6)).slice(0, 6);
+    const none = places.filter((_, i) => !got[i]!.items.length).map((p) => p.name);
+    if (!wall.length) return `There are no open cameras ${places.length ? `near ${list(places.map((p) => p.name))}` : 'to be had right now'}. These share theirs: ${list(CAMERA_NAMES)}.`;
+    this.set({ wall, layers: [...new Set<LayerId>([...this.state.layers, 'cameras'])], places, street: undefined, sky: undefined, focus: this.around(wall) });
+    return `${wall.length} camera${wall.length === 1 ? '' : 's'}: ${list(wall.map((w) => w.name))}.${none.length ? ` None are open in ${list(none)}.` : ''}`;
+  }
+  wallOff(): void {
+    if (this.state.wall) this.set({ wall: undefined }, false);
+  }
+  boxes(on = !this.state.boxes): void {
+    this.set({ boxes: on }, false);
+  }
+  private held?: GlobeState;
+  /** Everything there is to know about where one looks, on at once. And back to exactly what was there before. */
+  async context(where?: string): Promise<string> {
+    const p = where ? await this.place(where).catch(() => undefined) : undefined;
+    if (where && !p) return `I could not find ${where} on the map.`;
+    this.held ??= { ...this.state, focus: this.seen.middle ?? this.state.focus };
+    const m = p ?? this.seen.middle ?? this.home();
+    const cams = m && CAMERA_NAMES.length && (await camerasAt(this.d.get, [{ name: '', lat: m.lat, lon: m.lon }], 40).catch(() => undefined))?.items.length;
+    const layers: LayerId[] = ['flights', 'quakes', 'storms', 'fires', 'weather', 'news', ...(cams ? ['cameras' as const] : [])];
+    this.set({ layers, places: p ? [p] : [], boxes: true, wall: undefined, follow: undefined, sky: undefined, street: undefined, ...(p ? { focus: { lat: p.lat, lon: p.lon, km: 420 } } : {}) });
+    const said = await Promise.all(layers.filter((l) => l !== 'cameras').map((l) => this.sum(l, p ? [p] : []).catch(() => '')));
+    return `Everything around ${p?.name ?? 'here'}. ${said.filter(Boolean).slice(0, 4).join(' ')}`;
+  }
+  /** Out of the big picture again, to the very view from before. */
+  backAsItWas(): string {
+    const b = this.held;
+    if (!b) return 'There is nothing to go back to.';
+    this.held = undefined;
+    this.set({ layers: b.layers, places: b.places, pins: b.pins, way: b.way, boxes: b.boxes, wall: b.wall, sky: b.sky, focus: b.focus }, false);
+    return 'As it was before.';
+  }
 
   // ---- marking the map
 
@@ -906,13 +986,32 @@ export class Globe {
     const go = '(?:show me|show|pull up|bring up|put up|display|open|find me|find|let me see)';
     const names = (x: string) => x.split(/\s*,\s*(?:and\s+)?(?:also\s+)?|\s+and\s+(?:also\s+)?|\s*&\s*/).map((n) => n.trim()).filter(Boolean);
     try {
-      let r = m(`${go} (.{3,40}?) (?:over|around|near|above|in|at|for|across) (.{2,120}?)`);
+      // How the earth looks, by the name of the look.
+      let r = m('(?:(?:switch|change|turn|go|put)(?: the)?(?: globe| map| view| earth)?(?: back)? (?:to|on|into)|show(?: me)?(?: the)?(?: globe| map| earth)?(?: in)?|make (?:it|the globe|the map))(?: the)? (real(?:istic)?|satellite|normal|hologram|holo|thermal|heat|infrared|flir|night ?vision|crt|old screen|green screen)(?: (?:view|mode|look|style|vision|camera|globe|map|earth))?') ?? m('(thermal|night ?vision|satellite|hologram|flir|crt)(?: (?:view|mode|look|vision|on))?');
+      if (r && (on || /globe|map|earth/i.test(s))) {
+        const id = /holo/i.test(r[1]!) ? 'holo' : /thermal|heat|infra|flir/i.test(r[1]!) ? 'thermal' : /night/i.test(r[1]!) ? 'night' : /crt|screen/i.test(r[1]!) ? 'crt' : 'real';
+        this.d.earth(id);
+        return { holo: 'As a hologram.', thermal: 'Through a heat camera.', night: 'Night vision.', crt: 'On an old screen.', real: 'The earth as it is.' }[id];
+      }
+      r = m('(?:show me |pull up |bring up |open |watch )(?:the |some |live |public )*(?:street |road |traffic )?(?:cameras?|webcams?|cctv)(?: (?:in|from|of|at|near|over) (.{2,120}?))?(?: at once| side by side)');
+      if (r) return await this.watchCameras(r[1] ? names(r[1]) : []);
+      r = m('(?:turn |switch )?(on|off)? ?(?:the )?(?:detection|tracking|target) ?(?:boxes|overlay|frames)?(?: (on|off))?') ?? m('(show|hide) (?:me )?(?:the )?(?:detection|boxes|detection boxes|tracking boxes|target boxes)');
+      if (r && on && /detect|track|target|box/i.test(s) && !/^(?:follow|track) /i.test(s)) return this.boxes(!/off|hide/i.test(`${r[1] ?? ''} ${r[2] ?? ''}`)), this.state.boxes ? 'Everything that moves is marked.' : 'The boxes are gone.';
+      r = m('(?:show me |give me )?(?:the )?(?:full|whole|big|complete|global) (?:picture|context|overview)(?: (?:of|over|around|for|in) (.{2,60}?))?') ?? m('(?:show me |tell me )?everything (?:about|around|over|that is going on (?:in|around)|happening (?:in|around)) (.{2,60}?)(?: on the (?:globe|map))?');
+      if (r && (on || /globe|map/i.test(s))) return await this.context(r[1]);
+      if (this.held && on && m('(?:go )?back(?: (?:to (?:how it was|before|what i had)|as it was))?|(?:leave|exit|end|close) (?:the )?(?:full picture|big picture|context|overview)')) return this.backAsItWas();
+      if (this.state.wall && on && m('(?:close|hide|remove)(?: (?:it|them|the (?:cameras|wall|pictures)))?')) return this.wallOff(), 'Closed.';
+      r = m(`${go} (.{3,40}?) (?:over|around|near|above|in|at|for|across) (.{2,120}?)`);
       const l1 = r && this.layer(r[1]!);
       // The weather somewhere is a card, unless it is asked for on the globe.
       if (r && l1 && !(l1 === 'weather' && !/globe/i.test(s)) && !/^(?:the )?(?:globe|world|map|screen|browser)$/i.test(r[2]!)) {
         const where = names(r[2]!.replace(/\s+on the globe$/i, ''));
         // "Show me people in the photo" is about something else.
         if (l1 === 'people' || l1 === 'mine' || !(await Promise.all(where.map((n) => this.place(n)))).some(Boolean)) return undefined;
+        if (l1 === 'cameras') {
+          const said = await this.watchCameras(where);
+          if (this.state.wall) return said;
+        }
         return await this.show([l1], where, on && /^(?:also|add)/i.test(s));
       }
       r = m(`(?:${go}|also show(?: me)?|add|turn on|switch on) (.{3,50}?)`);
@@ -1016,10 +1115,11 @@ do "route": the way by car from places[0] to places[1], with length and time. do
 do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
 do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
 do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
+do "cameras": live pictures of up to six public cameras side by side, in one place or in several at once (${CAMERA_NAMES.join(', ')}). do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
 do "show": layers, with places to show them only there ("flights over Berlin and Tokyo"). add keeps what is on it.
 do "flight": one flight by its number, in what. do "satellite" and "passes": where one is, and when it can be seen from a place. do "sky": the sky over a place. do "outside": whether it is a good time for a run or a walk. do "off": take layers away, or everything without layers.
 The answer has the facts: say the one that matters in a sentence. Layers: ${LAYER_IDS.map((l) => `${l} (${LAYERS[l].label.toLowerCase()})`).join(', ')}.`,
-        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'ask', 'area', 'unmark', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional(), name: z.string().max(40).optional().describe('For area'), km: z.number().min(0.05).max(5000).optional().describe('For area: from the middle to the edge'), colour: z.enum(['plain', 'amber', 'red', 'blue']).optional(), note: z.string().max(200).optional() }).strict(),
+        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'ask', 'area', 'unmark', 'cameras', 'boxes', 'everything', 'before', 'look', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional(), name: z.string().max(40).optional().describe('For area'), km: z.number().min(0.05).max(5000).optional().describe('For area: from the middle to the edge'), colour: z.enum(['plain', 'amber', 'red', 'blue']).optional(), note: z.string().max(200).optional() }).strict(),
         mend: mendGlobe,
         examples: [
           { say: 'where is the Charminar', call: { do: 'find', places: ['Charminar, Hyderabad'] } },
@@ -1047,6 +1147,14 @@ The answer has the facts: say the one that matters in a sentence. Layers: ${LAYE
           if (a.do === 'ask') return ok(await this.ask(a.layers ?? [], p, a.what));
           if (a.do === 'area') return ((s) => (/^I could not|^Say /.test(s) ? notPossible(s) : ok(s)))(await this.addArea({ where: p[0], name: a.name, km: a.km, colour: a.colour, note: a.note }));
           if (a.do === 'unmark') return ok(this.removeArea(a.what ?? a.name));
+          if (a.do === 'cameras') return ok(await this.watchCameras(p));
+          if (a.do === 'boxes') return this.boxes(!/off/i.test(a.what ?? '')), ok(this.state.boxes ? 'Everything that moves is marked.' : 'The boxes are gone.');
+          if (a.do === 'everything') return ok(await this.context(p[0]));
+          if (a.do === 'before') return ok(this.backAsItWas());
+          if (a.do === 'look') {
+            const how = (['real', 'holo', 'thermal', 'night', 'crt'] as const).find((x) => new RegExp(x === 'holo' ? 'holo' : x, 'i').test(a.what ?? ''));
+            return how ? (this.d.earth(how), ok(`The globe looks ${how} now.`)) : notPossible('Say which look, in what: real, holo, thermal, night or crt.');
+          }
           if (a.do === 'street') return ok(await this.street(p[0]));
           if (a.do === 'near') return a.what ? ok(await this.nearby(a.what, p[0])) : notPossible('Say what to look for, in what.');
           if (a.do === 'route' || a.do === 'distance') return p[0] ? ok(p[1] ? await this.way(p[0], p[1], a.do === 'route') : await this.way('home', p[0], a.do === 'route')) : notPossible('Say from where to where, in places.');

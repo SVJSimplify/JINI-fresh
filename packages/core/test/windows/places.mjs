@@ -35,4 +35,18 @@ for (const [q, lat, lon] of [['Charminar', 17.3616, 78.4747], ['Hitech City, Hyd
 const air = (await (await fetch('https://api.adsb.lol/v2/lat/51.47/lon/-0.45/dist/60', { headers: { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)' } })).json()).ac.filter((x) => /^[A-Z]{3}\d/.test(x.flight ?? '')).slice(0, 40).map((x) => ({ call: x.flight.trim(), lat: x.lat, lon: x.lon }));
 const r = (await Promise.all(air.slice(0, 12).map((x) => routeOf(get, x.call)))).filter((x) => x?.from && x.to);
 ck('where planes come from and go to', r.length > 4, `${r.length} of 12: ${r.slice(0, 6).map((x) => `${x.call} (${x.airline}) ${x.from.code} to ${x.to.code}`).join('; ')}`);
+// The ground from above, the clouds, and every list of cameras with one picture of it.
+const jpg = (b) => b && Buffer.from(b, 'base64');
+const e = jpg(await g.photoTile(11, 1470, 923).catch((x) => (console.log(x.message), '')));
+ck('Hyderabad from above', e?.length > 3000 && e[0] === 0xff && e[1] === 0xd8, `${e?.length} bytes`);
+const cl = jpg(await g.cloudTile(3, 5, 3).catch((x) => (console.log(x.message), '')));
+ck('the clouds of yesterday', cl?.length > 3000 && cl[0] === 0xff && cl[1] === 0xd8, `${cl?.length} bytes`);
+import { CAMERA_CITIES } from '../../dist/globe-cameras.js';
+for (const c of CAMERA_CITIES) {
+  const all = await c.get(get).catch((x) => (console.log(c.near.name, x.message), []));
+  const good = all.filter((m) => c.host.test(m.picture));
+  let size = 0;
+  for (const m of good.slice(0, 3)) if (!size) size = await g.picture(m.picture).then((p) => p.length, (x) => (console.log(c.near.name, m.picture, x.message), 0));
+  ck(`cameras of ${c.near.name}`, good.length > 0 && size > 1500, `${good.length} of ${all.length}, one picture ${Math.round(size / 1370)} kB, ${good[0]?.name}`);
+}
 process.exit(bad ? 1 : 0);
