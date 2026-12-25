@@ -118,10 +118,17 @@ export function sayWeather(w: Weather): string {
 const plainText = (html: string): string => html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
 
 /** Free pictures from Wikimedia Commons, with who made them. */
-export async function picturesOf(what: string, f: Fetch, signal?: AbortSignal): Promise<Picture[]> {
-  const q = (await json(f, `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=16&gsrsearch=${encodeURIComponent(`${what} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata|mime&iiextmetadatafilter=Artist|LicenseShortName&iiurlwidth=1280`, signal)).query as
-    | { pages?: Record<string, { title: string; index?: number; imageinfo?: { thumburl?: string; descriptionurl?: string; mime?: string; extmetadata?: Record<string, { value?: string }> }[] }> }
-    | undefined;
+export async function picturesOf(what: string, f: Fetch, signal?: AbortSignal, wait = 600): Promise<Picture[]> {
+  const url = `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=16&gsrsearch=${encodeURIComponent(`${what} filetype:bitmap`)}&prop=imageinfo&iiprop=url|extmetadata|mime&iiextmetadatafilter=Artist|LicenseShortName&iiurlwidth=1280`;
+  type Answer = { error?: { code?: string; info?: string }; query?: { pages?: Record<string, { title: string; index?: number; imageinfo?: { thumburl?: string; descriptionurl?: string; mime?: string; extmetadata?: Record<string, { value?: string }> }[] }> } };
+  let a = (await json(f, url, signal)) as Answer;
+  // Its search is too busy for a moment now and then, and says so in a good answer.
+  for (let i = 0; i < 3 && a.error; i++) {
+    await new Promise((r) => setTimeout(r, wait * (i + 1)));
+    a = (await json(f, url, signal)) as Answer;
+  }
+  if (a.error) throw new Error(`Wikimedia Commons did not answer: ${a.error.info ?? a.error.code}`);
+  const q = a.query;
   return Object.values(q?.pages ?? {})
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
     .flatMap((p) => {

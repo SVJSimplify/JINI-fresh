@@ -55,6 +55,14 @@ describe('where it comes from', () => {
   });
 });
 
+it('asks again when the picture service is busy, and does not call that "nothing found"', async () => {
+  let n = 0;
+  const busy = (until: number) => async (u: string) => (++n < until ? { ok: true, status: 200, text: async () => '{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}' } : fetchIt(u));
+  expect(await picturesOf('red panda', busy(3), undefined, 1)).toHaveLength(2);
+  n = 0;
+  await expect(picturesOf('red panda', busy(99), undefined, 1)).rejects.toThrow('too busy');
+});
+
 describe('cards', () => {
   let c: Cards;
   let seen: Card[][];
