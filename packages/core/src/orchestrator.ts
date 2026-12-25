@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { Action, Automation, AutomationAction, Employee, Goal, JiniEvent, PlanStep, RiskLevel } from './contracts.js';
@@ -51,7 +52,9 @@ import { RunLog, type Run } from './runs.js';
 import { partsOf, describeJobs, Jobs, type Job } from './jobs.js';
 import { ModelGate } from './gate.js';
 import { newsOf, newsPage, noteVersion, type News } from './news.js';
-import { Cards } from './cards.js';
+import { Cards, sayWeather, sky, weatherAt } from './cards.js';
+import { Globe } from './globe.js';
+import { Ships } from './globe-ships.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
 import { goesOn, isQuestion, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
 import { jobTool, namesFolder, NEEDS_SCREEN, ON_SCREEN, Turnstile, Worksite, workersOf } from './background.js';
@@ -271,6 +274,9 @@ export class Jini extends EventEmitter {
   readonly trust: Trust;
   readonly workshop: Workshop;
   readonly sculptor: Sculptor;
+  /** The world, live, and what Jini does with it for the user. */
+  readonly globe: Globe;
+  private readonly ships = new Ships(() => this.store.getSetting<string>('globe.aisKey'));
   /** What the user has up to look at. */
   readonly cards: Cards;
   readonly shopTalk: ShopTalk;
@@ -623,6 +629,31 @@ export class Jini extends EventEmitter {
       ...(this.own.which() ? { browser: { pages: () => this.own.pages(), open: (k: string, url: string) => this.own.open(k, url), hold: (k: string, on: boolean) => this.own.hold(k, on) } } : {})
     });
     this.tools.registerAll(this.cards.tools());
+    this.globe = new Globe({
+      get: this.webFetch,
+      kept: { get: (k) => this.store.getSetting(k), set: (k, v) => this.store.setSetting(k, v) },
+      isOpen: () => this.windowsOpen() > 0,
+      changed: (state, go) => {
+        this.emitEvent({ type: 'globe.changed', state });
+        if (go) this.toPlace('globe');
+      },
+      peek: () => this.cards.world(),
+      tell: (text) => {
+        const id = randomUUID();
+        this.emitEvent({ type: 'reminder', id, text });
+        this.emitEvent({ type: 'message', goalId: id, text });
+      },
+      sky,
+      weather: async (p) => {
+        const w = await weatherAt(p, this.webFetch);
+        return w && { say: sayWeather(w), hours: w.hours, now: w.now };
+      },
+      reminders: () => this.sayReminders(),
+      done: (since) => this.jobs.list(undefined, 40).filter((j) => j.updatedAt > since && j.state === 'done').map((j) => j.goal.slice(0, 100)),
+      ships: (a) => (this.store.getSetting('globe.aisKey') ? this.ships.around(a) : undefined)
+    });
+    this.tools.registerAll(this.globe.tools());
+    this.globe.run();
     this.tools.register(this.setup.tool());
     this.tools.register(this.connector.tool());
     this.live = new Live({
@@ -1050,6 +1081,8 @@ export class Jini extends EventEmitter {
     this.speech.close();
     this.wake.rest();
     this.own.close();
+    this.globe.stop();
+    this.ships.stop();
     this.freefall.stop();
     if (this.memoryTimer) clearInterval(this.memoryTimer);
     clearInterval(this.worldTimer);
@@ -1092,6 +1125,8 @@ export class Jini extends EventEmitter {
       const place = wantsPlace(clean);
       if (place && this.toPlace(place.id)) return this.say(session(), clean, SAY_PLACE[place.id] ?? `${place.label} is open.`);
       // "Pull up the weather", and "bigger", "next" or "close it" for what is up already.
+      const world = await this.globe.quick(clean);
+      if (world) return this.say(session(), clean, world);
       const shown = await this.cards.quick(clean, AbortSignal.timeout(9000));
       if (shown) return this.say(session(), clean, shown);
     }
@@ -1347,7 +1382,7 @@ export class Jini extends EventEmitter {
     ];
     const grouped = new Set(ABILITIES.flatMap((a) => a.tools));
     const others = this.tools.catalog().map((t) => t.name).filter((n) => allow(n) && !grouped.has(n));
-    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}${has('card') ? this.cards.page() : ''}`;
+    return `\n\nCurrent state (live):\n${lines.join('\n')}${this.webWays()}\n\nWhat you can do (true right now):\n${abilityPage(has)}\nAlso: ${others.join(', ')}${has('jini_screen') ? placesPage() + newsPage(newsOf(this.store)) : ''}${has('card') ? this.cards.page() : ''}${has('globe') ? this.globe.page() : ''}`;
   }
 
   /** Re-read tools from connected MCP servers so the model can call them. */

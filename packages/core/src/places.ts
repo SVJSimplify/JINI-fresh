@@ -19,6 +19,7 @@ export interface Place {
 export const PLACES: Place[] = [
   { id: 'home', label: 'Chat', about: 'the conversation, and missions: when several agents work on one goal, they are all shown there live', names: /^(chat|home|main|mission)( ?view)?$/, shared: /^(start|conversation)$/ },
   { id: 'workshop', label: 'Workshop', about: '3D models built from parts. The user turns them and pulls them apart by mouse or, with "Use your hands", through the webcam, points at a part and says "make this red" or "what is this". Real or hologram. build_3d makes a new one, show_3d and change_3d work on it', names: /^((3 ?d|hologram|holo|model) ?)?work ?shop$|^(3 ?d|hologram|holo)( (app|lab|room|studio|view|models?|section|thing|area))?$/ },
+  { id: 'globe', label: 'Globe', about: 'the world as a live hologram: flights, satellites, earthquakes, storms, rain, air, launches, ships, cameras, radio, news, the user\'s people and trips, and the night sky. The globe tool puts things on it, and the user can point at one and ask what it is', names: /^(globe|earth|world( map)?|planet|(hologram|live|3 ?d) (globe|earth|world))$/ },
   { id: 'terminal', label: 'Terminal', about: 'real terminals shared by both (terminal types in them). Claude Code, Codex and other agents at work are shown there live', names: /^(shared|live) terminals?$/, shared: /^terminals?$/ },
   { id: 'agents', label: 'Agents', about: 'Claude Code, Codex and the like, the user\'s own agents, who works on what, and giving them work', names: /^(agents?|sub ?agents?)$/ },
   { id: 'memory', label: 'Memory', about: 'what Jini has remembered about the user, to read, correct or delete', names: /^memor(y|ies)$/ },
@@ -37,7 +38,7 @@ export const PLACES: Place[] = [
 ];
 
 /** Said when one is opened at once. */
-export const SAY_PLACE: Record<string, string> = { home: 'Here we are.', workshop: 'Here is the workshop.', terminal: 'Here is the terminal.', agents: 'Here are your agents.', memory: 'Here is what I remember.', settings: 'Here are the settings.', visual: 'Here is the plan map.', yours: 'Here you can make it yours.' };
+export const SAY_PLACE: Record<string, string> = { home: 'Here we are.', workshop: 'Here is the workshop.', globe: 'Here is the world.', terminal: 'Here is the terminal.', agents: 'Here are your agents.', memory: 'Here is what I remember.', settings: 'Here are the settings.', visual: 'Here is the plan map.', yours: 'Here you can make it yours.' };
 
 const OURS = /\b(your|yours|jini'?s?|genie'?s?|jarvis'?s?|own|screen|page|tab|section)\b/i;
 const tidyName = (s: string) =>
@@ -79,7 +80,7 @@ export function wantsPlace(said: string): Place | undefined {
   if (!what) return undefined;
   const p = placeOf(what);
   // "Open the phone" or "show me the history" alone could be about anything.
-  return p && (['workshop', 'agents', 'memory', 'visual', 'yours'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
+  return p && (['workshop', 'globe', 'agents', 'memory', 'visual', 'yours'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
 }
 
 export const placesPage = (): string =>

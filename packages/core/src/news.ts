@@ -13,7 +13,10 @@ export const NEWS: string[] = [
   'Name a folder once, and coding agents work in it without asking each time.',
   'Say "open the workshop" or "pull the terminal up", and Jini opens its own screen.',
   'Say "pull up the weather", "pull up my reminders", a file, pictures or a web search, and it comes up as a card. Then say "bigger", "next" or "close it", or use the mouse.',
-  'Jini looks things up in a browser of its own, inside its window, and leaves yours alone. Watch it live on a card, press Take over to use the page yourself, and say "carry on" to give it back.'
+  'Jini looks things up in a browser of its own, inside its window, and leaves yours alone. Watch it live on a card, press Take over to use the page yourself, and say "carry on" to give it back.',
+  'The Globe: say "show me flights over Berlin, Hyderabad and Tokyo", "earthquakes", "where is the ISS" or "show me the sky". Point at something and ask "what is this".',
+  'Say "brief me", tell Jini your trips and where your people live, or "tell me when the ISS is over my city", and it keeps an eye on it.',
+  'Hands: they no longer mix each other up when they cross, your arms are seen too, and under "Choose more movements" there are eight more to switch on.'
 ];
 
 interface Seen {

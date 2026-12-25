@@ -37,6 +37,8 @@ type Body =
   | { kind: 'note'; text: string }
   /** These two are always as things are right now, so the window fills them itself. */
   | { kind: 'reminders' }
+  /** The globe, small, to go with what is being said. */
+  | { kind: 'globe' }
   /** A page in Jini's own browser, live. The window asks for its pictures. */
   | { kind: 'browser'; page: string; url: string; held: boolean }
   | { kind: 'agents' };
@@ -279,6 +281,16 @@ export class Cards {
     this.up = this.up.map((c) => (c.id === id ? ({ ...c, ...p, at: this.clock() } as Card) : c));
     this.d.changed(this.up);
     return this.up.find((c) => c.id === id);
+  }
+
+  /** The globe comes up beside the genie, and goes again by itself when nobody has touched it. */
+  world(forMs = 75_000): void {
+    const c = this.put('The world', { kind: 'globe' }, undefined, false);
+    const t = setTimeout(() => {
+      const now = this.up.find((x) => x.id === c.id);
+      if (now && now.at === c.at && !now.big) (this.drop(c.id), this.d.changed(this.up));
+    }, forMs);
+    t.unref?.();
   }
 
   // ---- pages in Jini's own browser

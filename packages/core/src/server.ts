@@ -1,4 +1,5 @@
 import type { CardAct } from './cards.js';
+import { LAYERS, type LayerId } from './globe-layers.js';
 import type { Hand } from './own-browser.js';
 import { Sentences } from './speech/talk.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -77,6 +78,11 @@ function cpuTimes(): { idle: number; total: number } {
   return { idle, total };
 }
 
+const layerId = (v: unknown): LayerId => {
+  if (typeof v !== 'string' || !(v in LAYERS)) throw new Error('There is no such layer');
+  return v as LayerId;
+};
+
 export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise<RunningServer> {
   // SECURITY: loopback-only bind; every connection must present the random pairing token before any method runs.
   const host = opts.host ?? '127.0.0.1';
@@ -111,7 +117,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     if (e.type === 'permission.decided') pending.delete(e.request.id);
     broadcast({ event: e });
     // What stands in a terminal of the PC stays on the PC.
-    if (!e.type.startsWith('shell') && e.type !== 'cards.changed') pairing?.broadcast({ event: e });
+    if (!e.type.startsWith('shell') && e.type !== 'cards.changed' && e.type !== 'globe.changed') pairing?.broadcast({ event: e });
   });
 
   const bridgePort = (): number => {
@@ -545,6 +551,19 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
       return jini.own.hand(need(p.key, 'key'), p.hand as Hand).then(() => true);
     },
     'page.live': (p) => jini.cards.live(jini.currentSession().id, need(p.url, 'url')),
+    // The globe. A layer is fetched only when the window asks for it.
+    'globe.state': () => ({ state: jini.globe.state, home: jini.globe.home(), layers: Object.entries(LAYERS).map(([id, l]) => ({ id, label: l.label, keep: l.keep })), ships: maskKey(jini.store.getSetting<string>('globe.aisKey') ?? '') }),
+    'globe.data': (p) => jini.globe.data(layerId(p.layer), typeof p.most === 'number' ? p.most : undefined),
+    'globe.toggle': (p) => (jini.globe.toggle(layerId(p.layer), p.on === true), true),
+    'globe.do': async (p) => {
+      if (p.what === 'clear') jini.globe.clear();
+      else if (p.what === 'sky') return jini.globe.skyOver(typeof p.name === 'string' ? p.name : undefined);
+      else if (p.what === 'home') return jini.globe.setHome(need(p.name, 'name'));
+      return true;
+    },
+    'globe.point': (p, from) => (from === 'phone' ? false : (jini.globe.look(p as unknown as Parameters<typeof jini.globe.look>[0]), true)),
+    'globe.shipKey': (p) => (jini.store.setSetting('globe.aisKey', String(p.key ?? '').trim().slice(0, 80)), true),
+    'globe.picture': (p) => jini.globe.picture(need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),
     'link.open': (p) => jini.openLink(need(p.url, 'url'))
   };
