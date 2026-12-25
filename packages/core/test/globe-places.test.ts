@@ -5,6 +5,7 @@ import { Globe, mendGlobe, type GlobeState } from '../src/globe.js';
 type P = Record<string, unknown>;
 const f = (lat: number, lon: number, properties: P) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties });
 const ALL = {
+  'hyderabad railway station': [f(25.38, 68.37, { name: 'Hyderabad Railway Station', osm_key: 'landuse', osm_value: 'industrial', type: 'other', state: 'Sindh', country: 'Pakistan' })],
   'charminar hyderabad old city': [f(17.9047, 77.5307, { name: 'Hyderabad Road', osm_key: 'highway', osm_value: 'residential', type: 'street', district: 'Old City', city: 'Bidar', state: 'Karnataka', country: 'India' })],
   'golkonda grand bazaar': [f(17.4, 78.4, { name: 'Grand Bazaar', osm_key: 'shop', osm_value: 'mall', type: 'house', district: 'Golkonda', city: 'Hyderabad', country: 'India' })],
   charminar: [f(17.36158, 78.47466, { name: 'Charminar', osm_key: 'historic', osm_value: 'monument', type: 'house', district: 'Ghansi Bazaar', city: 'Hyderabad', state: 'Telangana', country: 'India', extent: [78.4745, 17.3617, 78.4748, 17.3614] }), f(25.6, 85.1, { name: 'Charminar Restaurant', osm_key: 'amenity', osm_value: 'restaurant', type: 'house', city: 'Patna', country: 'India' })],
@@ -24,7 +25,8 @@ const get = async (url: string) => {
   if (u.hostname === 'photon.komoot.io') {
     if (deaf) return { ok: false, status: 503, text: async () => '' };
     const q = fold(u.searchParams.get('q') ?? '');
-    if (u.pathname === '/reverse') body = { features: u.searchParams.get('osm_tag') ? [f(17.365, 78.475, { name: 'Nimrah Cafe', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.362, 78.4749, { name: 'Shadab', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.3, 78.3, { osm_key: 'amenity', osm_value: 'cafe', type: 'house' }), f(18.9, 78.3, { name: 'Far off', osm_key: 'amenity', osm_value: 'cafe', type: 'house' })] : ALL.charminar!.slice(0, 1) };
+    if (u.pathname === '/api/' && u.searchParams.get('osm_tag') === 'railway:station') body = { features: q === 'hyderabad' ? [f(17.43, 78.5, { name: 'Secunderabad Junction', osm_key: 'railway', osm_value: 'station', type: 'house', city: 'Hyderabad', country: 'India' }), f(17.392, 78.467, { name: 'Hyderabad Deccan', osm_key: 'railway', osm_value: 'station', type: 'house', city: 'Hyderabad', country: 'India' })] : [] };
+    else if (u.pathname === '/reverse') body = { features: u.searchParams.get('osm_tag') ? [f(17.365, 78.475, { name: 'Nimrah Cafe', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.362, 78.4749, { name: 'Shadab', osm_key: 'amenity', osm_value: 'cafe', type: 'house', city: 'Hyderabad' }), f(17.3, 78.3, { osm_key: 'amenity', osm_value: 'cafe', type: 'house' }), f(18.9, 78.3, { name: 'Far off', osm_key: 'amenity', osm_value: 'cafe', type: 'house' })] : ALL.charminar!.slice(0, 1) };
     else body = { features: Object.entries(ALL).find(([k]) => q.replace(/^the /, '').startsWith(fold(k).replace(/^the /, '')))?.[1] ?? [] };
   } else if (u.hostname === 'geocoding-api.open-meteo.com') body = u.searchParams.get('name') === 'Solapur' ? { results: [{ name: 'Solapur', latitude: 17.67, longitude: 75.9, country: 'India', admin1: 'Maharashtra', timezone: 'Asia/Kolkata' }] } : {};
   else if (u.hostname === 'router.project-osrm.org') body = { routes: [{ duration: 1500, distance: 12_400, geometry: { coordinates: [[78.47, 17.36], [78.45, 17.38], [78.43, 17.41]] } }] };
@@ -49,6 +51,12 @@ describe('finding a place', () => {
     asked = [];
     expect(await findPlace(get, 'golkonda grand bazaar')).toMatchObject({ name: 'Grand Bazaar' });
     expect(asked).toHaveLength(1);
+  });
+  it('the station of a town, by whatever name', async () => {
+    const by = { lat: 17.385, lon: 78.4867 };
+    expect(await findPlace(get, 'Hyderabad railway station', by)).toMatchObject({ name: 'Hyderabad Deccan', what: 'station', sure: true });
+    expect(await findPlace(get, 'the railway station in Hyderabad', by)).toMatchObject({ name: 'Hyderabad Deccan' });
+    expect(await findPlace(get, 'Hyderabad railway station', { lat: 25.4, lon: 68.3 })).toMatchObject({ lat: 25.38 });
   });
   it('the exact name before a closer one that is only similar', async () => {
     expect(await findPlace(get, 'Hue', { lat: 30.2, lon: -97.7 })).toMatchObject({ name: 'Huế', country: 'Vietnam' });
@@ -127,6 +135,7 @@ describe('the globe and places', () => {
     expect(await g.quick('route from Charminar to Hyderabad')).toContain('12 kilometres by car');
     g.look({ on: true, middle: { lat: 17.4, lon: 78.5, km: 30 } });
     expect(await g.quick('show me Charminar')).toContain('Charminar');
+    expect(await g.quick('17.3616, 78.4747')).toContain('Charminar');
     expect(await g.quick('take me to Paris, France')).toContain('Paris');
     expect(await g.quick('find coffee shops near Charminar')).toMatch(/^2 near Charminar: Shadab, \d+ metres; Nimrah Cafe, \d+ metres\.$/);
     for (const s of ['show me the calendar', 'show me my files', 'find that email', 'show me how it works', 'go to sleep']) expect([s, await g.quick(s)]).toEqual([s, undefined]);

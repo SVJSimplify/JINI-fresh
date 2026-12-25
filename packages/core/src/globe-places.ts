@@ -136,6 +136,21 @@ export function degrees(s: string): { lat: number; lon: number } | undefined {
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : undefined;
 }
 
+/** Only what a town has one or a few of. "Hyde Park" is a name, and no park of Hyde. */
+const kindOfPlace = (q: string) => KINDS.find(([r, tag]) => /^(?:railway|aeroway):/.test(tag) && r.test(fold(q)));
+/** "Hyderabad railway station" is no name: it is the station of Hyderabad, whatever it is called, and not one in Pakistan that is. */
+async function oneOf(get: Get, q: string, by?: { lat: number; lon: number }): Promise<Hit | undefined> {
+  const kind = kindOfPlace(q);
+  const word = kind && `(?:international |domestic |main )?(?:${kind[0].source})`;
+  const town = kind && bare(q.replace(/,/g, ' ')).replace(new RegExp(`^${word} | ${word}$`), '').trim();
+  if (!kind || !town || town === bare(q)) return undefined;
+  const all = await ask(get, 'api/', { q: town, limit: 8, lang: 'en', osm_tag: kind[1], ...(by ? { lat: by.lat.toFixed(3), lon: by.lon.toFixed(3) } : {}) });
+  const its = all.filter((f) => ` ${bare(labelOf(f.properties))} `.includes(` ${town} `));
+  const f = its.find((x) => bare(x.properties.name).startsWith(town)) ?? its[0];
+  const h = hitOf(f, q, its);
+  return h && { ...h, sure: true };
+}
+
 /** `by`: where one is looking. It decides which one of several is meant, never what counts as a hit. */
 export async function findPlace(get: Get, said: string, by?: { lat: number; lon: number }): Promise<Hit | undefined> {
   const at = degrees(said);
@@ -148,8 +163,11 @@ export async function findPlace(get: Get, said: string, by?: { lat: number; lon:
   if (by) {
     const here = await ask(get, 'api/', { ...base, lat: by.lat.toFixed(3), lon: by.lon.toFixed(3) }).catch(() => []);
     const f = q.includes(',') ? inside(here, q) : lead(here, whole);
-    if (f) return hitOf(f, q, here);
+    const h = hitOf(f, q, here);
+    if (h && (h.small || !kindOfPlace(q) || (h.sure && apart(by, h) < 300))) return h;
   }
+  const own = await oneOf(get, q, by).catch(() => undefined);
+  if (own) return own;
   const all = await ask(get, 'api/', base);
   const head = bare(q.split(',')[0]);
   const f = inside(all, q) ?? lead(all, head, true);

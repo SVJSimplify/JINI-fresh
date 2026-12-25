@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
-import { around, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
+import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
 import { passes, satOf, sunHeight, under, type Orbit, type Pass } from './globe-sky.js';
 import { BYE, HEY } from './places.js';
 import { defineTool, notPossible, ok, type ToolDef } from './tools/types.js';
@@ -737,7 +737,10 @@ export class Globe {
       // "On the map" and "pinpoint" leave no doubt, wherever the user is.
       r = m('(?:show me|show|find|where is|where\'s|put|mark|point out|locate|look up) (.{2,80}?) on (?:the|your) (?:globe|map|world map)') ?? m('(?:pinpoint|locate) (.{2,80}?)');
       if (r) {
-        const got = await this.find(names(r[1]!).length > 1 && !(await this.place(r[1]!).catch(() => undefined))?.sure ? names(r[1]!) : [r[1]!]);
+        const asked = names(r[1]!);
+        // A name it is not sure of is for the model, which knows how it is spelled and where it is.
+        if (asked.length === 1 && (await this.place(r[1]!).catch(() => undefined))?.sure === false) return undefined;
+        const got = await this.find(asked.length > 1 && !(await this.place(r[1]!).catch(() => undefined))?.sure ? names(r[1]!) : [r[1]!]);
         if (got.hits.length) return `${got.hits.map((h) => this.saidOf(h)).join('; ')}.${got.lost.length ? ` I could not find ${list(got.lost)}.` : ''}`;
       }
       r = m('(?:how far is|what is the distance|what\'s the distance|distance|how far)(?: it)? (?:from |between )?(.{2,60}?) (?:from|to|and) (.{2,60}?)');
@@ -763,6 +766,10 @@ export class Globe {
       if (m('(?:show (?:me )?)?the whole (?:world|globe|earth)')) return this.set({ focus: { lat: mid.lat, lon: mid.lon, km: 14000 }, follow: undefined, sky: undefined }, false), 'The whole world.';
       r = m('(?:go|fly|take me|zoom(?: in)?|move|spin|turn|jump) (?:over )?(?:to|on|into) (.{2,80}?)(?: on the (?:globe|map))?');
       if (r && !/^(?:the )?(?:chat|settings|terminal|workshop|agents|memory|home|start|main chat|next.*|sleep|bed)$/i.test(r[1]!)) return await this.flyTo(r[1]!);
+      if (degrees(s)) {
+        const h = await this.place(s);
+        if (h) return this.pin([h]), `${this.saidOf(h)}.`;
+      }
       // "Show me Charminar", while the globe is in front of the user. Not everything one can be shown is a place.
       r = m('(?:show me|show|find|find me|where is|where\'s|locate|point (?:me )?to|let me see) (.{3,80}?)');
       if (r && !/\b(?:my|our|your|his|her|their|this|that|it|you|me|all|everything|files?|pictures?|photos?|videos?|songs?|emails?|messages?|news|weather|calendar|reminders?|tasks?|chats?|card|agents?|how|what|why|when|who)\b/i.test(r[1]!)) {
