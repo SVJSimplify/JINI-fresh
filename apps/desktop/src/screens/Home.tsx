@@ -29,7 +29,8 @@ import { Mission } from "../hud/Mission";
 import { putAway, useMission } from "../hud/watching";
 import { AtWork } from "./Terminal";
 import * as voice from "../voice";
-import { t, useLook } from "../look";
+import { t, useLight, useLook } from "../look";
+import { Scene } from "../scenes/Scene";
 
 interface SlashCommand {
   name: string;
@@ -105,10 +106,14 @@ export function Home({ queue, drop }: { queue: PermissionRequest[]; drop: (id: s
   }, [asks]);
   const asked = queue.length > 0 || jobs.some((j) => j.state === "waiting" && (j.asks || j.draft));
   const box = useTyping(current, hud && !talking);
-  const boxed = useLook().home === "box";
+  const look = useLook();
+  const boxed = look.home === "box";
+  // The roads are dark, so they would swallow dark words.
+  const scene = !useLight() && (look.scene !== "none" || look.snow);
   const quiet = hud && !mission && !boxed && !talking && !box.open && !asked && !v.error;
   return (
-    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${mission ? " home-mission" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}`}>
+    <div className={`home${empty ? " home-empty" : ""}${hud ? " home-hud" : ""}${mission ? " home-mission" : ""}${hud && boxed && !talking ? " home-box" : ""}${side ? " home-side" : ""}${scene ? " home-scene" : ""}`}>
+      {scene && <Scene dim={!hud && !empty} />}
       <header className={`chat-bar${empty ? "" : " chat-bar-on"}`}>
         {session && (!empty || session.kind === "channel") && (
           <>

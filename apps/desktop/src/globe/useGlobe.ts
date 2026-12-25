@@ -5,6 +5,25 @@ import { blend, paint, useLight, useLook } from "../look";
 import { LEVELS, type Level } from "./levels";
 import type { GlobeStage, Layer, Mark, View } from "./stage";
 
+export interface StreetPhoto {
+  id: string;
+  from: string;
+  lat: number;
+  lon: number;
+  way?: number;
+  round: boolean;
+  taken?: number;
+  by?: string;
+  licence: string;
+  link: string;
+}
+export interface Street {
+  name: string;
+  at: { lat: number; lon: number };
+  photo?: StreetPhoto;
+  /** Google's own page for the same spot. */
+  google: string;
+}
 interface State {
   layers: string[];
   places: { name: string; lat: number; lon: number }[];
@@ -12,6 +31,7 @@ interface State {
   way?: { path: [number, number][]; car: boolean };
   focus?: View;
   follow?: string;
+  street?: Street;
   line?: [number, number][];
   sky?: { name: string; lat: number; lon: number };
   n: number;
@@ -169,7 +189,8 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
     const timers = new Set<number>();
     const say = (id: string, p: Doing) => live && setDoing((d) => ({ ...d, [id]: { ...d[id], ...p } }));
     const get = async (id: string) => {
-      const keep = (keeps.find((l) => l.id === id)?.keep ?? 60) * (chosen === "low" ? 2 : chosen === "medium" ? 1.2 : 1);
+      // Planes are asked for every few seconds on any PC: that is a small answer, and what makes them live.
+      const keep = (keeps.find((l) => l.id === id)?.keep ?? 60) * (id === "flights" ? 1 : chosen === "low" ? 2 : chosen === "medium" ? 1.2 : 1);
       if (!document.hidden) {
         say(id, { loading: true });
         try {
@@ -181,7 +202,7 @@ export function useGlobe(canvas: RefObject<HTMLCanvasElement | null>, over: RefO
           say(id, { loading: false, wrong: plain(e) });
         }
       }
-      if (live) timers.add(window.setTimeout(() => void get(id), Math.max(9, Math.min(keep, 3600)) * 1000 + 300));
+      if (live) timers.add(window.setTimeout(() => void get(id), Math.max(4, Math.min(keep, 3600)) * 1000 + 300));
     };
     for (const id of ids) void get(id);
     return () => {

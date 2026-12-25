@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
-import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, routesOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
 import { passes, satOf, sunHeight, under, type Orbit, type Pass } from './globe-sky.js';
 import { BYE, HEY } from './places.js';
@@ -21,6 +22,8 @@ export interface GlobeState {
   pins: Mark[];
   /** A way between two of them: along the streets, or straight over the round with only two points. */
   way?: { path: [number, number][]; car: boolean };
+  /** A photo taken on the street, in front of everything. `at`: where was asked, also when there is none. */
+  street?: { name: string; at: { lat: number; lon: number }; photo?: Photo; google: string };
   /** One thing the view stays with. */
   follow?: string;
   /** Turned inside out: the sky over a place. */
@@ -93,7 +96,7 @@ export function mendGlobe(raw: unknown): unknown {
   const text = (v: unknown): string[] => (typeof v === 'string' && v.trim() ? [v.trim()] : Array.isArray(v) ? v.flatMap(text) : v && typeof v === 'object' && typeof (v as { name?: unknown }).name === 'string' ? [(v as { name: string }).name] : []);
   const at = [...text(a.places), ...text(from ?? origin), ...text(to ?? destination), ...[place, location, address, name, query, city].flatMap(text)].filter((x, i, l) => l.indexOf(x) === i);
   const doing = String(a.do ?? action ?? '').toLowerCase();
-  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
+  const did = ({ pin: 'find', pinpoint: 'find', locate: 'find', search: 'find', go: 'find', zoom: 'find', fly_to: 'find', goto: 'find', place: 'find', nearby: 'near', directions: 'route', street_view: 'street', streetview: 'street', clear: 'off', hide: 'off' } as Record<string, string>)[doing] ?? (doing || (a.layers || layer ? 'show' : at.length ? 'find' : ''));
   const l = [...text(a.layers), ...text(layer)];
   // "Show Charminar" has no layer: then it is the place itself that is meant.
   const known = Object.fromEntries(['what', 'add'].flatMap((k) => (a[k] === undefined || a[k] === null ? [] : [[k, k === 'what' ? String(a[k]) : a[k] === true || a[k] === 'true']])));
@@ -108,7 +111,10 @@ export class Globe {
   private readonly routes = new Map<string, Promise<Route | undefined>>();
   private timer?: NodeJS.Timeout;
 
-  constructor(private readonly d: GlobeDeps) {}
+  private readonly photos: Street;
+  constructor(private readonly d: GlobeDeps) {
+    this.photos = new Street(d.get);
+  }
 
   private now(): number {
     return this.d.now?.() ?? Date.now();
@@ -240,7 +246,7 @@ export class Globe {
     this.d.changed(this.state, go);
   }
   clear(): void {
-    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined }, false);
+    this.set({ layers: [], places: [], pins: [], way: undefined, follow: undefined, sky: undefined, street: undefined }, false);
   }
   stay(id?: string): void {
     this.set({ follow: id }, false);
@@ -260,7 +266,7 @@ export class Globe {
     const key = `${layer} ${layer === 'flights' ? (this.state.follow ?? '') : ''} ${ask.most} ${places.map((p) => `${p.lat.toFixed(1)},${p.lon.toFixed(1)}`).join(' ')} ${LAYERS[layer].needsPlace ? Math.round(km / 60) : ''}`;
     const old = this.had.get(key);
     if (old && this.now() - old.at < LAYERS[layer].keep * 1000) return old.layer;
-    const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships }).then((l) => (layer === 'flights' ? this.withPlane(l) : l));
+    const got = fetchLayer(layer, this.d.get, ask, { sky: this.d.sky, ships: this.d.ships }).then((l) => (layer === 'flights' ? this.withPlane(l).then((x) => this.withTrips(x)) : l));
     this.had.set(key, { at: this.now(), layer: got });
     got.catch(() => this.had.get(key)?.layer === got && this.had.delete(key));
     // What nobody has looked at for a while is let go.
@@ -275,6 +281,48 @@ export class Globe {
     if (!p || this.state.follow !== p.id || l.items.some((m) => m.id === p.id)) return l;
     const at = await planeCalled(this.d.get, p.call).catch(() => undefined);
     return at ? { ...l, items: [...l.items, at], note: undefined } : l;
+  }
+
+  /** Where each plane comes from and goes to. It is asked once for each, for all of them together, and never holds the planes up. */
+  private readonly routed = new Map<string, { at: number; r?: Route }>();
+  private asking?: Promise<void>;
+  private batchRests = 0;
+  private async withTrips(l: Layer): Promise<Layer> {
+    const known = (m: Mark) => this.routed.get(m.call!);
+    // Private planes and helicopters fly no route.
+    const lost = l.items.filter((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !(this.now() - (known(m)?.at ?? 0) < (known(m)?.r ? 6 : 1) * 3600_000)).slice(0, 100);
+    if (lost.length && !this.asking) this.asking = this.learn(lost as (Mark & { call: string })[]).catch(() => undefined).finally(() => (this.asking = undefined));
+    if (this.asking) await Promise.race([this.asking, new Promise((r) => setTimeout(r, 1200).unref?.())]);
+    return {
+      ...l,
+      items: l.items.map((m) => {
+        const r = m.call ? known(m)?.r : undefined;
+        if (!r?.from || !r.to) return m;
+        return { ...m, trip: { from: r.from, to: r.to, airline: r.airline, left: m.fast && m.fast > 200 ? Math.round((apart(m, r.to) / m.fast) * 60 + 12) : undefined } };
+      })
+    };
+  }
+  private async learn(m: (Mark & { call: string })[]): Promise<void> {
+    if (this.now() > this.batchRests) {
+      const got = await routesOf(this.d.get, m).catch(() => undefined);
+      if (got) for (const x of m) this.routed.set(x.call, { at: this.now(), r: got.get(x.call) });
+      else this.batchRests = this.now() + 300_000;
+      if (got) return this.trim();
+    }
+    // One by one from the other service, and only a few at a time.
+    await Promise.all(m.slice(0, 10).map(async (x) => this.routed.set(x.call, { at: this.now(), r: await this.route(x.call).catch(() => undefined) })));
+    this.trim();
+  }
+  private trim(): void {
+    for (const k of this.routed.keys()) if (this.routed.size > 1500) this.routed.delete(k);
+      else break;
+  }
+  /** One plane in full, for its card. */
+  async trip(call: string, at: { lat: number; lon: number; fast?: number }): Promise<Mark['trip']> {
+    const r = await this.route(call).catch(() => undefined);
+    const b = this.routed.get(call)?.r;
+    const [from, to] = b?.from && b.to ? [b.from, b.to] : [r?.from, r?.to];
+    return from && to ? { from, to, airline: r?.airline, left: at.fast && at.fast > 200 ? Math.round((apart(at, to) / at.fast) * 60 + 12) : undefined } : undefined;
   }
 
   private persons(): Mark[] {
@@ -409,6 +457,33 @@ export class Globe {
     this.set({ sky: p, follow: undefined, layers: ['satellites'] });
     const h = sunHeight(p.lat, p.lon, new Date(this.now()));
     return `The sky over ${p.name}. ${h > 0 ? 'The sun is up there now, so the stars are only to be seen here.' : h > -12 ? 'It is getting dark there.' : 'It is night there.'}`;
+  }
+
+  // ---- down on the street
+
+  /** What it looks like there, from somebody who drove past. */
+  async street(where?: string | { lat: number; lon: number }): Promise<string> {
+    const m = this.seen.middle;
+    const asked = typeof where === 'string' ? await this.place(where) : where ? { ...where, name: '' } : this.seen.at && this.seen.at.layer !== 'land' && !this.seen.at.call ? this.seen.at : this.seen.on && m && m.km < 60 ? { ...m, name: '' } : this.state.pins[0];
+    if (!asked) return typeof where === 'string' ? `I could not find ${where} on the map.` : 'Tell me the street or the place, or come closer to one on the globe.';
+    const photo = await this.photos.at(asked);
+    const name = asked.name || (await whatIsAt(this.d.get, photo ?? asked).catch(() => undefined))?.label.split(', ').slice(0, 2).join(', ') || 'here';
+    const street = { name, at: { lat: asked.lat, lon: asked.lon }, photo, google: googleStreet({ ...(photo ?? asked), way: photo?.way }) };
+    this.set({ street, sky: undefined, follow: undefined, focus: { lat: street.at.lat, lon: street.at.lon, km: 1.1 } });
+    return photo ? `The street at ${name}, ${photo.round ? 'all around, drag to look about' : 'as somebody driving past saw it'}${photo.taken ? `, from ${new Date(photo.taken).getFullYear()}` : ''}.` : `Nobody has put a free photo of the street at ${name} online yet. Google may have one: the button opens Google Street View in the browser.`;
+  }
+  async streetStep(by: 1 | -1): Promise<boolean> {
+    const s = this.state.street;
+    const photo = s?.photo && (await this.photos.step(s.photo.id, by));
+    if (!s || !photo) return false;
+    this.set({ street: { ...s, at: { lat: photo.lat, lon: photo.lon }, photo, google: googleStreet(photo) } }, false);
+    return true;
+  }
+  streetOff(): void {
+    if (this.state.street) this.set({ street: undefined }, false);
+  }
+  streetPicture(id: string): Promise<string> {
+    return this.photos.picture(id);
   }
 
   // ---- satellites and flights
@@ -757,6 +832,13 @@ export class Globe {
       if (r) return await this.way(r[1]!, r[2]!, false);
       r = m('(?:show (?:me )?)?(?:the )?(?:route|way|directions?|drive|road) from (.{2,60}?) to (.{2,60}?)') ?? m('how (?:do|can) i (?:get|drive|go) from (.{2,60}?) to (.{2,60}?)');
       if (r) return await this.way(r[1]!, r[2]!);
+      r = m('(?:show me |open |pull up |bring up |go to |let me see )?(?:the )?street ?(?:view|level|photos?)(?: (?:of|at|in|near|for|around) (.{2,80}?))?') ?? m('(?:show me|let me see) (.{2,80}?) (?:from|in) (?:the )?street(?: ?(?:view|level))?') ?? m('what does (.{2,80}?) look like(?: from the street| on the street)');
+      if (r && (r[1] || on)) return await this.street(/^(?:this|that|it|here)$/i.test(r[1] ?? '') ? undefined : r[1]);
+      if (this.state.street && on) {
+        if (m('(?:go |drive |move )?(?:on|forward|ahead|further|next(?: one)?)')) return (await this.streetStep(1)) ? 'Further along.' : 'The drive ends here.';
+        if (m('(?:go |drive |move )?(?:back|backwards?|previous(?: one)?)')) return (await this.streetStep(-1)) ? 'Back a bit.' : 'The drive starts here.';
+        if (m('(?:close|leave|exit)(?: (?:it|that|the street(?: ?view)?|street ?view))?')) return this.streetOff(), 'Back on the map.';
+      }
       if (!on) return undefined;
       r = m('(?:show me|find|find me|are there(?: any)?|where are|any) (?:the |some |nearest |nearby )*(.{3,40}?) (?:near|around|close to|nearby)(?: (.{2,60}?))?');
       if (r && kindWord(r[1]!)) return await this.nearby(r[1]!, r[2]);
@@ -802,7 +884,7 @@ export class Globe {
     const at = this.seen.on && this.seen.at && this.now() < this.seen.until ? this.seen.at : undefined;
     const know = [this.home() ? `Home is ${this.home()!.name}.` : '', this.people().length ? `People on the globe: ${this.people().map((p) => `${p.who} in ${p.name}`).join(', ')}.` : '', this.trips().length ? `Trips: ${this.trips().map((t) => `${t.to.name} on ${t.date}${t.flight ? ` with ${t.flight}` : ''} (id ${t.id})`).join('; ')}.` : '', this.alerts().length ? `Watching for the user: ${this.alerts().map((a) => `${a.name} (id ${a.id})`).join('; ')}.` : ''].filter(Boolean).join(' ');
     if (!this.seen.on) return know ? `\n${know}` : '';
-    return `\nThe user is looking at your globe${s.sky ? `, at the sky over ${s.sky.name}` : ''}. On it: ${s.layers.map((l) => LAYERS[l].label).join(', ') || 'nothing yet'}${s.places.length ? `, over ${list(s.places.map((p) => p.name))}` : ''}.${s.pins.length ? ` Needles in: ${s.pins.slice(0, 8).map((p) => p.name).join(', ')}.` : ''}${!s.sky && this.seen.middle ? ` The middle of the view is ${this.whereabouts(this.seen.middle)}, and it is about ${round(this.seen.middle.km, this.seen.middle.km < 30 ? 1 : 10)} km from top to bottom.` : ''}${at ? ` They point at: ${at.info}` : ''} ${know}`;
+    return `\nThe user is looking at your globe${s.sky ? `, at the sky over ${s.sky.name}` : ''}. On it: ${s.layers.map((l) => LAYERS[l].label).join(', ') || 'nothing yet'}${s.places.length ? `, over ${list(s.places.map((p) => p.name))}` : ''}.${s.street ? ` In front of it: a photo of the street at ${s.street.name}${s.street.photo ? '' : ' (none was found)'}.` : ''}${s.pins.length ? ` Needles in: ${s.pins.slice(0, 8).map((p) => p.name).join(', ')}.` : ''}${!s.sky && this.seen.middle ? ` The middle of the view is ${this.whereabouts(this.seen.middle)}, and it is about ${round(this.seen.middle.km, this.seen.middle.km < 30 ? 1 : 10)} km from top to bottom.` : ''}${at ? ` They point at: ${at.info}` : ''} ${know}`;
   }
 
   // ---- tools
@@ -817,14 +899,16 @@ export class Globe {
 do "find": put a needle in one or more places and go there, close enough to see the streets. Give each as "name, town" when you know the town ("Charminar, Hyderabad"), or as "17.3616, 78.4747". The answer tells which place it is and others by that name: if it is the wrong one, call again with the town or the country.
 do "near": what (cafes, pharmacies, cash machines, petrol stations, hotels, stations ...) around places[0], or around the user's home.
 do "route": the way by car from places[0] to places[1], with length and time. do "distance": the straight line.
+do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
 do "show": layers, with places to show them only there ("flights over Berlin and Tokyo"). add keeps what is on it.
 do "flight": one flight by its number, in what. do "satellite" and "passes": where one is, and when it can be seen from a place. do "sky": the sky over a place. do "outside": whether it is a good time for a run or a walk. do "off": take layers away, or everything without layers.
 The answer has the facts: say the one that matters in a sentence. Layers: ${LAYER_IDS.map((l) => `${l} (${LAYERS[l].label.toLowerCase()})`).join(', ')}.`,
-        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional() }).strict(),
+        args: z.object({ do: z.enum(['find', 'near', 'route', 'distance', 'street', 'show', 'fly', 'flight', 'satellite', 'passes', 'sky', 'outside', 'off']), layers: layers.optional(), places: z.array(PLACE).max(8).optional(), what: z.string().min(2).max(120).optional().describe('For flight: its number. For satellite and passes: its name. For near: what to look for'), add: z.boolean().optional() }).strict(),
         mend: mendGlobe,
         examples: [
           { say: 'where is the Charminar', call: { do: 'find', places: ['Charminar, Hyderabad'] } },
           { say: 'find a pharmacy near Banjara Hills', call: { do: 'near', what: 'pharmacy', places: ['Banjara Hills, Hyderabad'] } },
+          { say: 'show me the street view of Charminar', call: { do: 'street', places: ['Charminar, Hyderabad'] } },
           { say: 'how do I drive from Pune to Goa', call: { do: 'route', places: ['Pune, India', 'Panaji, Goa'] } },
           { say: 'show me the flights over Berlin, Hyderabad and Tokyo', call: { do: 'show', layers: ['flights'], places: ['Berlin', 'Hyderabad', 'Tokyo'] } },
           { say: 'when can I see the space station from Pune', call: { do: 'passes', what: 'ISS', places: ['Pune, India'] } }
@@ -842,6 +926,7 @@ The answer has the facts: say the one that matters in a sentence. Layers: ${LAYE
             if (!hits.length) return notPossible(`Neither map service knows ${list(lost)}. Try the name people there use for it, or add the town and the country.`);
             return ok(`${hits.map((h) => `${h.label}: ${h.what}, at ${h.lat.toFixed(4)}, ${h.lon.toFixed(4)}${h.sure ? '' : '. CAREFUL: its name is not what was asked for, so say what it is'}${h.others?.length ? `. Others found: ${h.others.join('; ')}` : ''}`).join('\n')}${lost.length ? `\nNot found: ${list(lost)}.` : ''}\nThe globe shows ${hits.length === 1 ? 'it' : 'them'} with a needle.`);
           }
+          if (a.do === 'street') return ok(await this.street(p[0]));
           if (a.do === 'near') return a.what ? ok(await this.nearby(a.what, p[0])) : notPossible('Say what to look for, in what.');
           if (a.do === 'route' || a.do === 'distance') return p[0] ? ok(p[1] ? await this.way(p[0], p[1], a.do === 'route') : await this.way('home', p[0], a.do === 'route')) : notPossible('Say from where to where, in places.');
           if (a.do === 'flight') return a.what ? ok((await this.flight(a.what)).say) : notPossible('Say which flight, in what.');

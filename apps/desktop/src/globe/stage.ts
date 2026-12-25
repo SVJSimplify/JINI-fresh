@@ -11,6 +11,12 @@ import { Sky } from "./sky";
 import { Streets, STREETS_KM, type GetTile } from "./streets";
 
 /** One thing on the globe, as the core sends it (globe-layers.ts there). */
+export interface Port {
+  name: string;
+  code: string;
+  lat: number;
+  lon: number;
+}
 export interface Mark {
   id: string;
   layer: string;
@@ -28,6 +34,10 @@ export interface Mark {
   sound?: string;
   link?: string;
   call?: string;
+  /** When it was exactly there, by the clock. */
+  at?: number;
+  /** From where to where a plane flies, and the minutes left. */
+  trip?: { from: Port; to: Port; airline?: string; left?: number };
   path?: [number, number][];
 }
 export interface Layer {
@@ -72,6 +82,12 @@ const mix = (a: Vector3, b: Vector3, t: number): Vector3 => a.clone().lerp(b, t)
 const NOISE = "float grain(){ return (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.; }";
 const FLYING = new Set(["flights", "military", "ships"]);
 const TONES = "vec3 toned(vec3 flame, float t){ return t < .45 ? mix(flame, vec3(.96, .8, .42), max(0., t - .15) / .3) : mix(vec3(.96, .8, .42), vec3(1., .4, .28), min(1., (t - .45) / .45)); }";
+
+/** Some way further along a great circle, and which way it goes there. */
+const onward = (p: V3, d: V3, a: number): [V3, V3] => {
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return [[0, 1, 2].map((k) => p[k]! * c + d[k]! * s) as V3, [0, 1, 2].map((k) => d[k]! * c - p[k]! * s) as V3];
+};
 
 /**
  * The globe itself. Everything is drawn from numbers: no photographs of the earth, one light that is only arithmetic,
@@ -299,6 +315,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
   // ---------------------------------------------------------------- what is on it
 
   put(id: string, data?: Layer): void {
+    if (data && FLYING.has(id)) this.glide(id, data);
     if (data) this.layers.set(id, { data, at: performance.now() });
     else if (!this.layers.delete(id)) return;
     if (id === "satellites") this.sats = (data?.orbits ?? []).flatMap((o) => { try { return [{ id: `o:${String(o.NORAD_CAT_ID)}`, name: String(o.OBJECT_NAME), rec: json2satrec(o as unknown as OMMJsonObject) }]; } catch { return []; } });
@@ -306,6 +323,9 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     this.sky?.fly(this.sats);
     this.satsAt = 0;
     this.fill();
+    // Its card goes on with it: how high, how fast, how long still.
+    const fresh = this.hot && data?.items.find((m) => m.id === this.hot!.id);
+    if (fresh) (this.hot = fresh), this.tells.onPoint(fresh), this.trace();
     // What was pressed on may be gone from it by now.
     if (this.hot && !this.skyAt && this.hot.layer !== "land" && !this.marks.some((x) => x.m.id === this.hot!.id)) (this.pinned = undefined), this.point(undefined);
   }
@@ -358,10 +378,36 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
   private now(): number {
     return (performance.now() - this.t0) / 1000;
   }
+  /**
+   * Where each plane starts from when news of it comes. The news is some seconds old, so it is moved on to now first. And a
+   * plane that is already on the screen does not jump to where it should be: it flies a little faster or slower until it is.
+   */
+  private readonly glides = new Map<string, { p: V3; d: V3; turn: number; at: number }>();
+  private glide(id: string, data: Layer): void {
+    const now = this.now();
+    const shown = new Map(this.marks.filter((x) => x.m.layer === id).map((x) => [x.m.id, x]));
+    for (const m of shown.keys()) this.glides.delete(m);
+    for (const m of data.items) {
+      const turn = this.moves ? (m.fast ?? 0) / 3600 / KM : 0;
+      const old = m.at ? Math.max(0, Math.min(60, (Date.now() - m.at) / 1000)) : 0;
+      let [p, d] = onward(spot(m.lat, m.lon), heading(m.lat, m.lon, m.way ?? 0), turn * old);
+      let speed = turn;
+      const was = shown.get(m.id);
+      if (was && turn) {
+        const [q] = onward(was.p, was.d, was.turn * (now - was.at));
+        const ahead = Math.asin(Math.max(-1, Math.min(1, dot(q, d))));
+        if (Math.abs(ahead) < 5 / KM && Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 6 / KM) {
+          speed = Math.max(turn * 0.2, turn - ahead / 4.5);
+          [p, d] = onward(p, d, ahead);
+        }
+      }
+      this.glides.set(m.id, { p, d, turn: speed, at: now });
+    }
+  }
   /** Sorts everything into what flies and what stands, and hands it to the graphics card in one go. */
   private fill(): void {
     this.marks = [];
-    for (const [, l] of this.layers) for (const m of l.data.items) this.marks.push({ m, p: spot(m.lat, m.lon), d: heading(m.lat, m.lon, m.way ?? 0), turn: ((m.fast ?? 0) / 3600 / KM) * (this.moves ? 1 : 0), at: (l.at - this.t0) / 1000 });
+    for (const [, l] of this.layers) for (const m of l.data.items) this.marks.push(FLYING.has(m.layer) && this.glides.has(m.id) ? { m, ...this.glides.get(m.id)! } : { m, p: spot(m.lat, m.lon), d: heading(m.lat, m.lon, m.way ?? 0), turn: ((m.fast ?? 0) / 3600 / KM) * (this.moves ? 1 : 0), at: (l.at - this.t0) / 1000 });
     const now = Date.now();
     for (const s of this.sats) {
       const [a, b] = [this.under(s, now), this.under(s, now + 1000)];
@@ -417,6 +463,13 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
       if (!m.path || m.path.length < 2) continue;
       if (m.layer === "mine") add(arc(spot(...m.path[0]!), spot(...m.path[1]!), 0.16), () => 0.8, m.tone ?? 0);
       else m.path.slice(1).forEach((q, i) => add(arc(spot(...m.path![i]!), spot(...q), 0, 6), () => 0.15 + (0.6 * i) / m.path!.length, m.tone ?? 0));
+    }
+    // From where, to where: what is behind it fainter than what is still to come.
+    const flown = this.hot?.trip ? this.hot : this.marks.find((x) => x.m.id === this.follow)?.m;
+    if (flown?.trip && !(this.line && this.line.id === flown.id)) {
+      const here = spot(flown.lat, flown.lon);
+      add(arc(spot(flown.trip.from.lat, flown.trip.from.lon), here, 0), () => 0.22, 0);
+      add(arc(here, spot(flown.trip.to.lat, flown.trip.to.lon), 0), () => 0.7, 0);
     }
     if (this.line && this.line.id === this.follow) add(arc(spot(...this.line.path[0]!), spot(...this.line.path[1]!), 0), () => 0.55, 0);
     const s = this.sats.find((x) => x.id === (this.hot?.id ?? this.follow)) ?? this.sats.find((x) => x.id === this.follow);
@@ -888,7 +941,8 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     const few = this.marks.length < 26 || km < 700;
     for (const x of this.marks) {
       const mine = x.m.id === this.hot?.id || x.m.id === this.follow;
-      const text = mine ? x.m.name : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name) : ""));
+      const way = x.m.trip && (mine || km < 900) ? `  ${x.m.trip.from.code} to ${x.m.trip.to.code}` : "";
+      const text = mine ? x.m.name + way : x.m.layer === "satellites" ? (/^(ISS|Tiangong|Hubble)$/.test(x.m.name) ? x.m.name : "") : (x.m.label ?? (few || (x.m.size ?? 0) > 0.7 ? (x.m.layer === "news" || x.m.layer === "cameras" || x.m.layer === "radio" ? "" : x.m.name + way) : ""));
       if (text) add(this.where(x), { text, weight: (mine ? 100 : 10) + (x.m.size ?? 0) * 10 + (x.m.layer === "pin" ? 40 : x.m.layer === "people" || x.m.layer === "mine" ? 20 : 0), tone: mine || x.m.layer === "pin" ? "loud" : undefined });
     }
     const words = km < STREETS_KM ? this.streets.words(km) : [];

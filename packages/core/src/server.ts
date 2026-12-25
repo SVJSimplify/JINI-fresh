@@ -582,6 +582,14 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'globe.point': (p, from) => (from === 'phone' ? false : (jini.globe.look(p as unknown as Parameters<typeof jini.globe.look>[0]), true)),
     'globe.shipKey': (p) => (jini.store.setSetting('globe.aisKey', String(p.key ?? '').trim().slice(0, 80)), true),
+    'globe.trip': (p) => jini.globe.trip(need(p.call, 'call'), { lat: Number(p.lat), lon: Number(p.lon), fast: Number(p.fast) || undefined }),
+    'globe.street': async (p) => {
+      if (p.what === 'off') return jini.globe.streetOff(), true;
+      if (p.what === 'step') return jini.globe.streetStep(p.by === -1 ? -1 : 1);
+      const at = p.at as { lat?: unknown; lon?: unknown } | undefined;
+      return jini.globe.street(typeof at?.lat === 'number' && typeof at.lon === 'number' ? { lat: at.lat, lon: at.lon } : undefined);
+    },
+    'globe.photo': (p) => jini.globe.streetPicture(need(p.id, 'id')),
     'globe.tile': (p) => jini.globe.tile(Number(p.z), Number(p.x), Number(p.y)),
     'globe.picture': (p) => jini.globe.picture(need(p.url, 'url')),
     'cards.again': (p) => jini.cards.again(need(p.id, 'id')),

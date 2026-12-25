@@ -92,7 +92,7 @@ import { CancelledError, TaskQueue, Workforce } from './workforce.js';
 
 export { htmlToText, parseSearchResults };
 
-export type WebFetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type WebFetch = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
 /** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */

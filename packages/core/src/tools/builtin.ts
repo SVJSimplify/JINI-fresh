@@ -13,7 +13,7 @@ import { hitList, SearchRefused, type WebSearch } from '../search.js';
 import { bestVideo, findVideos, pageTitle, sameTitle, startBrowser, videoId, videoName, type BrowserName, type Browsers, type OpenWindow, type PageCheck, type Video } from '../web.js';
 import { defineTool, deniedBy, notPossible, ok, type ToolDef, type ToolReturn } from './types.js';
 
-export type WebFetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type WebFetchLike = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
 export interface BuiltinDeps {
   launcher(target: string, kind: 'app' | 'url'): Promise<void>;

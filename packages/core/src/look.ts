@@ -7,6 +7,11 @@ const id = z.string().regex(/^[\w-]{1,40}$/);
 
 export const GESTURES = ['twist', 'fist', 'swipe', 'thumb', 'home', 'peace', 'stop', 'city'] as const;
 
+/** What can lie behind the first screen: dark roads, or a picture of the user's own. */
+export const SCENES = { none: 'nothing', lastlight: 'a highway at dusk, hills and the last light', nightdrive: 'a dark forest road in the headlights, stars', moonroad: 'a bend under the moon', fogbank: 'a grey foggy highway', amber: 'a highway under rows of orange lamps', bluehour: 'a wet road in the blue hour', pines: 'an empty green misty road between pines', lanterns: 'a wet old street with lanterns', own: 'their own picture, chosen under Make it yours' } as const;
+export type SceneId = keyof typeof SCENES;
+const scenes = Object.keys(SCENES) as [SceneId, ...SceneId[]];
+
 export const LOOK = z.object({
   /** The lamp's colour, and a second one when it is a gradient. */
   accent: hex.catch('#5fe37a'),
@@ -37,6 +42,8 @@ export const LOOK = z.object({
   manner: z.string().max(400).catch(''),
   /** Movements of the hands that are switched on besides the five that always count. */
   gestures: z.array(z.enum(GESTURES)).max(8).catch([]),
+  scene: z.enum(scenes).catch('none'),
+  snow: z.boolean().catch(false),
   /** How much the globe may ask of this PC. */
   globe: z.enum(['auto', 'low', 'medium', 'high']).catch('auto'),
   /** Who it is to talk to. */
@@ -93,19 +100,20 @@ export const STYLES: Record<string, Partial<Look>> = {
 export function lookTool(d: { get(): Look; set(patch: Partial<Look>): Look }): ToolDef {
   return defineTool({
     name: 'change_look',
-    summary: "Change how Jini's own window looks and is used: colours, gradients, text size, corners, the first screen, extra hand movements, quality of the globe.",
-    doc: `Use when the user wants Jini itself to look different. style is a ready-made look: ${Object.keys(STYLES).join(', ')}. Or give colours as #rrggbb: accent is the main colour, accent2 makes it a gradient, ground is one to three background colours. It does not change other apps. The user can put it back with undo.`,
-    args: z.object({ style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional(), gestures: z.array(z.enum(GESTURES)).max(8).optional().describe('All extra hand movements that should be on from now: twist a wrist to tilt, fist to move it, swipe for the next one, thumb up to keep a picture, home (palms together) back to the start, peace sign for real or hologram, stop (open palm) to hold it still, city (pinch one on the globe) to fly there'), globe: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('How finely the globe is drawn and how much is on it') }).strict(),
+    summary: "Change how Jini's own window looks and is used: colours, gradients, text size, corners, the first screen, a dark road or a picture behind it, snow, extra hand movements, quality of the globe.",
+    doc: `Use when the user wants Jini itself to look different. style is a ready-made look: ${Object.keys(STYLES).join(', ')}. Or give colours as #rrggbb: accent is the main colour, accent2 makes it a gradient, ground is one to three background colours. scene is what lies behind the first screen: ${Object.entries(SCENES).map(([k, v]) => `${k} (${v})`).join(', ')}. snow lets it snow there. It does not change other apps. The user can put it back with undo.`,
+    args: z.object({ scene: z.enum(scenes).optional(), snow: z.boolean().optional(), style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional(), gestures: z.array(z.enum(GESTURES)).max(8).optional().describe('All extra hand movements that should be on from now: twist a wrist to tilt, fist to move it, swipe for the next one, thumb up to keep a picture, home (palms together) back to the start, peace sign for real or hologram, stop (open palm) to hold it still, city (pinch one on the globe) to fly there'), globe: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('How finely the globe is drawn and how much is on it') }).strict(),
     examples: [
       { say: 'make yourself purple', call: { style: 'orchid' } },
       { say: 'I want a blue to pink gradient', call: { accent: '#5cc8ff', accent2: '#ff8fc0' } },
+      { say: 'put a foggy highway behind you and let it snow', call: { scene: 'fogbank', snow: true } },
       { say: 'your text is too small', call: { size: 1.15 } },
       { say: 'switch on the swipe gesture', call: { gestures: ['swipe'] } }
     ],
     risk: 'automatic',
     async run({ style, ...rest }) {
       const patch = { ...(style ? STYLES[style] : {}), ...rest };
-      if (!Object.keys(patch).length) return notPossible('Say what should change: a style, a colour, the text size or the corners.');
+      if (!Object.keys(patch).length) return notPossible('Say what should change: a style, a colour, what lies behind the first screen, the text size or the corners.');
       d.set(patch);
       return ok(`Changed how I look${style ? ` to "${style}"` : ''}. It can be put back with undo.`);
     }

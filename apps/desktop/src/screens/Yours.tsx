@@ -1,6 +1,6 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown, ArrowUp, Check, Copy, Dices, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Dices, ImagePlus, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Switch } from "@astryxdesign/core/Switch";
@@ -9,9 +9,12 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { Echo } from "../components/Echo";
 import { ease, Page, Section, Sure } from "../components/Page";
-import { asText, blend, change, fromText, paint, PLAIN, restyle, STYLES, t, useLook, type Look } from "../look";
+import { asText, blend, change, fromText, paint, PLAIN, restyle, STYLES, t, useLight, useLook, type Look } from "../look";
 import { useMoves } from "../motion";
 import { ALL } from "../nav";
+import { keepPicture, ownPicture } from "../scenes/own";
+import { ROADS } from "../scenes/road";
+import { Own, Road, Snow } from "../scenes/Scene";
 import { Moving } from "./Settings";
 
 const TABS = [["colours", "Colours"], ["shape", "Shape"], ["home", "First screen"], ["talk", "Talking"]] as const;
@@ -249,6 +252,7 @@ function First({ l }: { l: Look }) {
         )}
         <TextInput label="The greeting" isOptional value={l.hello} onChange={(hello) => change({ hello: hello.slice(0, 60) })} placeholder="Good evening, {name}" width="100%" />
       </Section>
+      <Behind l={l} />
       <Buttons l={l} />
       <Section title="The sidebar" about="In your order. What is not on it stays in Search and Settings" flush>
         <ul className="rows">
@@ -275,6 +279,43 @@ function First({ l }: { l: Look }) {
         )}
       </Section>
     </>
+  );
+}
+
+/** Dark roads, or a picture of one's own, behind the first screen. */
+function Behind({ l }: { l: Look }) {
+  const light = useLight();
+  const toast = useToast();
+  const file = useRef<HTMLInputElement>(null);
+  const tile = (id: string, name: string, body: ReactNode, onClick: () => void) => (
+    <li key={id}>
+      <button aria-pressed={l.scene === id} onClick={onClick}>
+        <span>{body}{l.snow && id !== "none" && <Snow few />}</span>
+        <b>{name}</b>
+        {l.scene === id && <Check size={15} strokeWidth={2.4} aria-hidden />}
+      </button>
+    </li>
+  );
+  return (
+    <Section title="Behind it" about={light ? "Shown with dark colours only, so words stay easy to read" : "Lies behind the first screen, and stays faint behind a chat"}>
+      <ul className="scenes" aria-label="What lies behind the first screen">
+        {tile("none", "Nothing", <i />, () => change({ scene: "none" }))}
+        {ROADS.map((r) => tile(r.id, r.name, <Road id={r.id} small />, () => change({ scene: r.id })))}
+        {tile("own", "Your picture", <><ImagePlus size={22} strokeWidth={1.5} aria-hidden /><Own /></>, () => void ownPicture().catch(() => undefined).then((p) => (p && l.scene !== "own" ? change({ scene: "own" }) : file.current?.click())))}
+      </ul>
+      <input
+        ref={file}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) void keepPicture(f).then(() => change({ scene: "own" }), (x: Error) => toast({ body: x.message, type: "error", isAutoHide: true, uniqueID: "own-picture" }));
+        }}
+      />
+      <Switch label="Snow" description="Falls quietly over whatever is behind the first screen" value={l.snow} onChange={(snow) => change({ snow })} />
+    </Section>
   );
 }
 

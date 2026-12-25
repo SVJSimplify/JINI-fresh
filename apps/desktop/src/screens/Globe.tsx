@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, AudioLines, ExternalLink, Layers, Locate, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, ExternalLink, Layers, Locate, PersonStanding, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Echo } from "../components/Echo";
@@ -8,6 +8,7 @@ import { HandsCam } from "../components/HandsCam";
 import { ease, Offline } from "../components/Page";
 import { VoiceBar, VoiceTrouble } from "../components/Voice";
 import type { Mark } from "../globe/stage";
+import { StreetView } from "../globe/StreetView";
 import { useGlobe, type Doing as Going } from "../globe/useGlobe";
 import { useAct, useOnline, useRpc } from "../hooks";
 import { change, t, type Look } from "../look";
@@ -28,8 +29,10 @@ const GROUPS: [string, string[]][] = [
   ["The earth", ["quakes", "storms", "fires", "volcanoes"]],
   ["People and places", ["mine", "people", "news", "ships", "cameras", "radio"]]
 ];
+const RAD = Math.PI / 180;
+const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => 6371 * Math.acos(Math.min(1, Math.sin(a.lat * RAD) * Math.sin(b.lat * RAD) + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((a.lon - b.lon) * RAD)));
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
-const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "the way from Pune to Goa"];
+const TRY = ["show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa"];
 
 /** The world right now, drawn from numbers. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
@@ -38,6 +41,7 @@ export function GlobeScreen() {
   const [canvas, over, hands] = [useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null), useRef<HTMLCanvasElement>(null)];
   const [at, setAt] = useState<Mark>();
   const [panel, setPanel] = useState(false);
+  const [looking, setLooking] = useState(false);
   const [spin, setSpin] = useState(() => localStorage.getItem("globe.spin") !== "0");
   const flip = useRef<(way: 1 | -1) => void>(() => undefined);
   const keep = useRef<() => void>(() => undefined);
@@ -77,6 +81,7 @@ export function GlobeScreen() {
   }, "Kept a picture in Documents, Jini");
 
   if (!online) return <div className="page"><Offline /></div>;
+  const near = (g.rest?.km ?? 9999) < 40;
   const label = (id: string) => known?.layers.find((l) => l.id === id)?.label ?? id;
   const wrong = state?.layers.map((id) => [id, doing[id]] as const).filter(([id, d]) => d?.wrong || (id !== "rain" && d && !d.n && d.note)) ?? [];
   return (
@@ -93,6 +98,11 @@ export function GlobeScreen() {
           {wrong.map(([id, d]) => <p key={id} className="globe-note">{label(id)}: {d!.wrong ?? d!.note}</p>)}
         </div>
         <div className="shop-acts">
+          {near && !state?.sky && (
+            <button className="shop-btn" disabled={looking} onClick={() => (setLooking(true), void act(() => client.call("globe.street", { at: stage.current?.middle }, 60_000)).finally(() => setLooking(false)))}>
+              <PersonStanding size={16} aria-hidden /> {looking ? "Looking for photos" : "Street view"}
+            </button>
+          )}
           <button className="shop-btn" aria-pressed={!!state?.sky} onClick={() => void act(() => client.call("globe.do", state?.sky ? { what: "earth" } : { what: "sky", at: known?.home ?? stage.current?.middle }))}>
             <Telescope size={16} aria-hidden /> {state?.sky ? "Back to earth" : "Look up"}
           </button>
@@ -112,6 +122,8 @@ export function GlobeScreen() {
           </motion.aside>
         )}
       </AnimatePresence>
+
+      <AnimatePresence>{state?.street && <StreetView key="street" s={state.street} />}</AnimatePresence>
 
       {!panel && <HandsCam to={() => stage.current} over={hands} flame={g.flame} how={HOW} extras={["twist", "fist", "swipe", "thumb", "home", "peace", "stop", "city"]} />}
 
@@ -167,6 +179,31 @@ function Switch({ label, on, d, onClick }: { label: string; on: boolean; d?: Goi
   );
 }
 
+/** Where a plane comes from, where it goes, and how far it has come. */
+function Trip({ m }: { m: Mark }) {
+  // The airline's name comes from a second service, so only for the one that is looked at.
+  const [airline, setAirline] = useState("");
+  useEffect(() => {
+    setAirline("");
+    let live = true;
+    const wait = window.setTimeout(() => void client.call<Mark["trip"]>("globe.trip", { call: m.call, lat: m.lat, lon: m.lon, fast: m.fast }, 15_000).then((r) => live && setAirline(r?.airline ?? ""), () => undefined), 250);
+    return () => ((live = false), window.clearTimeout(wait));
+  }, [m.id]);
+  const { from, to, left } = m.trip!;
+  const [gone, still] = [far(from, m), far(m, to)];
+  return (
+    <div className="trip">
+      {airline && <p>{airline}</p>}
+      <div className="trip-ends">
+        <span><strong>{from.code}</strong>{from.name}</span>
+        <span><strong>{to.code}</strong>{to.name}</span>
+      </div>
+      <i style={{ "--at": `${(gone / Math.max(1, gone + still)) * 100}%` } as React.CSSProperties} role="img" aria-label={`${Math.round((gone / Math.max(1, gone + still)) * 100)} percent of the way`} />
+      <p className="trip-left">{Math.round(still).toLocaleString("en-US")} km to go{left ? `, lands around ${new Date(Date.now() + left * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} your time` : ""}</p>
+    </div>
+  );
+}
+
 /** What is pointed at. A camera shows its picture, a station plays. */
 function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onFollow: (id?: string) => void; onClose: () => void }) {
   const [picture, setPicture] = useState<string>();
@@ -192,6 +229,7 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
   return (
     <motion.aside className="shop-part globe-point" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -6 }} transition={{ duration: t(0.3), ease }}>
       <b>{m.name}</b>
+      {m.trip && <Trip m={m} />}
       <p>{m.info.startsWith(m.name) && /^[.,] /.test(m.info.slice(m.name.length)) ? m.info.charAt(m.name.length + 2).toUpperCase() + m.info.slice(m.name.length + 3) : m.info}</p>
       {m.picture && (picture ? <img src={picture} alt={`What the camera at ${m.name} sees`} /> : <span className="globe-wait">{wrong || "Getting the picture"}</span>)}
       {(m.sound || m.link || moves) && (

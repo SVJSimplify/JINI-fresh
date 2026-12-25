@@ -20,7 +20,10 @@ export const NEWS: string[] = [
   'Channels: one main chat for everything, and channels for what goes on, each with its purpose and folder. Say "make a channel for the website", then "tell #website to use the new logo" from anywhere. Your older chats are all still there, under Earlier chats.',
   'Scheduled work: "brief me at 8 every morning" or "check that flight every hour". It catches up after your PC was asleep, answers in the chat you asked in, and goes on beside the clock when you close the window.',
   'What goes on now is in the side bar: the song that plays, with its picture and buttons, and every app, page, timer, command and helper Jini started, for as long as it is there. It follows Spotify, the browser and anything else that plays.',
-  'The Globe finds any place in the world, down to the building: say "where is Charminar", "find coffee near me", "route from home to the airport" or "how far is Goa". Close up there are streets, water and houses now.'
+  'The Globe finds any place in the world, down to the building: say "where is Charminar", "find coffee near me", "route from home to the airport" or "how far is Goa". Close up there are streets, water and houses now.',
+  'Street view on the Globe: come close and press Street view, or say "street view of the Eiffel Tower". Look about in photos people took on the street, drive on with the arrows, or open Google Street View from there.',
+  'Every flight on the Globe shows where it comes from and where it goes. Point at one for its airline, how far it has come and when it lands. News of them comes every four seconds, and they glide instead of jumping.',
+  'Eight dark roads to put behind the first screen, or your own picture, and snow if you like. Say "put a foggy highway behind you and let it snow", or look under Make it yours, First screen.'
 ];
 
 interface Seen {

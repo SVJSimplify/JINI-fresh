@@ -13,6 +13,9 @@ export interface Place {
   tz?: string;
   country?: string;
 }
+export interface Port extends Place {
+  code: string;
+}
 export interface Mark {
   id: string;
   /** `pin`: a place that was looked for. `land`: the country under the pointer. */
@@ -30,7 +33,10 @@ export interface Mark {
   /** How strong or big it is, 0 to 1, and how it is coloured: 0 good, 1 bad. */
   size?: number;
   tone?: number;
+  /** When it was exactly there, as far as that is known. */
   at?: number;
+  /** For planes: from where to where, and the minutes that are left. */
+  trip?: { from: Port; to: Port; airline?: string; left?: number };
   label?: string;
   picture?: string;
   sound?: string;
@@ -55,10 +61,10 @@ export interface Ask {
   km: number;
   most: number;
 }
-export type Get = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
+export type Get = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
 export const LAYERS: Record<LayerId, { label: string; words: RegExp; /** So long an answer is good for, in seconds. */ keep: number; needsPlace?: boolean }> = {
-  flights: { label: 'Flights', words: /^(?:live )?(?:flights?|planes?|air ?planes?|aircraft|air traffic)$/, keep: 9, needsPlace: true },
+  flights: { label: 'Flights', words: /^(?:live )?(?:flights?|planes?|air ?planes?|aircraft|air traffic)$/, keep: 4, needsPlace: true },
   military: { label: 'Military flights', words: /^military (?:flights?|planes?|aircraft)$/, keep: 15 },
   satellites: { label: 'Satellites', words: /^(?:satellites?|space ?stations?|the iss|iss)$/, keep: 7200 },
   quakes: { label: 'Earthquakes', words: /^(?:earth ?quakes?|quakes?)$/, keep: 120 },
@@ -79,8 +85,8 @@ export const LAYERS: Record<LayerId, { label: string; words: RegExp; /** So long
 export const LAYER_IDS = Object.keys(LAYERS) as LayerId[];
 
 const UA = { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)', 'accept-language': 'en' };
-export async function json<T>(get: Get, url: string, signal?: AbortSignal): Promise<T> {
-  const r = await get(url, { headers: UA, signal: signal ?? AbortSignal.timeout(20_000) });
+export async function json<T>(get: Get, url: string, signal?: AbortSignal, send?: unknown): Promise<T> {
+  const r = await get(url, { ...(send ? { method: 'POST', body: JSON.stringify(send) } : {}), headers: send ? { ...UA, 'content-type': 'application/json' } : UA, signal: signal ?? AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`${new URL(url).hostname} answered with error ${r.status}`);
   return JSON.parse(await r.text()) as T;
 }
@@ -127,6 +133,7 @@ export function planeOf(p: Plane, layer: 'flights' | 'military' = 'flights'): Ma
     call,
     lat: p.lat,
     lon: p.lon,
+    at: Date.now() - Math.min(60, p.seen_pos ?? 0) * 1000,
     up: (ft * 0.3048) / 1000,
     way: p.track ?? 0,
     fast: ground ? 0 : kmh,
@@ -135,6 +142,8 @@ export function planeOf(p: Plane, layer: 'flights' | 'military' = 'flights'): Ma
   };
 }
 const NM = 1.852;
+/** Asked every few seconds, a service that has had enough is left alone for a while. */
+let lolRests = 0;
 async function planes(get: Get, a: Ask): Promise<Layer> {
   if (!a.places.length) return { items: [], note: 'Say over which city, or come closer to a place.', from: 'adsb.lol' };
   const each = Math.max(12, Math.floor(a.most / a.places.length));
@@ -143,8 +152,12 @@ async function planes(get: Get, a: Ask): Promise<Layer> {
     a.places.slice(0, 6).map(async (p) => {
       const dist = Math.round(Math.min(250, Math.max(15, a.km / NM)));
       const at = `${p.lat.toFixed(3)}/lon/${p.lon.toFixed(3)}/dist/${dist}`;
-      const list = await json<{ ac?: Plane[] }>(get, `https://api.adsb.lol/v2/lat/${at}`)
+      const list = await (Date.now() < lolRests ? Promise.reject(new Error('It rests')) : json<{ ac?: Plane[] }>(get, `https://api.adsb.lol/v2/lat/${at}`, AbortSignal.timeout(8000)))
         .then((r) => r.ac ?? [])
+        .catch((e) => {
+          if (Date.now() > lolRests) lolRests = Date.now() + 30_000;
+          throw e;
+        })
         // The same answer from another network of volunteers.
         .catch(() => json<{ aircraft?: Plane[]; ac?: Plane[] }>(get, `https://opendata.adsb.fi/api/v2/lat/${at}`).then((r) => r.aircraft ?? r.ac ?? []))
         .catch((e: Error) => (problems.push(e.message), []));
@@ -162,16 +175,26 @@ async function planes(get: Get, a: Ask): Promise<Layer> {
 export interface Route {
   call: string;
   airline?: string;
-  from?: Place & { code: string };
-  to?: Place & { code: string };
+  from?: Port;
+  to?: Port;
+}
+/** The routes of up to a hundred planes in one question. Without those that cannot be true where the plane is. */
+export async function routesOf(get: Get, planes: { call: string; lat: number; lon: number }[]): Promise<Map<string, Route>> {
+  type Airport = { name: string; iata: string; icao: string; location: string; countryiso2: string; lat: number; lon: number };
+  const r = await json<{ callsign: string; plausible?: boolean | number; _airports?: Airport[] }[]>(get, 'https://api.adsb.lol/api/0/routeset', AbortSignal.timeout(9000), { planes: planes.slice(0, 100).map((p) => ({ callsign: p.call, lat: p.lat, lng: p.lon })) });
+  const port = (a: Airport): Port => ({ code: a.iata || a.icao, name: a.location || a.name, lat: a.lat, lon: a.lon, country: a.countryiso2 });
+  return new Map((Array.isArray(r) ? r : []).flatMap((x): [string, Route][] => {
+    const l = x._airports ?? [];
+    return x.plausible === false || x.plausible === 0 || l.length < 2 ? [] : [[x.callsign, { call: x.callsign, from: port(l[0]!), to: port(l.at(-1)!) }]];
+  }));
 }
 /** Which airline a flight number belongs to, and from where to where it goes. */
 export async function routeOf(get: Get, call: string, signal?: AbortSignal): Promise<Route | undefined> {
-  type Port = { iata_code: string; latitude: number; longitude: number; municipality: string; name: string; country_name: string };
-  const r = await json<{ response: { flightroute?: { callsign_icao?: string; callsign: string; airline?: { name: string } | null; origin: Port; destination: Port } } | string }>(get, `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(call.replace(/\s+/g, '').toUpperCase())}`, signal).catch(() => undefined);
+  type Airport = { iata_code: string; latitude: number; longitude: number; municipality: string; name: string; country_name: string };
+  const r = await json<{ response: { flightroute?: { callsign_icao?: string; callsign: string; airline?: { name: string } | null; origin: Airport; destination: Airport } } | string }>(get, `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(call.replace(/\s+/g, '').toUpperCase())}`, signal).catch(() => undefined);
   const f = typeof r?.response === 'object' ? r.response.flightroute : undefined;
   if (!f) return undefined;
-  const port = (p: Port) => ({ code: p.iata_code, name: p.municipality || p.name, lat: p.latitude, lon: p.longitude, country: p.country_name });
+  const port = (p: Airport) => ({ code: p.iata_code, name: p.municipality || p.name, lat: p.latitude, lon: p.longitude, country: p.country_name });
   return { call: f.callsign_icao ?? f.callsign, airline: f.airline?.name, from: port(f.origin), to: port(f.destination) };
 }
 /** One flight, wherever it is. */
