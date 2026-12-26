@@ -14,6 +14,7 @@ const PAGES = [
   { title: 'Tokyo Skytree', index: 4, description: 'Broadcasting and observation tower', lat: 35.7101, lon: 139.8107 },
   { title: 'Kaminarimon', index: 5, description: 'Gate of the temple', lat: 35.7112, lon: 139.7963 },
   { title: 'Nakamise', index: 6, description: 'Street market', lat: 35.7146, lon: 139.7966 },
+  { title: 'Tokyo Dome', index: 8, description: 'Stadium in Bunkyo', lat: 35.7056, lon: 139.7519 },
   { title: 'Imperial Palace', index: 7, description: 'Residence of the Emperor in Tokyo City', lat: 35.6825, lon: 139.7521 }
 ];
 let asked: string[] = [];
@@ -24,7 +25,9 @@ const get = async (url: string) => {
   if (u.hostname === 'en.wikipedia.org') {
     const titles = u.searchParams.get('titles')?.split('|');
     const of = (p: (typeof PAGES)[number]) => ({ title: p.title, index: p.index, description: p.description, coordinates: [{ lat: p.lat, lon: p.lon, dim: 300 }], ...(titles ? { extract: `${p.title} (東京, Tōkyō; [toː]) is a sight. It was built in 1958. ${'It is known to many people all over the world. '.repeat(12)}` } : {}) });
-    body = { query: { pages: PAGES.filter((p) => !titles || titles.includes(p.title)).map(of) } };
+    const views: Record<string, number> = { 'Sensō-ji': 900, 'Tokyo Tower': 800, 'Tokyo Skytree': 850, Kaminarimon: 300, Nakamise: 100, 'Imperial Palace': 700, 'Tokyo Dome': 1000 };
+    if (u.searchParams.get('prop') === 'pageviews') body = u.searchParams.get('pvipcontinue') ? { query: { pages: titles!.slice(3).map((t) => ({ title: t, pageviews: { a: views[t], b: null } })) } } : { query: { pages: titles!.map((t, i) => ({ title: t, ...(i < 3 ? { pageviews: { a: views[t] } } : {}) })) }, continue: { pvipcontinue: 'x' } };
+    else body = { query: { pages: PAGES.filter((p) => !titles || titles.includes(p.title)).map(of) } };
   }
   return { ok: true, status: 200, text: async () => JSON.stringify(body) };
 };
@@ -36,9 +39,13 @@ describe('what is told on a tour', () => {
     expect(more).toBe('It burned down in 1945 and was built again.');
     expect(toSay('No full stop', 80)).toEqual(['No full stop.', '']);
   });
+  it('takes first what people read about, and a stadium after that', async () => {
+    const s = await sights(get, { name: 'Tokyo', lat: 35.68, lon: 139.76, km: 30 }, 4);
+    expect(s.map((x) => x.name)).toEqual(['Sensō-ji', 'Tokyo Skytree', 'Imperial Palace', 'Tokyo Tower']);
+  });
   it('picks sights and not stations, one where two stand side by side, and goes to the closest next', async () => {
     const s = await sights(get, { name: 'Tokyo', lat: 35.68, lon: 139.76, km: 30 });
-    expect(s.map((x) => x.name)).toEqual(['Sensō-ji', 'Kaminarimon', 'Tokyo Skytree', 'Imperial Palace', 'Tokyo Tower']);
+    expect(s.map((x) => x.name)).toEqual(['Sensō-ji', 'Kaminarimon', 'Tokyo Skytree', 'Tokyo Dome', 'Imperial Palace', 'Tokyo Tower']);
     expect(s[0]!.text).toMatch(/^Sensō-ji is a sight\. It was built in 1958\./);
     expect(s[0]!.text.length).toBeLessThan(330);
     expect(s[0]!.more).toBeTruthy();
@@ -150,7 +157,7 @@ describe('by words', () => {
     g.seen = { on: true, middle: { lat: 10, lon: 20, km: 9000 } } as typeof g.seen;
   });
   it.each(['take me round Tokyo', 'show me around Tokyo', 'give me a tour of Tokyo', 'Jini, start a guided tour of Tokyo please', "let's do a tour through Tokyo"])('%s', async (say) => {
-    expect(await g.quick(say)).toMatch(/^5 stops: Sensō-ji, /);
+    expect(await g.quick(say)).toMatch(/^6 stops: Sensō-ji, /);
     expect(s!.tour).toMatchObject({ name: 'Tokyo', at: 0, held: false });
     expect(s!.focus!.km).toBeLessThan(5);
     expect(await g.quick('next')).toBe('Kaminarimon.');

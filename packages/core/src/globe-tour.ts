@@ -21,6 +21,8 @@ export interface TourState {
 /** Sights to begin with, when no place was named. */
 export const WONDERS = ['Great Wall of China', 'Taj Mahal', 'Petra', 'Colosseum', 'Christ the Redeemer (statue)', 'Machu Picchu', 'Chichen Itza'];
 
+const WHERE: Record<string, { lat: number; lon: number }> = { Petra: { lat: 30.3216, lon: 35.4517 } };
+
 const API = 'https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1';
 interface Page {
   title: string;
@@ -49,7 +51,7 @@ export function toSay(text: string, most: number): [string, string] {
   while (m < s.length && s.slice(n, m + 1).join(' ').length <= most * 1.6) m++;
   return [s.slice(0, n).join(' '), s.slice(n, m).join(' ')];
 }
-const wide = (c: { dim?: number | string } | undefined): number => Math.min(9, Math.max(0.9, (Number(c?.dim) || 500) * 0.0032));
+const wide = (c: { dim?: number | string } | undefined): number => Math.min(9, Math.max(0.8, (Number(c?.dim) || 700) * 0.0016));
 const link = (title: string): string => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
 
 /** What is written about these pages. */
@@ -60,31 +62,58 @@ async function told(get: Get, titles: string[]): Promise<Map<string, Stop>> {
   for (const t of titles) {
     const p = r.query?.pages?.find((x) => x.title === real(t));
     const c = p?.coordinates?.[0];
-    if (!p || !c || !p.extract) continue;
+    if (!p?.extract) continue;
     const [text, more] = toSay(p.extract, 300);
-    out.set(t, { name: p.title.replace(/ \([^)]*\)$/, '').replace(/, [A-Z][\w\s]*$/, ''), lat: c.lat, lon: c.lon, km: wide(c), text, more: more || undefined, link: link(p.title) });
+    // Of some it is written where they are, but not in a way that can be asked for.
+    const spot = c ?? WHERE[p.title];
+    out.set(t, { name: p.title.replace(/ \([^)]*\)$/, '').replace(/, [A-Z][\w\s]*$/, ''), lat: spot?.lat ?? NaN, lon: spot?.lon ?? NaN, km: wide(c), text, more: more || undefined, link: link(p.title) });
   }
   return out;
 }
 
+/** How often these were read lately: what people want to know about is what they want to see. Without an answer, all are alike. */
+async function read(get: Get, titles: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  let on = '';
+  // It answers for some at a time.
+  for (let i = 0; i < 4; i++) {
+    const r = await json<{ query?: { pages?: (Page & { pageviews?: Record<string, number | null> })[] }; continue?: { pvipcontinue?: string } }>(get, `${API}&prop=pageviews&pvipdays=14${on}&titles=${encodeURIComponent(titles.slice(0, 50).join('|'))}`).catch(() => undefined);
+    for (const p of r?.query?.pages ?? []) if (p.pageviews) out.set(p.title, Object.values(p.pageviews).reduce<number>((n, v) => n + (v ?? 0), 0));
+    if (!r?.continue?.pvipcontinue) break;
+    on = `&pvipcontinue=${encodeURIComponent(r.continue.pvipcontinue)}`;
+  }
+  return out;
+}
+/** Halls and stadiums are looked up for what is on in them, and not to be seen. */
+const HALL = /stadium|arena|concert|theat|library|\bhall|shopping|amusement|aquarium/i;
+
 /** The best known sights of a place, in an order in which one would go from one to the next. */
 export async function sights(get: Get, at: Place & { km?: number }, most = 6): Promise<Stop[]> {
-  const around = Math.max(3, Math.min(25, (at.km ?? 24) * 0.5));
-  const r = await json<{ query?: { pages?: Page[] } }>(get, `${API}&generator=search&gsrlimit=50&gsrqiprofile=popular_inclinks_pv&gsrsearch=${encodeURIComponent(`nearcoord:${Math.round(around)}km,${at.lat.toFixed(4)},${at.lon.toFixed(4)}`)}&prop=coordinates|description&coprop=dim&colimit=50`);
-  const all = (r.query?.pages ?? []).filter((p) => p.coordinates?.[0] && !NAMED.test(p.title) && !NOT.test(kind(p))).sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
-  const best = all.filter((p) => SIGHT.test(`${p.title} ${kind(p)}`));
-  const from = best.length >= 3 ? best : [...best, ...all.filter((p) => !best.includes(p))];
+  const around = Math.max(3, Math.min(20, (at.km ?? 24) * 0.45));
+  // The pages most others point to come first. Among those are the city itself, its wards and its stations.
+  const r = await json<{ query?: { pages?: Page[] } }>(get, `${API}&generator=search&gsrlimit=300&gsrsort=incoming_links_desc&gsrsearch=${encodeURIComponent(`nearcoord:${Math.round(around)}km,${at.lat.toFixed(4)},${at.lon.toFixed(4)}`)}&prop=coordinates|description&coprop=dim&colimit=500`);
+  const all = (r.query?.pages ?? []).filter((p) => p.coordinates?.[0] && !NAMED.test(p.title) && !NOT.test(kind(p))).sort((a, b) => (a.index ?? 999) - (b.index ?? 999));
+  const known = all.filter((p) => SIGHT.test(`${p.title} ${kind(p)}`));
+  const from = (known.length >= 3 ? known : [...known, ...all.filter((p) => !known.includes(p))]).slice(0, 40);
+  if (!from.length) return [];
+  const views = await read(get, from.map((p) => p.title));
+  const worth = (p: Page) => ((views.get(p.title) ?? 0) + 1) * (HALL.test(`${p.title} ${kind(p)}`) ? 0.35 : 1);
+  const best = views.size ? [...from].sort((a, b) => worth(b) - worth(a)) : from;
   const picked: Page[] = [];
   // Two that stand side by side are one stop.
-  for (const p of from) if (picked.length < most + 2 && !picked.some((q) => apart(q.coordinates![0]!, p.coordinates![0]!) < 0.25)) picked.push(p);
-  if (!picked.length) return [];
+  for (const p of best) if (picked.length < most + 2 && !picked.some((q) => apart(q.coordinates![0]!, p.coordinates![0]!) < 0.25)) picked.push(p);
   const t = await told(get, picked.map((p) => p.title));
-  return inOrder(picked.flatMap((p) => t.get(p.title) ?? []).filter((s) => s.text.length > 40).slice(0, most));
+  return inOrder(picked.flatMap((p) => t.get(p.title) ?? []).filter((s) => s.text.length > 40 && Number.isFinite(s.lat)).slice(0, most));
 }
 /** Named sights, in the order they were named. What Wikipedia does not know is found on the map. */
 export async function named(get: Get, names: string[], find: (n: string) => Promise<(Place & { km?: number }) | undefined>): Promise<Stop[]> {
   const t = await told(get, names).catch(() => new Map<string, Stop>());
-  const all = await Promise.all(names.map(async (n) => t.get(n) ?? find(n).then((p) => p && { name: p.name, lat: p.lat, lon: p.lon, km: Math.min(20, p.km ?? 2), text: `This is ${p.name}.` }, () => undefined)));
+  const all = await Promise.all(names.map(async (n) => {
+    const s = t.get(n);
+    if (s && Number.isFinite(s.lat)) return s;
+    const p = await find(n).catch(() => undefined);
+    return p && { name: p.name, lat: p.lat, lon: p.lon, km: Math.min(20, p.km ?? 2), text: `This is ${p.name}.`, ...(s ? { text: s.text, more: s.more, link: s.link } : {}) };
+  }));
   return all.filter((s) => s !== undefined);
 }
 /** Always on to the closest one that is left. */

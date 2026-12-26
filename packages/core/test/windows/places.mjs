@@ -52,7 +52,7 @@ for (const c of CAMERA_CITIES) {
 }
 // What there is to see, and what is told about it.
 import { named, sights, WONDERS } from '../../dist/globe-tour.js';
-for (const at of [{ name: 'Tokyo', lat: 35.68, lon: 139.76, km: 40 }, { name: 'Hyderabad', lat: 17.385, lon: 78.4867, km: 30 }, { name: 'Paris', lat: 48.8566, lon: 2.3522, km: 14 }]) {
+for (const at of [{ name: 'Tokyo', lat: 35.68, lon: 139.76, km: 40 }, { name: 'London', lat: 51.507, lon: -0.128, km: 40 }, { name: 'Hyderabad', lat: 17.385, lon: 78.4867, km: 30 }, { name: 'Paris', lat: 48.8566, lon: 2.3522, km: 14 }]) {
   const s = await sights(get, at).catch((x) => (console.log(x.message), []));
   ck(`a tour of ${at.name}`, s.length > 3, s.map((x) => `${x.name} (${x.km.toFixed(1)} km)`).join(', '));
   if (s[0]) console.log(`   "${s[0].text}"`);
