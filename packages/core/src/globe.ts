@@ -769,7 +769,7 @@ export class Globe {
     }));
     const wall = got.flat().slice(0, 6);
     const none = at.filter((_, i) => !got[i]!.length).map((p) => p.name);
-    if (!wall.length) return `I found no ${live ? 'live video' : 'open cameras'} ${world ? 'right now' : `for ${list(places.map((p) => p.name))}`}.${live ? ' I can look for cameras that send pictures instead.' : ''}`;
+    if (!wall.length) return `There ${live ? 'is' : 'are'} no ${live ? 'live video' : 'open cameras'} ${world ? 'right now' : `near ${list(places.map((p) => p.name))}`}.${live ? ' I can look for cameras that send pictures instead.' : ''}`;
     this.set({ wall, layers: [...new Set<LayerId>([...this.state.layers, 'cameras'])], places: world ? this.state.places : places, street: undefined, sky: undefined, focus: this.around(wall) });
     const n = wall.filter((w) => w.film?.live).length;
     return `${wall.length} camera${wall.length === 1 ? '' : 's'}${n === wall.length ? ', live' : n ? `, ${n} of them live video` : ''}: ${list(wall.map((w) => w.name))}.${none.length ? ` None for ${list(none)}.` : ''}`;
