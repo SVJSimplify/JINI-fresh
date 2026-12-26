@@ -9,25 +9,25 @@
  */
 
 :root {
-  --ground: #1a1a19;
-  --note: #363634;
-  --paint: linear-gradient(#1a1a19, #1a1a19);
+  --ground: #170b2e;
+  --note: #332947;
+  --paint: linear-gradient(125deg, #170b2e, #2e1249, #5a2142);
   --ink: #f3f2ed;
-  --flame: #5fe37a;
-  --flame2: #5fe37a;
-  --lamp: #5fe37a;
-  --on-flame: #061005;
-  --flame-text: #8fe39f;
+  --flame: #ffb95c;
+  --flame2: #ff7d5e;
+  --lamp: linear-gradient(110deg, #ffb95c, #ff7d5e);
+  --on-flame: #120d06;
+  --flame-text: #ffb95c;
   --flame-deep: color-mix(in srgb, var(--flame) 90%, #000);
   --red-text: #ff9a86;
   --amber-text: #f0cb7a;
   --green-text: #7ddcab;
-  --veil: #0f0f0e8c;
+  --veil: #0d06198c;
   --round: 1;
   --pace: 1;
   --size: 1;
-  --genie: #39ff14;
-  --genie2: #b8ff9c;
+  --genie: #ffb95c;
+  --genie2: #ff7d5e;
   --mist: blur(9px) saturate(0.8);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Goes a little too far and comes back, like something with weight. */

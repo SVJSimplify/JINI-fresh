@@ -101,10 +101,10 @@ function smoke() {
     const own = i * 2.399;
     const a = (i % 6 ? 0.2 : 0.42) * strength;
     const ink = g.createLinearGradient(0, oy, 0, oy - rise);
-    ink.addColorStop(0, "rgba(91,255,53,0)");
-    ink.addColorStop(0.07, `rgba(91,255,53,${a})`);
-    ink.addColorStop(0.55, `rgba(91,255,53,${a * 0.5})`);
-    ink.addColorStop(1, "rgba(91,255,53,0)");
+    ink.addColorStop(0, "rgba(255,176,96,0)");
+    ink.addColorStop(0.07, `rgba(255,176,96,${a})`);
+    ink.addColorStop(0.55, `rgba(255,176,96,${a * 0.5})`);
+    ink.addColorStop(1, "rgba(255,176,96,0)");
     g.strokeStyle = ink;
     g.lineWidth = i % 6 ? 0.8 : 1.2;
     g.beginPath();

@@ -234,7 +234,7 @@ fn main() {
                 .center()
                 .visible(false)
                 .theme(Some(tauri::Theme::Dark))
-                .background_color(tauri::window::Color(26, 26, 25, 255))
+                .background_color(tauri::window::Color(23, 11, 46, 255))
                 .build()?;
             // A page that never shows must not leave somebody with nothing.
             let h = app.handle().clone();

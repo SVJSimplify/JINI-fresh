@@ -16,11 +16,11 @@ export const EARTHS = ['real', 'holo', 'thermal', 'night', 'crt'] as const;
 
 export const LOOK = z.object({
   /** The lamp's colour, and a second one when it is a gradient. */
-  accent: hex.catch('#5fe37a'),
-  accent2: hex.nullable().catch(null),
+  accent: hex.catch('#ffb95c'),
+  accent2: hex.nullable().catch('#ff7d5e'),
   /** Behind everything. One to three colours. */
-  ground: z.array(hex).min(1).max(3).catch(['#1a1a19']),
-  angle: z.number().min(0).max(360).catch(160),
+  ground: z.array(hex).min(1).max(3).catch(['#170b2e', '#2e1249', '#5a2142']),
+  angle: z.number().min(0).max(360).catch(125),
   font: z.enum(['book', 'plain', 'type']).catch('book'),
   size: z.number().min(0.85).max(1.3).catch(1),
   /** 0 is square, 1 as drawn, 2 very round. */
@@ -91,8 +91,8 @@ export function mannerText(l: Look): string {
 }
 
 export const STYLES: Record<string, Partial<Look>> = {
-  lamp: { accent: '#5fe37a', accent2: null, ground: ['#1a1a19'] },
   dusk: { accent: '#ffb95c', accent2: '#ff7d5e', ground: ['#170b2e', '#2e1249', '#5a2142'], angle: 125 },
+  lamp: { accent: '#5fe37a', accent2: null, ground: ['#1a1a19'] },
   aurora: { accent: '#5ff0c0', accent2: '#8f8bff', ground: ['#0d1b24', '#14142e', '#1c1033'], angle: 150 },
   ember: { accent: '#ff9b54', accent2: '#ff5d73', ground: ['#1d1210', '#2a1418'], angle: 170 },
   ocean: { accent: '#5cc8ff', accent2: '#5ff0d0', ground: ['#0b1826', '#0c2430'], angle: 165 },
