@@ -4,8 +4,9 @@ import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
 import { longAgo, Past, type Track } from './globe-past.js';
+import { regionOf } from './globe-regions.js';
 import { named, sights, Tour, WONDERS, type TourState } from './globe-tour.js';
-import { factsOf, inside, sift, sums, type Area } from './globe-know.js';
+import { factsOf, inside, sift, sums, type Area, lasts } from './globe-know.js';
 import { googleStreet, Street, type Photo } from './globe-street.js';
 import { around, degrees, findPlace, whatIsAt, wayBetween, kindWord, type Hit } from './globe-places.js';
 import { passes, satOf, sunHeight, under, type Orbit, type Pass } from './globe-sky.js';
@@ -570,6 +571,44 @@ export class Globe {
     if (lost.length) out.push(`I could not find ${list(lost)}.`);
     return out.join('\n') || 'No layer is on. Say which one: flights, ships, earthquakes, storms and so on.';
   }
+  /** "Which of these go to Europe?", answered in a sentence for each place, without a language model. */
+  async whichGo(side: 'to' | 'from', end: string, names: string[]): Promise<string | undefined> {
+    const places = names.length ? (await Promise.all(names.slice(0, 6).map((n) => this.place(n).catch(() => undefined)))).filter((p) => p !== undefined) : this.state.places;
+    const m = this.seen.middle;
+    const where = (places.length ? places : m && m.km < 6000 ? [{ name: 'here', lat: m.lat, lon: m.lon }] : []).map((p) => ({ ...p, km: places.length ? 160 : m!.km * 0.6 }));
+    if (!where.length) return undefined;
+    const name = regionOf(end)?.name ?? end.replace(/^the (?=\w)/i, '').replace(/\b\w/g, (c) => c.toUpperCase());
+    const said: string[] = [];
+    let known = 0;
+    for (const a of where) {
+      const rows = inside(a, await this.flightsAt(a));
+      const with_ = rows.filter((r) => r.m.trip);
+      known += with_.length;
+      const got = sift(with_, `${side} ${end}`, this.now());
+      const some = got.slice(0, 4).map((r) => `${r.m.name} ${side === 'to' ? 'to' : 'from'} ${r.m.trip![side].name}${side === 'to' && r.m.trip!.left ? `, ${lasts(r.m.trip!.left)} left` : ''}`);
+      const at = a.name === 'here' ? 'Here' : `Over ${a.name}`;
+      said.push(`${at}, ${got.length ? got.length : 'none'} of ${with_.length}${some.length ? `: ${some.join('; ')}${got.length > 4 ? `; and ${got.length - 4} more` : ''}` : ''}${rows.length > with_.length ? ` (${rows.length - with_.length} with no published route)` : ''}.`);
+    }
+    return known ? `Flights ${side} ${name}. ${said.join(' ')}` : undefined;
+  }
+  /** Every flight around a place, with where each comes from and goes to as far as that is published. */
+  private async flightsAt(a: Place & { km: number }): Promise<Mark[]> {
+    const key = `ask flights ${a.lat.toFixed(2)},${a.lon.toFixed(2)},${Math.round(a.km)}`;
+    const old = this.had.get(key);
+    const got = old && this.now() - old.at < 20_000 ? old.layer : fetchLayer('flights', this.d.get, { places: [a], km: Math.min(460, a.km), most: 400 }, { sky: this.d.sky, ships: this.d.ships });
+    if (got !== old?.layer) this.had.set(key, { at: this.now(), layer: got });
+    got.catch(() => this.had.delete(key));
+    return (await this.withRoutes(await got)).items;
+  }
+  /** The answer is only whole with the routes, so here they are waited for. */
+  private async withRoutes(l: Layer): Promise<Layer> {
+    for (let i = 0; i < 8; i++) {
+      l = await this.withTrips(l);
+      if (this.asking) await this.asking;
+      else if (!l.items.some((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !this.routed.has(m.call))) break;
+    }
+    return this.withTrips(l);
+  }
   private async askOne(layer: LayerId, areas: (Place & { km: number })[], what: string): Promise<string[]> {
     const label = LAYERS[layer].label;
     const world = areas[0]!.km > 20_000;
@@ -592,15 +631,7 @@ export class Globe {
         this.had.set(key, { at: old && got === old.layer ? old.at : this.now(), layer: got });
         got.catch(() => this.had.delete(key));
         let l = await got;
-        if (layer === 'flights') {
-          // The answer is only whole with the routes, so here they are waited for.
-          for (let i = 0; i < 8; i++) {
-            l = await this.withTrips(l);
-            if (this.asking) await this.asking;
-            else if (!l.items.some((m) => m.call && /^[A-Z]{3}\d/.test(m.call) && !this.routed.has(m.call))) break;
-          }
-          l = await this.withTrips(l);
-        }
+        if (layer === 'flights') l = await this.withRoutes(l);
         all = l.items;
         if (!all.length && l.note) (lines.push(`${label}, ${a.name}: ${l.note}`), (all = []));
         if (!all.length && l.note) continue;
@@ -608,7 +639,10 @@ export class Globe {
       const rows = inside(a, all);
       const got = what ? sift(rows, what, this.now()) : rows;
       const n = (x: number) => `${x} ${x === 1 ? label.toLowerCase().replace(/(?:(o)e)?s$/, '$1') : label.toLowerCase()}`;
-      lines.push(`${label}, ${a.name}${world ? '' : ` (within ${Math.round(a.km)} km)`}: ${what ? `${got.length} of ${n(rows.length)} fit "${what}"` : n(rows.length)}.${sums(layer, got)}`);
+      // Said, so that nobody takes them for flights that go elsewhere.
+      const lost = layer === 'flights' ? rows.filter((r) => !r.m.trip).length : 0;
+      const unknown = lost && /\b(?:to|for|towards?|into|from)\b/i.test(what) ? ` Of ${lost} more nobody publishes where they fly.` : '';
+      lines.push(`${label}, ${a.name}${world ? '' : ` (within ${Math.round(a.km)} km)`}: ${what ? `${got.length} of ${n(rows.length)} fit "${what}"` : n(rows.length)}.${sums(layer, got)}${unknown}`);
       lines.push(...got.slice(0, areas.length > 2 ? 14 : 28).map((r) => `- ${factsOf(r.m, this.now())}${world ? '' : `; ${Math.round(r.far)} km from the middle`}`));
       if (got.length > 28) lines.push(`- and ${got.length - 28} more`);
     }
@@ -1088,6 +1122,13 @@ export class Globe {
     const go = '(?:show me|show|pull up|bring up|put up|display|open|find me|find|let me see)';
     const names = (x: string) => x.split(/\s*,\s*(?:and\s+)?(?:also\s+)?|\s+and\s+(?:also\s+)?|\s*&\s*/).map((n) => n.trim()).filter(Boolean);
     try {
+      // "Which ones are going towards Europe?", about the planes on the globe or over places that are named.
+      const go_ = m('(?:which|what|how many|show me|list|tell me|are there|are)(?: (?:of|the|these|those|them|ones?|any|all))*(?: ?(flights?|planes?|aircraft))?(?: (?:over|above|around|in|near) (.{2,60}?))?(?: (?:which|that))?(?: (?:are|is|ones?))*(?: (?:going|flying|headed|heading|bound|coming|arriving|go|fly|come))? (to|towards?|for|into|from|out of) (.{2,40}?)(?: right now| now)?');
+      if (go_ && (go_[1] || (on && this.state.layers.includes('flights') && /\b(?:going|flying|head|bound|coming|go|fly|come)/i.test(s)))) {
+        const side = /from|out/i.test(go_[3]!) ? 'from' : 'to';
+        const said = await this.whichGo(side, go_[4]!, go_[2] ? names(go_[2]) : []);
+        if (said) return said;
+      }
       if (this.tour.state) {
         if (m('(?:(?:go |on )?(?:to )?(?:the )?next(?: (?:one|stop|place|sight))?|skip(?: (?:it|this|this one))?)')) return this.tour.go(1);
         if (m('(?:(?:go )?back(?: one)?|(?:the )?(?:previous|last)(?: (?:one|stop|place))?)')) return this.tour.go(-1);
@@ -1140,7 +1181,7 @@ export class Globe {
       if (r && (on || /globe|map/i.test(s))) return await this.context(r[1]);
       if (this.held && on && m('(?:go )?back(?: (?:to (?:how it was|before|what i had)|as it was))?|(?:leave|exit|end|close) (?:the )?(?:full picture|big picture|context|overview)')) return this.backAsItWas();
       if (this.state.wall && on && m('(?:close|hide|remove)(?: (?:it|them|the (?:cameras|wall|pictures)))?')) return this.wallOff(), 'Closed.';
-      r = m(`${go} (.{3,40}?) (?:over|around|near|above|in|at|for|across) (.{2,120}?)`);
+      r = m(`${go} (.{3,40}?) (?:over|around|near|above|in|at|for|across) (.{2,120}?)`) ?? (on ? m('(.{3,24}?) (?:over|around|near|above|in|at|across) (.{2,120}?)') : null);
       const l1 = r && this.layer(r[1]!);
       // The weather somewhere is a card, unless it is asked for on the globe.
       if (r && l1 && !(l1 === 'weather' && !/globe/i.test(s)) && !/^(?:the )?(?:globe|world|map|screen|browser)$/i.test(r[2]!)) {
@@ -1252,7 +1293,7 @@ do "find": put a needle in one or more places and go there, close enough to see 
 do "near": what (cafes, pharmacies, cash machines, petrol stations, hotels, stations ...) around places[0], or around the user's home.
 do "route": the way by car from places[0] to places[1], with length and time. do "distance": the straight line.
 do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
-do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
+do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "to Europe", "from the Middle East", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
 do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
 do "cameras": live pictures of up to six public cameras side by side, in one place or in several at once (${CAMERA_NAMES.join(', ')}). do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
 do "tour": shows the user round and tells about each sight: places is one city or area, or the sights themselves (up to 12, by the names of their English Wikipedia articles) when you choose them, none for the wonders of the world; with a tour going on, what is next, back, wait, go on or stop. do "time": the globe at another time of the last 24 hours, in what: "6 hours ago", "at 3 pm", "replay the last day", "pause", "faster" or "now".

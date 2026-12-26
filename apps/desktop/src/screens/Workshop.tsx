@@ -300,7 +300,9 @@ export function Workshop() {
 
 // ------------------------------------------------------------ asking
 
-const IDEAS = ["a mechanical keyboard", "a human heart", "a sports car from the sixties", "a lighthouse on a rock", "a robot arm", "a grand piano", "a space station", "a violin"];
+/** On the web page there is no language model, so there it opens what comes with Jini. */
+const SITE = !!import.meta.env.VITE_SITE;
+const IDEAS = SITE ? ["the clockwork", "the solar system", "the drone", "the DNA"] : ["a mechanical keyboard", "a human heart", "a sports car from the sixties", "a lighthouse on a rock", "a robot arm", "a grand piano", "a space station", "a violin"];
 
 const WAYS = { change: ["Change", "Changes this model"], new: ["New", "Builds it from parts. Costs nothing extra and comes apart"], sculpt: ["Tripo", "Sculpted by Tripo in one piece. Uses your credits there"] } as const;
 
@@ -316,6 +318,12 @@ function Ask({ item, loading, tripo, pick, onUnpick }: { item: Whole | null; loa
   const [how, setHow] = useState<"change" | "new" | "sculpt">("new");
   const fresh = how !== "change";
   const [mine, setMine] = useState("");
+  // Asked from somewhere else on this screen: the answer belongs here as well.
+  useEffect(() => {
+    const on = () => setMine(current);
+    window.addEventListener("jini-asked", on);
+    return () => window.removeEventListener("jini-asked", on);
+  }, [current]);
   const [idea] = useState(() => IDEAS[Math.floor(Math.random() * IDEAS.length)]!);
   // Its own model is what one goes on working on.
   const own = !!item && !item.starter && item.kind === "parts";
@@ -353,7 +361,7 @@ function Ask({ item, loading, tripo, pick, onUnpick }: { item: Whole | null; loa
         {!pick && ways.length > 1 && (
           <button type="button" className="shop-kind" onClick={() => setHow(ways[(ways.indexOf(how) + 1) % ways.length]!)} title={`${WAYS[how][1]}. Press for: ${WAYS[ways[(ways.indexOf(how) + 1) % ways.length]!][0]}`}>{WAYS[how][0]}</button>
         )}
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pick ? "Make this red, or what does this do?" : how === "sculpt" ? "A small green dragon, sitting" : fresh ? `Build me ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={pick ? "Make this red, or what does this do?" : how === "sculpt" ? "A small green dragon, sitting" : fresh ? `${SITE ? "Show me" : "Build me"} ${idea}` : `What should be different about it?`} aria-label={fresh ? "What to build" : "What to change"} maxLength={2000} />
         {chat.live ? (
           <button type="button" className="shop-go" onClick={() => void chats.stop()} aria-label="Stop"><Square size={13} fill="currentColor" /></button>
         ) : !text.trim() ? (

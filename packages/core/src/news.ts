@@ -31,7 +31,8 @@ export const NEWS: string[] = [
   'Many eyes at once: "show me the cameras in London and Hong Kong at once" puts live road cameras side by side. New ones: Hong Kong, Toronto, British Columbia, Calgary, Norway, Iceland, San Francisco and San Diego.',
   'Say "turn on detection boxes" to frame everything in view with its name, height and speed, and "the full picture of Tokyo" for all there is to know about a place. "Go back" brings your view back as it was.',
   'Be shown round: "take me round Tokyo", "tour of the wonders of the world", or name the sights yourself. Jini flies from one to the next and tells you about it, with a live camera where there is one. Say "next", "wait", "tell me more" or "stop the tour".',
-  'Another time: "replay the last day" or "go back six hours" on the Globe. Earthquakes, satellites, day and night are of then, and planes as far as Jini watched them itself. Say "pause", "faster" or "back to now".'
+  'Another time: "replay the last day" or "go back six hours" on the Globe. Earthquakes, satellites, day and night are of then, and planes as far as Jini watched them itself. Say "pause", "faster" or "back to now".',
+  'Ask which flights go where: "flights over Berlin, Tokyo and Hyderabad", then "which ones are going towards Europe?". Jini knows countries and whole parts of the world, and says for how many planes nobody publishes a route.'
 ];
 
 interface Seen {

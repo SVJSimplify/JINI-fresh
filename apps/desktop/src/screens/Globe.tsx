@@ -34,7 +34,8 @@ const RAD = Math.PI / 180;
 const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => 6371 * Math.acos(Math.min(1, Math.sin(a.lat * RAD) * Math.sin(b.lat * RAD) + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((a.lon - b.lon) * RAD)));
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
 const DRESS: [Look["earth"], string][] = [["real", "Real"], ["holo", "Hologram"], ["thermal", "Thermal"], ["night", "Night vision"], ["crt", "Old screen"]];
-const TRY = [
+/** On the web page there is no language model, so there only what the globe understands by itself is proposed. */
+const TRY = import.meta.env.VITE_SITE ? ["take me round Paris", "show me flights over Berlin, Hyderabad and Tokyo", "switch to night vision", "earthquakes today", "tour of the wonders of the world", "where is the ISS?"] : [
   "switch to thermal", "take me round Tokyo", "replay the last day", "tour of the wonders of the world", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
 
 /** The world right now. Nothing on it is fetched before somebody wants to see it. */
@@ -416,6 +417,12 @@ function Ask({ quiet, children }: { quiet: boolean; children?: React.ReactNode }
   const { chat, current } = chats.useChats();
   const [text, setText] = useState("");
   const [mine, setMine] = useState("");
+  // Asked from somewhere else on this screen: the answer belongs here as well.
+  useEffect(() => {
+    const on = () => setMine(current);
+    window.addEventListener("jini-asked", on);
+    return () => window.removeEventListener("jini-asked", on);
+  }, [current]);
   const [idea] = useState(() => TRY[Math.floor(Math.random() * TRY.length)]!);
   const step = chat.live?.items.filter((i) => i.kind === "tool" && i.status === "running").at(-1);
   const says = chat.live ? (step?.kind === "tool" ? stepWords(step) : chat.live.text.trim().split("\n").at(-1)?.slice(-140) || "Looking") : mine === current ? chat.lines.at(-1)?.role !== "you" && chat.lines.at(-1)?.text.trim() : "";

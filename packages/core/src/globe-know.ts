@@ -1,3 +1,4 @@
+import { countryOf, regionOf } from './globe-regions.js';
 import { apart, type LayerId, type Mark } from './globe-layers.js';
 
 /** A part of the map somebody marked: a circle, with a name, a colour and a word on why. */
@@ -52,8 +53,15 @@ export function sift(rows: Row[], what: string, now: number): Row[] {
   take(/\b(climbing|taking off|just took off)\b/, () => (x) => /climbing/.test(x.m.info));
   take(/\b(coming down|descending|landing)\b/, () => (x) => /coming down/.test(x.m.info));
   const port = (x: Row, side: 'from' | 'to') => (x.m.trip ? `${x.m.trip[side].name} ${x.m.trip[side].code} ${x.m.trip[side].country ?? ''}`.toLowerCase() : '');
-  take(/\b(?:going |flying |headed |bound |heading )?(?:to|for|towards) ((?!the\b)[a-z][a-z .'-]{1,30}?)(?= from | with | and |,| $)/, (m) => (x) => port(x, 'to').includes(m[1]!.trim()));
-  take(/\b(?:coming )?from ((?!the\b)[a-z][a-z .'-]{1,30}?)(?= to | with | and |,| $)/, (m) => (x) => port(x, 'from').includes(m[1]!.trim()));
+  // A city or a country by its name, or a whole part of the world.
+  const goes = (side: 'from' | 'to', said: string) => {
+    const r = regionOf(said);
+    if (r) return (x: Row) => r.has(x.m.trip?.[side].country ?? '');
+    const c = countryOf(said.trim());
+    return (x: Row) => port(x, side).includes(c);
+  };
+  take(/\b(?:going |flying |headed |bound |heading )?(?:to|for|towards?|into) ((?!the\b)[a-z][a-z .'-]{1,30}?|the [a-z][a-z .'-]{1,28}?)(?= from | with | and |,| $)/, (m) => goes('to', m[1]!));
+  take(/\b(?:coming |arriving )?(?:from|out of) ((?!the\b)[a-z][a-z .'-]{1,30}?|the [a-z][a-z .'-]{1,28}?)(?= to | with | and |,| $)/, (m) => goes('from', m[1]!));
   const words = s.replace(/\b(all|the|any|of|which|what|are|is|flights?|planes?|aircraft|ships?|earthquakes?|quakes?|storms?|cameras?|ones?|that|with|and|me|there|right now|now|landing|next|first|nearest|fastest|highest|strongest|list|show|every|by|in|on)\b/g, ' ').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
   if (words.length) {
     const has = l.filter((x) => ((t) => words.every((w) => t.includes(w)))(factsOf(x.m, now).toLowerCase()));
