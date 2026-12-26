@@ -32,7 +32,7 @@ const GUARDED = "[data-guard]";
 const WHERE: [RegExp, string, string?][] = [
   [/\b(snow|greeting|ring|panel|clock|message box|genie|picture|first screen|sidebar|behind|what comes up|how the pc)\b/i, "yours", "First screen"],
   [/\b(letters?|font|size|corners?|speed of movement|blur)\b/i, "yours", "Shape"],
-  [/\b(gradient|accent|background \d|surprise|copy this style|lamp|aurora|ember|ocean|orchid|gold|mono|paper)\b/i, "yours", "Colours"],
+  [/\b(gradient|accent|background \d|surprise|copy this style|lamp|aurora|dusk|ember|ocean|orchid|gold|mono|paper)\b/i, "yours", "Colours"],
   [/\b(dry wit|warm|only the facts|how long|manner|in your own words)\b/i, "yours", "Talking"],
   [/\b(start with windows|(let )?things move|animations?|ask me( more)?( often)?|hey (jini|genie)|pointer|use (my|your) apps|how far it may go|call you|stay while|always stay|when you close|check now|updates?)\b/i, "settings"],
   [/\b(phone|pair|qr)\b/i, "devices"],

@@ -92,6 +92,7 @@ export function mannerText(l: Look): string {
 
 export const STYLES: Record<string, Partial<Look>> = {
   lamp: { accent: '#5fe37a', accent2: null, ground: ['#1a1a19'] },
+  dusk: { accent: '#ffb95c', accent2: '#ff7d5e', ground: ['#170b2e', '#2e1249', '#5a2142'], angle: 125 },
   aurora: { accent: '#5ff0c0', accent2: '#8f8bff', ground: ['#0d1b24', '#14142e', '#1c1033'], angle: 150 },
   ember: { accent: '#ff9b54', accent2: '#ff5d73', ground: ['#1d1210', '#2a1418'], angle: 170 },
   ocean: { accent: '#5cc8ff', accent2: '#5ff0d0', ground: ['#0b1826', '#0c2430'], angle: 165 },
@@ -109,6 +110,7 @@ export function lookTool(d: { get(): Look; set(patch: Partial<Look>): Look }): T
     args: z.object({ scene: z.enum(scenes).optional(), snow: z.boolean().optional(), earth: z.enum(EARTHS).optional().describe('The globe: real satellite pictures, holo for a hologram in the main colour, thermal for a heat camera, night for night vision, crt for an old green screen'), style: z.enum(Object.keys(STYLES) as [string, ...string[]]).optional(), accent: hex.optional(), accent2: hex.nullable().optional(), ground: z.array(hex).min(1).max(3).optional(), size: z.number().min(0.85).max(1.3).optional(), round: z.number().min(0).max(2).optional(), home: z.enum(['hud', 'box']).optional().describe('hud: the ring with panels. box: only a message box'), ring: z.enum(['dial', 'halo', 'swarm', 'none']).optional(), gestures: z.array(z.enum(GESTURES)).max(8).optional().describe('All extra hand movements that should be on from now: twist a wrist to tilt, fist to move it, swipe for the next one, thumb up to keep a picture, home (palms together) back to the start, peace sign for real or hologram, stop (open palm) to hold it still, city (pinch one on the globe) to fly there'), globe: z.enum(['auto', 'low', 'medium', 'high']).optional().describe('How finely the globe is drawn and how much is on it') }).strict(),
     examples: [
       { say: 'make yourself purple', call: { style: 'orchid' } },
+      { say: 'evening colours, purple and orange', call: { style: 'dusk' } },
       { say: 'I want a blue to pink gradient', call: { accent: '#5cc8ff', accent2: '#ff8fc0' } },
       { say: 'put a foggy highway behind you and let it snow', call: { scene: 'fogbank', snow: true } },
       { say: 'switch the globe to thermal', call: { earth: 'thermal' } },

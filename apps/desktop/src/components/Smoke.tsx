@@ -60,16 +60,29 @@ export function Smoke({ from, spot, mood, lean = -0.35, puff = 0, className }: {
       oy = a ? a.top - b.top + a.height * spot[1] : h;
     };
     const look = { ...LOOK[want.current] };
+    // In the colours the user picked, which can change while it rises.
+    let ink3 = ["57,255,20", "190,255,170", "210,255,196"];
+    let asked = -1e9;
+    const colours = (now: number): void => {
+      if (now - asked < 700) return;
+      asked = now;
+      const css = getComputedStyle(cv);
+      const [a, b] = ["--genie", "--genie2"].map((n) => /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(css.getPropertyValue(n).trim())?.slice(1).map((x) => parseInt(x, 16)));
+      if (!a || !b) return;
+      const to = (c: number[], k: number): string => c.map((v) => Math.round(v + (255 - v) * k)).join();
+      ink3 = [a.join(), to(b, 0.12), to(b, 0.45)];
+    };
     let t = 40;
     const draw = (now: number) => {
       g.clearRect(0, 0, w, h);
+      colours(now);
       if (w < 2 || oy < 2) return;
       const grey = want.current === "offline";
       const p = puffAt.current < 0 ? 2 : (now - puffAt.current) / 1100;
       const rise = Math.min(oy, h);
       for (let layer = 0; layer < 2; layer++) {
         const ink = g.createLinearGradient(0, oy, 0, oy - rise);
-        const c = grey ? "150,160,152" : layer ? "190,255,170" : "57,255,20";
+        const c = grey ? "150,160,152" : ink3[layer]!;
         const a = look.ink * (layer ? 0.7 : 0.42);
         ink.addColorStop(0, `rgba(${c},0)`);
         ink.addColorStop(0.06, `rgba(${c},${a})`);
@@ -79,7 +92,7 @@ export function Smoke({ from, spot, mood, lean = -0.35, puff = 0, className }: {
         ink.addColorStop(1, `rgba(${c},0)`);
         if (p < 1) {
           const at = 0.05 + p * 0.85;
-          ink.addColorStop(at, `rgba(210,255,196,${0.75 * (1 - p)})`);
+          ink.addColorStop(at, `rgba(${ink3[2]},${0.75 * (1 - p)})`);
           ink.addColorStop(Math.min(1, at + 0.1), `rgba(${c},${a * 0.4 * (1 - at)})`);
         }
         g.strokeStyle = ink;

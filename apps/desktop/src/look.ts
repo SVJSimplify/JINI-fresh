@@ -35,6 +35,7 @@ export const PLAIN: Look = { accent: "#5fe37a", accent2: null, ground: ["#1a1a19
 
 export const STYLES: { id: string; name: string; look: Pick<Look, "accent" | "accent2" | "ground"> & { angle?: number } }[] = [
   { id: "lamp", name: "Lamp", look: { accent: "#5fe37a", accent2: null, ground: ["#1a1a19"] } },
+  { id: "dusk", name: "Dusk", look: { accent: "#ffb95c", accent2: "#ff7d5e", ground: ["#170b2e", "#2e1249", "#5a2142"], angle: 125 } },
   { id: "aurora", name: "Aurora", look: { accent: "#5ff0c0", accent2: "#8f8bff", ground: ["#0d1b24", "#14142e", "#1c1033"], angle: 150 } },
   { id: "ember", name: "Ember", look: { accent: "#ff9b54", accent2: "#ff5d73", ground: ["#1d1210", "#2a1418"], angle: 170 } },
   { id: "ocean", name: "Ocean", look: { accent: "#5cc8ff", accent2: "#5ff0d0", ground: ["#0b1826", "#0c2430"], angle: 165 } },
