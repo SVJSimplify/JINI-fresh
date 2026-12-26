@@ -55,6 +55,8 @@ export interface Known {
   home?: { name: string; lat: number; lon: number };
   layers: { id: string; label: string; keep: number }[];
   ships: string;
+  /** The end of the key for Windy's webcams, when there is one. */
+  windy?: string;
   towns: { name: string; lat: number; lon: number }[];
 }
 /** How a layer is doing: how many there are, or why there are none. */

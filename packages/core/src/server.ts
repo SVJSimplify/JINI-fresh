@@ -2,6 +2,7 @@ import type { ActiveDo } from './active.js';
 import type { CardAct } from './cards.js';
 import { CITIES } from './globe-cities.js';
 import { LAYERS, type LayerId } from './globe-layers.js';
+import { windyAt } from './globe-video.js';
 import type { Hand } from './own-browser.js';
 import { Sentences } from './speech/talk.js';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -558,7 +559,7 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'page.live': (p) => jini.cards.live(jini.currentSession().id, need(p.url, 'url')),
     // The globe. A layer is fetched only when the window asks for it.
-    'globe.state': () => ({ state: jini.globe.state, home: jini.globe.home(), layers: Object.entries(LAYERS).map(([id, l]) => ({ id, label: l.label, keep: l.keep })), ships: maskKey(jini.store.getSetting<string>('globe.aisKey') ?? ''), towns: CITIES.map((c) => ({ name: c.name, lat: c.lat, lon: c.lon })) }),
+    'globe.state': () => ({ state: jini.globe.state, home: jini.globe.home(), layers: Object.entries(LAYERS).map(([id, l]) => ({ id, label: l.label, keep: l.keep })), ships: maskKey(jini.store.getSetting<string>('globe.aisKey') ?? ''), windy: maskKey(jini.store.getSetting<string>('globe.windyKey') ?? ''), towns: CITIES.map((c) => ({ name: c.name, lat: c.lat, lon: c.lon })) }),
     'active.list': () => jini.active.items(),
     'active.do': (p) => jini.active.act(need(p.id, 'id'), need(p.do, 'do') as ActiveDo, typeof p.to === 'number' ? p.to : undefined).then(() => true),
     'app.stay': (p) => {
@@ -595,6 +596,13 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     },
     'globe.point': (p, from) => (from === 'phone' ? false : (jini.globe.look(p as unknown as Parameters<typeof jini.globe.look>[0]), true)),
     'globe.shipKey': (p) => (jini.store.setSetting('globe.aisKey', String(p.key ?? '').trim().slice(0, 80)), true),
+    // Asked once with it, so that a wrong key is not found out only later.
+    'globe.windyKey': async (p) => {
+      const key = String(p.key ?? '').trim().slice(0, 120);
+      if (key) await windyAt(jini.webFetch, key, { name: 'Paris', lat: 48.8566, lon: 2.3522 });
+      jini.store.setSetting('globe.windyKey', key);
+      return true;
+    },
     'globe.trip': (p) => jini.globe.trip(need(p.call, 'call'), { lat: Number(p.lat), lon: Number(p.lon), fast: Number(p.fast) || undefined }),
     'globe.street': async (p) => {
       if (p.what === 'off') return jini.globe.streetOff(), true;

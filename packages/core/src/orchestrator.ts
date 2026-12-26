@@ -57,6 +57,7 @@ import { Cards, sayWeather, sky, weatherAt } from './cards.js';
 import { Active, type Player } from './active.js';
 import { Channels } from './channels.js';
 import { Globe } from './globe.js';
+import { filmsAt } from './globe-video.js';
 import { Ships } from './globe-ships.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
 import { goesOn, isQuestion, makePlan, mayNeedPlan, type Draft, type PlanContext, type Step, nowText } from './plan.js';
@@ -337,7 +338,7 @@ export class Jini extends EventEmitter {
   private extensionManager?: ExtensionManager;
   private readonly customLauncher: boolean;
   private provider: LLMProvider;
-  private readonly webFetch: WebFetch;
+  readonly webFetch: WebFetch;
   private readonly launcher: Launcher;
   private readonly env: NodeJS.ProcessEnv;
   private readonly ownsStore: boolean;
@@ -670,7 +671,8 @@ export class Jini extends EventEmitter {
       },
       reminders: () => this.sayReminders(),
       done: (since) => this.jobs.list(undefined, 40).filter((j) => j.updatedAt > since && j.state === 'done').map((j) => j.goal.slice(0, 100)),
-      ships: (a) => (this.store.getSetting('globe.aisKey') ? this.ships.around(a) : undefined)
+      ships: (a) => (this.store.getSetting('globe.aisKey') ? this.ships.around(a) : undefined),
+      films: (p) => filmsAt(this.webFetch, p, this.store.getSetting<string>('globe.windyKey') || undefined)
     });
     this.tools.registerAll(this.globe.tools());
     this.channels = new Channels({

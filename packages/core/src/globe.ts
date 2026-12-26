@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
+import { FAMOUS, filmsAt } from './globe-video.js';
 import { longAgo, Past, type Track } from './globe-past.js';
 import { regionOf } from './globe-regions.js';
 import { named, sights, Tour, WONDERS, type TourState } from './globe-tour.js';
@@ -96,6 +97,8 @@ export interface GlobeDeps {
   done(since: number): string[];
   /** Ships from everywhere, when the user has a key for them. */
   ships(a: Ask): Promise<Mark[]> | undefined;
+  /** Cameras with moving pictures at a place. Left out: what is found on YouTube. */
+  films?(p: Place): Promise<Mark[]>;
   now?(): number;
 }
 
@@ -739,20 +742,37 @@ export class Globe {
 
   // ---- eyes, instruments, and the whole picture
 
-  /** Live pictures from cameras in one place or in several, all at once. */
-  async watchCameras(names: string[]): Promise<string> {
+  /** Cameras in one place or in several, all at once. Moving pictures come first. `live`: nothing but those. */
+  async watchCameras(names: string[], live = false): Promise<string> {
     const m = this.seen.middle;
     const places: Place[] = [];
     const lost: string[] = [];
-    for (const n of names.slice(0, 6)) ((h) => (h ? places.push(h) : lost.push(n)))(await this.place(n).catch(() => undefined));
-    if (!places.length && !names.length && this.seen.on && m && m.km < 2000) places.push({ name: 'here', lat: m.lat, lon: m.lon });
-    const each = Math.max(1, Math.floor(6 / Math.max(1, places.length)));
-    const got = await Promise.all((places.length ? places : [undefined]).map((p) => camerasAt(this.d.get, p ? [p] : [], p ? each : 12, false)));
-    const wall = got.flatMap((g) => g.items.slice(0, places.length ? each : 6)).slice(0, 6);
-    const none = places.filter((_, i) => !got[i]!.items.length).map((p) => p.name);
-    if (!wall.length) return `There are no open cameras ${places.length ? `near ${list(places.map((p) => p.name))}` : 'to be had right now'}. These share theirs: ${list(CAMERA_NAMES)}.`;
-    this.set({ wall, layers: [...new Set<LayerId>([...this.state.layers, 'cameras'])], places, street: undefined, sky: undefined, focus: this.around(wall) });
-    return `${wall.length} camera${wall.length === 1 ? '' : 's'}: ${list(wall.map((w) => w.name))}.${none.length ? ` None are open in ${list(none)}.` : ''}`;
+    for (const n of names.slice(0, 6)) ((h) => (h ? places.push({ ...h, name: h.name || n }) : lost.push(n)))(await this.place(n).catch(() => undefined));
+    if (lost.length && !places.length) return `I could not find ${list(lost)}.`;
+    if (!places.length && this.seen.on && m && m.km < 2000) places.push({ name: 'here', lat: m.lat, lon: m.lon });
+    const world = !places.length;
+    const at = world ? FAMOUS : places;
+    const each = Math.max(1, Math.floor(6 / at.length));
+    const got = await Promise.all(at.map(async (p) => {
+      const films = this.d.films ?? ((x: Place) => filmsAt(this.d.get, x));
+      // "Here" has no name to look for.
+      const [f, roads, still] = await Promise.all([
+        p.name === 'here' ? [] : films(p).catch(() => [] as Mark[]),
+        camerasAt(this.d.get, [p], 4, false, true).then((r) => r.items, () => [] as Mark[]),
+        live || world ? [] : camerasAt(this.d.get, [p], each, false).then((r) => r.items, () => [] as Mark[])
+      ]);
+      // Four films at once are enough for any PC.
+      const most = Math.max(1, Math.min(each, Math.ceil(4 / at.length)));
+      const good = [...f.filter((x) => x.film?.live), ...roads, ...f.filter((x) => !x.film?.live)];
+      const pick = f.length && roads.length && most > 1 ? [...f.slice(0, Math.ceil(most / 2)), ...roads.slice(0, Math.floor(most / 2))] : good.slice(0, most);
+      return [...pick, ...still.filter((s) => !pick.some((x) => x.id === s.id))].slice(0, live ? most : each);
+    }));
+    const wall = got.flat().slice(0, 6);
+    const none = at.filter((_, i) => !got[i]!.length).map((p) => p.name);
+    if (!wall.length) return `I found no ${live ? 'live video' : 'open cameras'} ${world ? 'right now' : `for ${list(places.map((p) => p.name))}`}.${live ? ' I can look for cameras that send pictures instead.' : ''}`;
+    this.set({ wall, layers: [...new Set<LayerId>([...this.state.layers, 'cameras'])], places: world ? this.state.places : places, street: undefined, sky: undefined, focus: this.around(wall) });
+    const n = wall.filter((w) => w.film?.live).length;
+    return `${wall.length} camera${wall.length === 1 ? '' : 's'}${n === wall.length ? ', live' : n ? `, ${n} of them live video` : ''}: ${list(wall.map((w) => w.name))}.${none.length ? ` None for ${list(none)}.` : ''}`;
   }
   wallOff(): void {
     if (this.state.wall) this.set({ wall: undefined }, false);
@@ -1173,7 +1193,12 @@ export class Globe {
         this.d.earth(id);
         return { holo: 'As a hologram.', thermal: 'Through a heat camera.', night: 'Night vision.', crt: 'On an old screen.', real: 'The earth as it is.' }[id];
       }
-      r = m('(?:show me |pull up |bring up |open |watch )(?:the |some |live |public )*(?:street |road |traffic )?(?:cameras?|webcams?|cctv)(?: (?:in|from|of|at|near|over) (.{2,120}?))?(?: at once| side by side)');
+      r = m('(?:show me |pull up |bring up |open |watch |play |put on |give me )?(?:the |a |some )?live (?:public |street |road |traffic |city )?(?:cameras?|cams?|webcams?|cctv|video|videos|feeds?|streams?|footage|view)(?: feeds?| footage| streams?| video)?(?: (?:in|from|of|at|near|over|for) (.{2,120}?))?(?: at once| side by side)?') ?? m('watch (.{2,60}?) live');
+      if (r && (on || r[1] || /cam|cctv/i.test(s))) {
+        const where = r[1] ? names(r[1].replace(/\s+on the globe$/i, '')) : [];
+        if (!where.length || (await Promise.all(where.map((n) => this.place(n).catch(() => undefined)))).some(Boolean)) return await this.watchCameras(where, true);
+      }
+      r = m('(?:show me |pull up |bring up |open |watch )(?:the |some |public )*(?:street |road |traffic )?(?:cameras?|webcams?|cctv)(?: (?:in|from|of|at|near|over) (.{2,120}?))?(?: at once| side by side)');
       if (r) return await this.watchCameras(r[1] ? names(r[1]) : []);
       r = m('(?:turn |switch )?(on|off)? ?(?:the )?(?:detection|tracking|target) ?(?:boxes|overlay|frames)?(?: (on|off))?') ?? m('(show|hide) (?:me )?(?:the )?(?:detection|boxes|detection boxes|tracking boxes|target boxes)');
       if (r && on && /detect|track|target|box/i.test(s) && !/^(?:follow|track) /i.test(s)) return this.boxes(!/off|hide/i.test(`${r[1] ?? ''} ${r[2] ?? ''}`)), this.state.boxes ? 'Everything that moves is marked.' : 'The boxes are gone.';
@@ -1295,7 +1320,7 @@ do "route": the way by car from places[0] to places[1], with length and time. do
 do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
 do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "to Europe", "from the Middle East", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
 do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
-do "cameras": live pictures of up to six public cameras side by side, in one place or in several at once (${CAMERA_NAMES.join(', ')}). do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
+do "cameras": up to six public cameras side by side, in one place or in several at once. Live video for almost any known city or sight, and pictures from the roads of ${CAMERA_NAMES.join(', ')}. what "live" for nothing but live video. do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
 do "tour": shows the user round and tells about each sight: places is one city or area, or the sights themselves (up to 12, by the names of their English Wikipedia articles) when you choose them, none for the wonders of the world; with a tour going on, what is next, back, wait, go on or stop. do "time": the globe at another time of the last 24 hours, in what: "6 hours ago", "at 3 pm", "replay the last day", "pause", "faster" or "now".
 do "show": layers, with places to show them only there ("flights over Berlin and Tokyo"). add keeps what is on it.
 do "flight": one flight by its number, in what. do "satellite" and "passes": where one is, and when it can be seen from a place. do "sky": the sky over a place. do "outside": whether it is a good time for a run or a walk. do "off": take layers away, or everything without layers.
@@ -1328,7 +1353,7 @@ The answer has the facts: say the one that matters in a sentence. Layers: ${LAYE
           if (a.do === 'ask') return ok(await this.ask(a.layers ?? [], p, a.what));
           if (a.do === 'area') return ((s) => (/^I could not|^Say /.test(s) ? notPossible(s) : ok(s)))(await this.addArea({ where: p[0], name: a.name, km: a.km, colour: a.colour, note: a.note }));
           if (a.do === 'unmark') return ok(this.removeArea(a.what ?? a.name));
-          if (a.do === 'cameras') return ok(await this.watchCameras(p));
+          if (a.do === 'cameras') return ok(await this.watchCameras(p, /live|video|stream|film/i.test(a.what ?? '')));
           if (a.do === 'tour') {
             if (this.tour.state && !p.length && a.what) {
               if (/next|skip/i.test(a.what)) return ok(this.tour.go(1));

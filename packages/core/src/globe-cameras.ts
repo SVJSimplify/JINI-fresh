@@ -24,11 +24,13 @@ const text = async (get: Get, url: string): Promise<string> => {
   if (!r.ok) throw new Error(`${new URL(url).hostname} answered with error ${r.status}`);
   return r.text();
 };
+/** The road cameras of California send live pictures from here. */
+const STREAM = /^https:\/\/wzmedia\.dot\.ca\.gov\/[\w./:-]+\.m3u8$/i;
 const caltrans = (d: number, name: string, lat: number, lon: number): City => ({
   near: { name, lat, lon }, far: 160, host: /^https:\/\/cwwp2\.dot\.ca\.gov\//, credit: 'Caltrans',
   get: async (get) => {
-    type C = { data: { cctv: { location: { locationName: string; nearbyPlace: string; longitude: string; latitude: string }; inService: string; imageData: { static: { currentImageURL: string } } } }[] };
-    return (await json<C>(get, `https://cwwp2.dot.ca.gov/data/d${d}/cctv/cctvStatusD${String(d).padStart(2, '0')}.json`)).data.flatMap(({ cctv: c }, i) => (c.inService === 'true' && c.imageData?.static?.currentImageURL ? mark(`ca${d}-${i}`, c.location.locationName, c.location.nearbyPlace || name, c.location.latitude, c.location.longitude, c.imageData.static.currentImageURL) : []));
+    type C = { data: { cctv: { location: { locationName: string; nearbyPlace: string; longitude: string; latitude: string }; inService: string; imageData: { streamingVideoURL?: string; static: { currentImageURL: string } } } }[] };
+    return (await json<C>(get, `https://cwwp2.dot.ca.gov/data/d${d}/cctv/cctvStatusD${String(d).padStart(2, '0')}.json`)).data.flatMap(({ cctv: c }, i) => (c.inService === 'true' && c.imageData?.static?.currentImageURL ? mark(`ca${d}-${i}`, c.location.locationName, c.location.nearbyPlace || name, c.location.latitude, c.location.longitude, c.imageData.static.currentImageURL).map((m) => ((v) => (STREAM.test(v) ? { ...m, info: m.info.replace('A public', 'A live public'), film: { kind: 'hls' as const, src: v, live: true } } : m))(String(c.imageData.streamingVideoURL ?? '').replace(/^http:/, 'https:'))) : []));
   }
 });
 export const CAMERA_CITIES: City[] = [
@@ -82,7 +84,12 @@ export const CAMERA_CITIES: City[] = [
   },
   caltrans(7, 'Los Angeles', 34.05, -118.24),
   caltrans(4, 'San Francisco', 37.77, -122.42),
-  caltrans(11, 'San Diego', 32.72, -117.16)
+  caltrans(11, 'San Diego', 32.72, -117.16),
+  caltrans(3, 'Sacramento', 38.58, -121.49),
+  caltrans(12, 'Orange County', 33.72, -117.83),
+  caltrans(8, 'San Bernardino', 34.11, -117.29),
+  caltrans(6, 'Fresno', 36.74, -119.79),
+  caltrans(10, 'Stockton', 37.96, -121.29)
 ];
 export const CAMERA_NAMES = CAMERA_CITIES.map((c) => c.near.name);
 /** Only a picture from one of these is ever fetched as a camera. */
@@ -100,11 +107,11 @@ function listOf(get: Get, c: City): Promise<Mark[]> {
   all.catch(() => l.delete(c.near.name));
   return all;
 }
-/** Cameras around these places, or some of every city. `spread`: over the whole city, and not the nearest ones. */
-export async function camerasAt(get: Get, places: Place[], most: number, spread = true): Promise<{ items: Mark[]; from: string }> {
+/** Cameras around these places, or some of every city. `spread`: over the whole city, and not the nearest ones. `films`: only those with moving pictures. */
+export async function camerasAt(get: Get, places: Place[], most: number, spread = true, films = false): Promise<{ items: Mark[]; from: string }> {
   const wanted = places.length ? CAMERA_CITIES.filter((c) => places.some((p) => apart(p, c.near) < c.far)) : CAMERA_CITIES;
   const each = Math.ceil(most / Math.max(1, wanted.length));
-  const got = await Promise.all(wanted.map((c) => listOf(get, c).catch(() => [] as Mark[])));
+  const got = (await Promise.all(wanted.map((c) => listOf(get, c).catch(() => [] as Mark[])))).map((g) => (films ? g.filter((m) => m.film) : g));
   const items = got.flatMap((g) => {
     if (g.length <= each) return g;
     if (!spread) return [...g].sort((a, b) => Math.min(...places.map((p) => apart(p, a))) - Math.min(...places.map((p) => apart(p, b)))).slice(0, each);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowUp, AudioLines, ChevronLeft, ChevronRight, Pause, Play, ExternalLink, Layers, Locate, PersonStanding, Rotate3d, Scan, Square, Telescope, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, ChevronLeft, ChevronRight, Pause, Play, ExternalLink, Layers, Locate, PersonStanding, Rotate3d, Scan, Square, Maximize2, Minimize2, Telescope, Volume2, VolumeX, X } from "lucide-react";
 import { client } from "../api";
 import * as chats from "../chat";
 import { Echo } from "../components/Echo";
@@ -8,6 +8,7 @@ import { HandsCam } from "../components/HandsCam";
 import { ease, Offline } from "../components/Page";
 import { VoiceBar, VoiceTrouble } from "../components/Voice";
 import type { Area, Mark } from "../globe/stage";
+import { Film } from "../globe/Film";
 import { Replay } from "../globe/Replay";
 import { StreetView } from "../globe/StreetView";
 import { useGlobe, type Doing as Going, type Stop } from "../globe/useGlobe";
@@ -35,8 +36,8 @@ const far = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =
 const LIGHT: [Look["globe"], string][] = [["auto", "Automatic"], ["low", "Light"], ["medium", "Medium"], ["high", "Full"]];
 const DRESS: [Look["earth"], string][] = [["real", "Real"], ["holo", "Hologram"], ["thermal", "Thermal"], ["night", "Night vision"], ["crt", "Old screen"]];
 /** On the web page there is no language model, so there only what the globe understands by itself is proposed. */
-const TRY = import.meta.env.VITE_SITE ? ["take me round Paris", "show me flights over Berlin, Hyderabad and Tokyo", "switch to night vision", "earthquakes today", "tour of the wonders of the world", "where is the ISS?"] : [
-  "switch to thermal", "take me round Tokyo", "replay the last day", "tour of the wonders of the world", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
+const TRY = import.meta.env.VITE_SITE ? ["take me round Paris", "show me flights over Berlin, Hyderabad and Tokyo", "switch to night vision", "live video from Los Angeles", "tour of the wonders of the world", "where is the ISS?"] : [
+  "switch to thermal", "take me round Tokyo", "replay the last day", "tour of the wonders of the world", "live video from Tokyo", "show me the cameras in London and Hong Kong at once", "the full picture of Tokyo", "show me flights over Berlin, Hyderabad and Tokyo", "where is the space station?", "earthquakes today", "the sky over my city tonight", "is it safe to go for a run?", "tell me when the ISS comes over", "where is the Charminar?", "find a pharmacy near me", "street view of the Eiffel Tower", "the way from Pune to Goa", "mark 50 km around my home in blue", "which flights here land next?"];
 
 /** The world right now. Nothing on it is fetched before somebody wants to see it. */
 export function GlobeScreen() {
@@ -185,6 +186,7 @@ export function GlobeScreen() {
                 </div>
                 <p className="globe-hint">{g.look.globe === "auto" ? `Now: ${LIGHT.find(([l]) => l === g.level)![1].toLowerCase()}. It steps down by itself when the picture gets choppy.` : "Light shows fewer things with simpler coasts, and refreshes less often."}</p>
               </section>
+              {known && <WindyKey has={known.windy ?? ""} />}
               {known && <ShipKey has={known.ships} />}
               <p className="globe-hint">{[...new Set(Object.values(doing).map((d) => d.from).filter(Boolean))].map((f) => f).join(", ") || "Every layer says here where it comes from."}</p>
             </div>
@@ -240,10 +242,10 @@ function Where({ at }: { at: () => { lat: number; lon: number; km: number } | un
   return <p className="globe-where" aria-hidden><span>{deg(v.lat, "N", "S")} {deg(v.lon, "E", "W")}</span><span>{v.km < 10 ? v.km.toFixed(1) : Math.round(v.km).toLocaleString("en-US")} km across</span><span>{new Date().toISOString().slice(11, 19)} UTC</span></p>;
 }
 
-/** Up to six cameras side by side, each with a new picture now and then. */
+/** Up to six cameras side by side: live, or with a new picture now and then. */
 function Wall({ all, go }: { all: Mark[]; go: (m: Mark) => void }) {
   return (
-    <motion.section className="globe-wall" aria-label="Cameras" initial={{ opacity: 0, x: 22 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 14 }} transition={{ duration: t(0.4), ease }}>
+    <motion.section className="globe-wall" data-films={all.some((m) => m.film) || undefined} aria-label="Cameras" initial={{ opacity: 0, x: 22 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 14 }} transition={{ duration: t(0.4), ease }}>
       <header><b>{all.length === 1 ? "Camera" : `${all.length} cameras`}</b><button className="mini" onClick={() => void client.call("globe.do", { what: "wall" }).catch(() => undefined)} aria-label="Close the cameras"><X size={16} /></button></header>
       <div>{all.map((m, i) => <Eye key={m.id} m={m} wait={i * 180} go={go} />)}</div>
     </motion.section>
@@ -251,18 +253,27 @@ function Wall({ all, go }: { all: Mark[]; go: (m: Mark) => void }) {
 }
 function Eye({ m, wait, go }: { m: Mark; wait: number; go: (m: Mark) => void }) {
   const [p, setP] = useState<{ src?: string; at?: Date; wrong?: string }>({});
+  // A film that does not come leaves the place to a picture.
+  const [gone, setGone] = useState(false);
+  const [big, setBig] = useState(false);
+  const film = !gone ? m.film : undefined;
   useEffect(() => {
+    if (film || !m.picture) return;
     let live = true;
     const get = () => void (document.hidden || client.call<string>("globe.picture", { url: m.picture }, 25_000).then((src) => live && setP({ src, at: new Date() }), (e: Error) => live && setP((o) => ({ ...o, wrong: e.message }))));
     const first = window.setTimeout(get, wait);
     const again = window.setInterval(get, 30_000);
     return () => ((live = false), window.clearTimeout(first), window.clearInterval(again));
-  }, [m.id]);
+  }, [m.id, !!film]);
   return (
-    <button onClick={() => go(m)} title="Go there on the globe">
-      {p.src ? <img src={p.src} alt={`What the camera at ${m.name} sees`} /> : <span>{p.wrong ? "This camera does not answer" : "Getting the picture"}</span>}
-      <small>{m.name}{p.at && <time>{p.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>}</small>
-    </button>
+    <figure data-big={big || undefined}>
+      {film ? <Film film={film} name={m.name} onGone={() => setGone(true)} /> : p.src ? <img src={p.src} alt={`What the camera at ${m.name} sees`} /> : <span>{p.wrong || (gone && !m.picture) ? "This camera does not answer" : "Getting the picture"}</span>}
+      <figcaption>
+        <button onClick={() => go(m)} title="Go there on the globe">{m.name}</button>
+        {film ? <b data-live={film.live || undefined}>{film.live ? "Live" : "Last day"}</b> : p.at && <time>{p.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>}
+        <button className="mini" onClick={() => setBig(!big)} aria-pressed={big} aria-label={big ? "Smaller" : "Larger"} title={big ? "Smaller" : "Larger"}>{big ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -305,10 +316,12 @@ function Trip({ m }: { m: Mark }) {
 function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onFollow: (id?: string) => void; onClose: () => void }) {
   const [picture, setPicture] = useState<string>();
   const [wrong, setWrong] = useState("");
+  const [gone, setGone] = useState(false);
+  useEffect(() => setGone(false), [m.id]);
   useEffect(() => {
     setPicture(undefined);
     setWrong("");
-    if (!m.picture) return;
+    if (!m.picture || (m.film && !gone)) return;
     let live = true;
     const get = () => void client.call<string>("globe.picture", { url: m.picture }, 20_000).then((p) => live && setPicture(p), (e: Error) => live && setWrong(e.message));
     // Going past with the pointer is no reason to fetch.
@@ -319,7 +332,7 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
       window.clearTimeout(first);
       window.clearInterval(again);
     };
-  }, [m.id]);
+  }, [m.id, gone]);
   const radio = useRadio();
   const play = radio?.id === m.id;
   const moves = /^[fos]:/.test(m.id);
@@ -328,12 +341,12 @@ function Point({ m, follow, onFollow, onClose }: { m: Mark; follow?: string; onF
       <b>{m.name}</b>
       {m.trip && <Trip m={m} />}
       <p>{m.info.startsWith(m.name) && /^[.,] /.test(m.info.slice(m.name.length)) ? m.info.charAt(m.name.length + 2).toUpperCase() + m.info.slice(m.name.length + 3) : m.info}</p>
-      {m.picture && (picture ? <img src={picture} alt={`What the camera at ${m.name} sees`} /> : <span className="globe-wait">{wrong || "Getting the picture"}</span>)}
+      {m.film && !gone ? <Film key={m.id} film={m.film} name={m.name} onGone={() => setGone(true)} /> : m.picture && (picture ? <img src={picture} alt={`What the camera at ${m.name} sees`} /> : <span className="globe-wait">{wrong || "Getting the picture"}</span>)}
       {(m.sound || m.link || moves) && (
         <div>
           {m.sound && <button className="shop-btn" onClick={() => (play ? quiet() : listen({ id: m.id, name: m.name, url: m.sound! }))}>{play ? <VolumeX size={15} aria-hidden /> : <Volume2 size={15} aria-hidden />} {play ? "Stop" : "Listen"}</button>}
           {moves && <button className="shop-btn" aria-pressed={follow === m.id} onClick={() => onFollow(follow === m.id ? undefined : m.id)}>{follow === m.id ? "Let go" : "Follow"}</button>}
-          {m.link && <button className="shop-btn" onClick={() => void client.call("link.open", { url: m.link })}><ExternalLink size={14} aria-hidden /> Read more</button>}
+          {m.link && <button className="shop-btn" onClick={() => void client.call("link.open", { url: m.link })}><ExternalLink size={14} aria-hidden /> {m.film ? (m.film.kind === "windy" ? "On Windy" : "On YouTube") : "Read more"}</button>}
           <button className="shop-btn shop-icon" onClick={onClose} aria-label="Close"><X size={15} /></button>
         </div>
       )}
@@ -383,6 +396,29 @@ function Mine() {
         <p key={kind + id} className="globe-row"><span>{name}<small>{more}</small></span><button className="mini" onClick={() => away(kind, id)} aria-label={`Remove ${name}`} title="Remove"><X size={14} /></button></p>
       ))}
       {!rows.length && <p className="globe-hint">Say "my sister Priya lives in Pune", "I'm flying to Tokyo on Friday" or "tell me when the ISS comes over", and it shows up here.</p>}
+    </section>
+  );
+}
+
+function WindyKey({ has }: { has: string }) {
+  const act = useAct();
+  const [key, setKey] = useState("");
+  const [now, setNow] = useState(has);
+  const put = (k: string) => void act(() => client.call("globe.windyKey", { key: k }, 15_000), k ? "Windy's webcams are in from now on" : "The key is gone").then((ok) => ok && (setKey(""), setNow(k ? "set" : "")));
+  return (
+    <section>
+      <h2>More webcams</h2>
+      {now ? (
+        <p className="globe-row"><span>Your Windy key is in use</span><button className="mini" onClick={() => put("")} aria-label="Remove the Windy key"><X size={14} /></button></p>
+      ) : (
+        <>
+          <form className="globe-home" onSubmit={(e) => (e.preventDefault(), key.trim() && put(key.trim()))}>
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key from Windy" aria-label="Windy webcams key" autoComplete="off" />
+            <button disabled={!key.trim()}>Set</button>
+          </form>
+          <p className="globe-hint">Live video from YouTube and from California works without one. A free Windy key adds webcams all over the world: <button onClick={() => void client.call("link.open", { url: "https://api.windy.com/keys" })}>get one</button>.</p>
+        </>
+      )}
     </section>
   );
 }

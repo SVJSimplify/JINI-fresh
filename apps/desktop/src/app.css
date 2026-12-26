@@ -1438,10 +1438,23 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .globe-where { position: absolute; left: 32px; bottom: 80px; display: grid; gap: 1px; color: #dfe6df; font: 500 11.5px/16px ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 8px #000; pointer-events: none; }
 .globe-wall { position: absolute; right: 24px; top: 82px; z-index: 3; width: min(470px, 44%); max-height: calc(100% - 180px); overflow: auto; padding: 10px 12px 12px; border: 1px solid var(--edge); border-radius: calc(16px * var(--round)); background: var(--glass); }
 .globe-wall header { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 8px 4px; }
-.globe-wall > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-.globe-wall > div > button { display: grid; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.globe-wall img, .globe-wall > div > button > span { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; border-radius: calc(9px * var(--round)); background: #0c0d0c; object-fit: cover; color: var(--color-text-secondary); font-size: 12.5px; }
-.globe-wall small { display: flex; justify-content: space-between; gap: 8px; padding: 5px 2px 0; color: var(--color-text-secondary); font-size: 12px; line-height: 16px; }
+.globe-wall[data-films] { width: min(600px, 52%); }
+.globe-wall > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: 12px 10px; }
+.globe-wall figure { margin: 0; min-width: 0; }
+.globe-wall figure[data-big] { grid-column: 1 / -1; }
+.globe-wall img, .globe-wall figure > span { display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 11; border-radius: calc(9px * var(--round)); background: #0c0d0c; object-fit: cover; color: var(--color-text-secondary); font-size: 13px; }
+.globe-wall figcaption { display: flex; align-items: center; gap: 6px; padding: 3px 0 0 2px; color: var(--color-text-secondary); font-size: 13px; line-height: 18px; }
+.globe-wall figcaption > button:first-child { flex: 1; overflow: hidden; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.globe-wall figcaption > button:first-child:hover { color: var(--color-text-primary); }
+.globe-wall figcaption .mini { flex: none; width: 28px; height: 28px; }
+.globe-wall figcaption b { flex: none; padding: 0 7px; border-radius: 99px; background: #ffffff1c; color: var(--color-text-primary); font-size: 12px; font-weight: 600; }
+.globe-wall figcaption b[data-live] { background: #d92d3a; color: #fff; }
+/* Moving pictures, in the wall and beside what is pointed at. */
+.film { position: relative; display: block; width: 100%; aspect-ratio: 16 / 11; min-height: 150px; overflow: hidden; border: 0; border-radius: calc(9px * var(--round)); background: #0c0d0c; }
+.film video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.film em { position: absolute; inset: 0; display: grid; place-items: center; color: var(--color-text-secondary); font-size: 13px; font-style: normal; }
+.globe-point:has(.film) { width: 320px; }
+.globe-point .film { margin-top: 10px; }
 .globe-wall time { flex: none; font-variant-numeric: tabular-nums; }
 .globe-wall button:focus-visible, .globe-both button:focus-visible { outline: 2px solid var(--flame); outline-offset: 2px; border-radius: 6px; }
 .globe-open .globe-wall { right: 354px; }

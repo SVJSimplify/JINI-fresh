@@ -34,6 +34,8 @@ export interface Mark {
   tone?: number;
   label?: string;
   picture?: string;
+  /** A camera with moving pictures. */
+  film?: { kind: "hls" | "youtube" | "windy"; src: string; live: boolean };
   sound?: string;
   link?: string;
   call?: string;

@@ -1,4 +1,5 @@
 import { CAMERA_NAMES, camerasAt } from './globe-cameras.js';
+import type { Film } from './globe-video.js';
 import { CITIES } from './globe-cities.js';
 import { nameOf, type Orbit } from './globe-sky.js';
 
@@ -40,6 +41,8 @@ export interface Mark {
   trip?: { from: Port; to: Port; airline?: string; left?: number };
   label?: string;
   picture?: string;
+  /** A camera with moving pictures. */
+  film?: Film;
   sound?: string;
   link?: string;
   /** For planes: what they are called on the radio. */
