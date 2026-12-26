@@ -138,7 +138,8 @@ function every(c: Cell, id: NetId): number {
   const s = nets[id];
   // A measured one is worth its questions only where it hears clearly more than the open ones.
   const other = id === 'lol' ? open : Math.max(open, spent('lol') ? 0 : n('lol'));
-  if (n(id) <= other * 1.25 + 1) return 10 * 60_000;
+  if (!n(id) && !other) return 60_000;
+  if (n(id) <= other * 1.25 + (other ? 1 : 0)) return 10 * 60_000;
   const left = 1 - s.used / most(id);
   const first = Date.now() - c.since < 3 * 60_000;
   return (left > 0.5 ? (first ? 12 : 25) : left > 0.2 ? 40 : 90) * 1000;

@@ -60,7 +60,7 @@ describe('planes over a place', () => {
     says[SKY] = () => res({ time: Date.now() / 1000, states: [['800abc', 'AXB99   ', 'India', Date.now() / 1000 - 3, 0, 78.4, 17.3, 3048, false, 154.3, 90, -2, null, 3100, null, false, 0]] });
     for (let i = 0; i < 12; i++) await over();
     const m = (await over()).items[0]!;
-    expect([m.name, Math.round(m.up! * 1000), m.fast]).toEqual(['AXB99', 3048, 290]);
+    expect([m.name, Math.round(m.up! * 1000), m.fast]).toEqual(['AXB99', 3048, 560]);
   });
   it('puts what they hear together: each plane once, at its newest place', async () => {
     says[LIVE] = () => res({ ac: [plane(1, { lat: 17.5, seen_pos: 0.2, t: undefined }), plane(4)] });
