@@ -112,9 +112,11 @@ export async function camerasAt(get: Get, places: Place[], most: number, spread 
   const wanted = places.length ? CAMERA_CITIES.filter((c) => places.some((p) => apart(p, c.near) < c.far)) : CAMERA_CITIES;
   const each = Math.ceil(most / Math.max(1, wanted.length));
   const got = (await Promise.all(wanted.map((c) => listOf(get, c).catch(() => [] as Mark[])))).map((g) => (films ? g.filter((m) => m.film) : g));
+  const near = (m: Mark): number => Math.min(...places.map((p) => apart(p, m)));
+  // The nearest ones, from whichever list.
+  if (!spread && places.length) return { items: got.flat().map((m) => ({ m, d: near(m) })).sort((a, b) => a.d - b.d).slice(0, most).map((x) => x.m), from: wanted.filter((_, i) => got[i]!.length).map((c) => c.credit).join(', ') };
   const items = got.flatMap((g) => {
     if (g.length <= each) return g;
-    if (!spread) return [...g].sort((a, b) => Math.min(...places.map((p) => apart(p, a))) - Math.min(...places.map((p) => apart(p, b)))).slice(0, each);
     return Array.from({ length: each }, (_, i) => g[Math.floor((i * g.length) / each)]!);
   });
   return { items, from: wanted.filter((_, i) => got[i]!.length).map((c) => c.credit).join(', ') };

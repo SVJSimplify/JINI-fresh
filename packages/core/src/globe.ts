@@ -329,6 +329,12 @@ export class Globe {
 
   /** A layer, fetched only now that somebody wants to see it, and kept no longer than its source is good for. */
   async data(layer: LayerId, most = 150): Promise<Layer> {
+    const l = await this.fetched(layer, most);
+    // Cameras that were looked for by name are in no list, and hang on the globe all the same.
+    const wall = layer === 'cameras' ? (this.state.wall ?? []).filter((w) => w.film && !l.items.some((m) => m.id === w.id)) : [];
+    return wall.length ? { ...l, items: [...wall, ...l.items], note: undefined } : l;
+  }
+  private async fetched(layer: LayerId, most: number): Promise<Layer> {
     if (layer === 'people') return { items: this.persons(), from: '', note: this.people().length ? undefined : 'Tell me where your people live, like "Priya lives in Pune, put her on the globe".' };
     if (layer === 'mine') return { items: this.things(), from: '', note: this.spots().length ? undefined : 'Tell me where you live, and your things have a place here.' };
     const m = this.seen.middle;

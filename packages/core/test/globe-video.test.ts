@@ -57,6 +57,8 @@ describe('live video', () => {
     expect(CITIES.length).toBeGreaterThan(10);
     for (const q of ['show me live video from Tokyo', 'live feed of Tokyo', 'live cameras in Tokyo', 'watch Tokyo live']) expect(await g.quick(q), q).toMatch(/2 cameras, live/);
     expect(states.at(-1)!.wall!.every((m) => m.film)).toBe(true);
+    const l = await g.data('cameras');
+    expect([l.items.length, l.note]).toEqual([2, undefined]);
     expect(await g.quick('show me live video from Los Angeles')).toMatch(/1 camera, live: I-5 no 0/);
     for (const q of ['how do I live stream', 'live music in Tokyo']) expect(await g.quick(q), q).toBeUndefined();
   });
