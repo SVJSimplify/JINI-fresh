@@ -149,13 +149,13 @@ async function planes(get: Get, a: Ask): Promise<Layer> {
   const seen = new Set<string>();
   const items = all.flat().filter((m) => !seen.has(m.id) && seen.add(m.id));
   const said = (why as NoAnswer | undefined)?.full ? 'The free flight network that hears this place has had enough questions from your connection for today. With a free key of your own it goes on: Globe, Layers, More flights.' : 'The flight networks do not answer right now. I keep asking.';
-  return { items, from: 'airplanes.live, adsb.fi, adsb.lol, OpenSky', note: items.length ? undefined : why ? said : 'No plane is heard there right now. The networks live on volunteers with receivers, and there are few in some places.' };
+  return { items, from: 'adsb.fi, adsb.lol, OpenSky', note: items.length ? undefined : why ? said : 'No plane is heard there right now. The networks live on volunteers with receivers, and there are few in some places.' };
 }
 
 /** Where each layer comes from, for whoever asks. A language model that is not told makes something up. */
 export const SOURCES: Partial<Record<LayerId, string>> = {
-  flights: 'airplanes.live, adsb.fi, adsb.lol and OpenSky, open networks of volunteers with receivers; the routes come from adsbdb',
-  military: 'airplanes.live, adsb.fi and adsb.lol', satellites: 'CelesTrak', quakes: 'the US Geological Survey', storms: 'NASA EONET', fires: 'NASA EONET', volcanoes: 'NASA EONET',
+  flights: 'adsb.fi, adsb.lol and OpenSky, open networks of volunteers with receivers; the routes come from adsbdb',
+  military: 'adsb.fi and adsb.lol', satellites: 'CelesTrak', quakes: 'the US Geological Survey', storms: 'NASA EONET', fires: 'NASA EONET', volcanoes: 'NASA EONET',
   rain: 'RainViewer', air: 'Open-Meteo and the Copernicus atmosphere service', weather: 'Open-Meteo', launches: 'The Space Devs', radio: 'Radio Browser', news: 'GDELT and BBC News',
   ships: "Fintraffic for the Baltic Sea, and aisstream.io for the rest of the world with the user's key", cameras: 'the road authorities of each city, live streams on YouTube, and Windy with a key'
 };
@@ -334,7 +334,7 @@ export function fetchLayer(id: LayerId, get: Get, a: Ask, x: Extra): Promise<Lay
     case 'flights':
       return planes(get, a);
     case 'military':
-      return military(get).then((r) => ({ from: 'airplanes.live, adsb.fi, adsb.lol', items: r.flatMap((p) => planeOf(p, 'military') ?? []).slice(0, a.most) }));
+      return military(get).then((r) => ({ from: 'adsb.fi, adsb.lol', items: r.flatMap((p) => planeOf(p, 'military') ?? []).slice(0, a.most) }));
     case 'satellites':
       return satellites(get);
     case 'quakes':

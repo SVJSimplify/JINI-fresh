@@ -1,10 +1,11 @@
 import type { Get } from './globe-layers.js';
 
 /**
- * Where the planes come from: four free networks that hear different parts of the world, each with its own limit. Two may be
- * asked every second and the other two only a few hundred times a day, which at one question every four seconds is gone in
- * half an hour. So a place is asked everywhere once, and then only where it is heard best: the open ones often, the measured
- * ones now and then. In between, the window lets every plane fly on by its own speed and heading.
+ * Where the planes come from: three free networks that hear different parts of the world, each with its own limit. On the same
+ * day one had 19 planes over Hyderabad and none over Delhi, and another none over Hyderabad and 40 over Delhi. One may be
+ * asked every second and the others only a few hundred times a day, which at one question every four seconds is gone in half
+ * an hour. So a place is asked everywhere once, and then only where it is heard best: the open one often, the measured ones
+ * now and then. In between, the window lets every plane fly on by its own speed and heading.
  */
 export interface Plane {
   hex: string;
@@ -20,7 +21,7 @@ export interface Plane {
   lon?: number;
   seen_pos?: number;
 }
-type NetId = 'live' | 'fi' | 'lol' | 'sky';
+type NetId = 'fi' | 'lol' | 'sky';
 interface Net {
   id: NetId;
   /** So long between two questions, in ms. */
@@ -41,7 +42,6 @@ const rows = (x: unknown): Plane[] => {
   });
 };
 const NETS: Record<NetId, Net> = {
-  live: { id: 'live', gap: 1100, near: (a, o, n) => `https://api.airplanes.live/v2/point/${a}/${o}/${n}`, read: readsb },
   fi: { id: 'fi', gap: 1100, near: (a, o, n) => `https://opendata.adsb.fi/api/v3/lat/${a}/lon/${o}/dist/${n}`, read: readsb },
   lol: { id: 'lol', gap: 250, day: 480, near: (a, o, n) => `https://api.adsb.lol/v2/lat/${a}/lon/${o}/dist/${n}`, read: readsb },
   sky: {
@@ -54,7 +54,6 @@ const NETS: Record<NetId, Net> = {
   }
 };
 const IDS = Object.keys(NETS) as NetId[];
-const FREE: NetId[] = ['live', 'fi'];
 
 interface State {
   turn: Promise<void>;
@@ -129,14 +128,10 @@ export const forgetPlanes = (): void => {
 /** How long an answer of this network is good for at this place, in ms. */
 function every(c: Cell, id: NetId): number {
   const n = (i: NetId): number => c.got.get(i)?.list.length ?? 0;
-  const open = Math.max(n('live'), n('fi'));
-  if (FREE.includes(id)) {
-    const best = n('live') >= n('fi') ? 'live' : 'fi';
-    if (open < 1) return 45_000;
-    return id === best ? 4500 : n(id) > open * 0.7 ? 20_000 : 90_000;
-  }
+  const open = n('fi');
+  if (id === 'fi') return open ? 4500 : 45_000;
   const s = nets[id];
-  // A measured one is worth its questions only where it hears clearly more than the open ones.
+  // A measured one is worth its questions only where it hears clearly more than the open one.
   const other = id === 'lol' ? open : Math.max(open, spent('lol') ? 0 : n('lol'));
   if (!n(id) && !other) return 60_000;
   if (n(id) <= other * 1.25 + (other ? 1 : 0)) return 10 * 60_000;
@@ -212,7 +207,7 @@ async function anyOf(get: Get, tail: string, ms: number): Promise<Plane[]> {
   if (old && Date.now() - old.at < ms) return old.got;
   let last: unknown;
   let empty = false;
-  for (const [id, base] of [['live', 'https://api.airplanes.live/v2'], ['fi', 'https://opendata.adsb.fi/api/v2'], ['lol', 'https://api.adsb.lol/v2']] as const) {
+  for (const [id, base] of [['fi', 'https://opendata.adsb.fi/api/v2'], ['lol', 'https://api.adsb.lol/v2']] as const) {
     if (!can(id) || (id === 'lol' && Date.now() - (lately.get(tail) ?? 0) < 60_000)) continue;
     if (id === 'lol') lately.set(tail, Date.now()), lately.size > 60 && lately.delete(lately.keys().next().value!);
     try {

@@ -24,7 +24,7 @@ const get = async (url: string) => {
   if (u.pathname.startsWith('/v2/lat/')) {
     const [, lat, lon] = /lat\/([-\d.]+)\/lon\/([-\d.]+)/.exec(u.pathname)!;
     body = { ac: Object.values(air).flat().filter((p) => apart({ lat: p.lat, lon: p.lon }, { lat: +lat!, lon: +lon! }) < 300) };
-  } else if (u.pathname.startsWith('/v2/callsign/')) body = { ac: air[u.pathname.split('/').at(-1)!] ?? [] };
+  } else if (/^(?:\/api)?\/v2\/callsign\//.test(u.pathname)) body = { ac: air[u.pathname.split('/').at(-1)!] ?? [] };
   else if (u.hostname === 'api.adsbdb.com') body = /IGO123/.test(url) ? { response: { flightroute: { callsign: '6E123', callsign_icao: 'IGO123', airline: { name: 'IndiGo' }, origin: port('Hyderabad', 'HYD', 17.24, 78.43, 'India'), destination: port('Delhi', 'DEL', 28.57, 77.1, 'India') } } } : /AIC?302/.test(url) ? { response: { flightroute: { callsign: 'AI302', callsign_icao: 'AIC302', airline: { name: 'Air India' }, origin: port('New Delhi', 'DEL', 28.57, 77.1, 'India'), destination: port('Sydney', 'SYD', -33.95, 151.18, 'Australia') } } } : { response: 'unknown callsign' };
   else if (u.hostname === 'celestrak.org') body = [ISS];
   else if (u.hostname === 'earthquake.usgs.gov') body = { features: quakes.map((q) => ({ id: q.id, properties: { mag: q.mag, place: '10 km S of Somewhere', time: q.at, url: 'https://x', tsunami: 0 }, geometry: { coordinates: [q.lon, q.lat, 10] } })) };
@@ -86,7 +86,7 @@ describe('the globe', () => {
     asked = asked.filter((u) => !u.includes('adsbdb'));
     // Three places, each once at the three networks that know numbers and types.
     const hosts = () => asked.filter((u) => !u.includes('adsbdb')).map((u) => new URL(u).hostname);
-    expect(new Set(hosts())).toEqual(new Set(['api.adsb.lol', 'api.airplanes.live', 'opendata.adsb.fi']));
+    expect(new Set(hosts())).toEqual(new Set(['api.adsb.lol', 'opendata.adsb.fi']));
     expect(hosts().filter((h) => h === 'api.adsb.lol')).toHaveLength(3);
     expect(g.state).toMatchObject({ layers: ['flights'], places: [{ name: 'Berlin' }, { name: 'Hyderabad' }, { name: 'Tokyo' }] });
     expect(g.state.focus!.km).toBeGreaterThan(8000);
@@ -96,7 +96,7 @@ describe('the globe', () => {
     now += 5_000;
     await g.data('flights');
     expect(hosts().filter((h) => h === 'api.adsb.lol')).toHaveLength(3);
-    expect(hosts().length).toBeLessThan(10);
+    expect(hosts().length).toBeLessThan(7);
   });
   it('knows where every plane comes from and goes to, and asks once for each', async () => {
     air = { X: [plane('a', 'IGO123', 20, 78.4), plane('b', 'IGO9', 20.1, 78.4), plane('c', 'VTXYZ', 20.2, 78.4)] };

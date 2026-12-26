@@ -26,13 +26,13 @@ describe('planes over a place', () => {
   };
   const none: Says = () => res({ ac: [] });
   const three: Says = () => res({ ac: [plane(1), plane(2), plane(3)] });
-  const [LIVE, FI, LOL, SKY] = ['api.airplanes.live', 'opendata.adsb.fi', 'api.adsb.lol', 'opensky-network.org'];
+  const [FI, LOL, SKY] = ['opendata.adsb.fi', 'api.adsb.lol', 'opensky-network.org'];
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse('2026-12-26T09:00:00Z'));
     forgetPlanes();
     [asked, heads] = [{}, []];
-    says = { [LIVE]: none, [FI]: none, [LOL]: three, [SKY]: () => res({ time: Date.now() / 1000, states: [] }) };
+    says = { [FI]: none, [LOL]: three, [SKY]: () => res({ time: Date.now() / 1000, states: [] }) };
   });
   afterEach(() => vi.useRealTimers());
 
@@ -41,11 +41,11 @@ describe('planes over a place', () => {
     expect(asked[LOL]).toBeLessThan(420);
     expect(asked[LOL]).toBeGreaterThan(150);
   });
-  it('where the open ones hear as well, the measured one is left alone', async () => {
-    says[LIVE] = three;
+  it('where the open one hears as well, the measured one is left alone', async () => {
+    says[FI] = three;
     for (let i = 0; i < 720; i++) expect((await over()).items).toHaveLength(3);
     expect(asked[LOL]).toBeLessThan(10);
-    expect(asked[LIVE]).toBeGreaterThan(600);
+    expect(asked[FI]).toBeGreaterThan(600);
   });
   it('one slow answer empties no sky, and planes fly on while it lasts', async () => {
     await over();
@@ -63,7 +63,7 @@ describe('planes over a place', () => {
     expect([m.name, Math.round(m.up! * 1000), m.fast]).toEqual(['AXB99', 3048, 560]);
   });
   it('puts what they hear together: each plane once, at its newest place', async () => {
-    says[LIVE] = () => res({ ac: [plane(1, { lat: 17.5, seen_pos: 0.2, t: undefined }), plane(4)] });
+    says[FI] = () => res({ ac: [plane(1, { lat: 17.5, seen_pos: 0.2, t: undefined }), plane(4)] });
     says[LOL] = () => res({ ac: [plane(1, { t: 'A320' }), plane(2)] });
     const l = await over();
     expect(l.items.map((m) => m.name).sort()).toEqual(['IGO11', 'IGO21', 'IGO41']);
@@ -83,7 +83,7 @@ describe('planes over a place', () => {
 
 it('knows its sources and names no other', async () => {
   const g = new Globe({ get: async () => res({}), kept: { get: () => undefined, set: () => undefined }, isOpen: () => true, changed: () => undefined, peek: () => undefined, tell: () => undefined, sky: () => '', earth: () => undefined, weather: async () => undefined, reminders: () => '', done: () => [], ships: () => undefined } as never);
-  for (const q of ['where do you get the flights from?', 'what are the sources for flights', 'where does the flight data come from', "what's your source for the planes"]) expect(await g.quick(q), q).toMatch(/airplanes\.live, adsb\.fi, adsb\.lol and OpenSky/);
+  for (const q of ['where do you get the flights from?', 'what are the sources for flights', 'where does the flight data come from', "what's your source for the planes"]) expect(await g.quick(q), q).toMatch(/adsb\.fi, adsb\.lol and OpenSky/);
   for (const q of ['where are you from', 'where do you get your sense of humour from', 'what is the source of the Nile']) expect(await g.quick(q), q).toBeUndefined();
   expect(SOURCES.flights).toMatch(/adsbdb/);
 });
