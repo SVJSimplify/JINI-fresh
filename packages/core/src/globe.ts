@@ -223,7 +223,7 @@ export class Globe {
     const a = p.at as Mark | null | undefined;
     // A sentence takes longer than a finger stays still.
     const at = a && typeof a.id === 'string' && typeof a.info === 'string' ? { ...a, info: a.info.slice(0, 600), name: String(a.name).slice(0, 120) } : undefined;
-    this.seen = { on, at: at ?? (on ? this.seen.at : undefined), until: at ? this.now() + 3600_000 : Math.min(this.seen.until, this.now() + 4000), middle: on && m ? { lat: n(m.lat), lon: n(m.lon), km: Math.max(20, n(m.km)) } : undefined };
+    this.seen = { on, at: at ?? (on ? this.seen.at : undefined), until: at ? this.now() + 3600_000 : Math.min(this.seen.until, this.now() + 40_000), middle: on && m ? { lat: n(m.lat), lon: n(m.lon), km: Math.max(20, n(m.km)) } : undefined };
     if (!on) this.had.clear();
   }
   private map?: { at: number; url: Promise<string> };
@@ -876,6 +876,14 @@ export class Globe {
     return { route, at, left, say: `${name}${way}: ${at.info.split('. ').at(-1)}${left ? ` About ${left < 90 ? `${Math.round(left)} minutes` : `${(left / 60).toFixed(1)} hours`} to go, landing around ${clock(this.now() + left * 60_000, route?.to?.tz)}${route?.to?.tz ? ' there' : ''}.` : ''}` };
   }
 
+  /** What is pointed at, as it is known by now: a plane gets its route a moment after it came up. */
+  private pointed(): Mark | undefined {
+    const at = this.seen.at;
+    if (!at?.call || at.trip) return at;
+    const now = (this.shownNow.get('flights') ?? []).find((m) => m.id === at.id);
+    const r = this.routed.get(at.call)?.r;
+    return now?.trip ? { ...at, trip: now.trip } : r?.from && r.to ? { ...at, trip: { from: r.from, to: r.to, airline: r.airline } } : at;
+  }
   /** What is pointed at, in words. A plane gets its airline and its route. */
   async about(m: Mark): Promise<string> {
     // Close enough to mean a house or a street, and not the country.
@@ -884,8 +892,35 @@ export class Globe {
       if (h) return `${h.label}${['place', 'yes'].includes(h.what) ? '' : `, ${/^[aeiou]/i.test(h.what) ? 'an' : 'a'} ${h.what}`}.`;
     }
     if (!m.call) return m.info;
-    const r = await this.route(m.call).catch(() => undefined);
+    const r = { ...(await this.route(m.call).catch(() => undefined)) };
+    // What its card says is known here too.
+    if (m.trip && !(r.from && r.to)) Object.assign(r, { from: m.trip.from, to: m.trip.to, airline: r.airline ?? m.trip.airline });
     return `${r?.airline ? `That is ${r.airline}, flight ` : 'That is '}${m.info.split('. ')[0]!}${r?.from && r.to ? `, on its way from ${r.from.name} to ${r.to.name}` : ''}. ${m.info.split('. ').slice(1).join('. ')}`;
+  }
+
+  /** From where to where one plane flies, and how long still: what its card says, in a sentence. */
+  private trips_(m: Mark, r?: { airline?: string; from?: { name: string }; to?: { name: string } }): string {
+    const [from, to] = [m.trip?.from.name ?? r?.from?.name, m.trip?.to.name ?? r?.to?.name];
+    const who = `${r?.airline ?? m.trip?.airline ? `${r?.airline ?? m.trip?.airline} ` : ''}${m.name}`;
+    if (!from || !to) return `${who} does not publish its route. ${m.info.split('. ').slice(1).join('. ')}`.trim();
+    const left = m.trip?.left;
+    return `${who} is flying from ${from} to ${to}${left ? `, and lands in about ${lasts(left)}` : ''}.`;
+  }
+  /** The routes of what is on the screen, the ones that land next first. */
+  private routesHere(): string | undefined {
+    const all = this.shownNow.get('flights') ?? [];
+    const known = all.filter((m) => m.trip).sort((a, b) => (a.trip!.left ?? 1e9) - (b.trip!.left ?? 1e9));
+    if (!all.length) return undefined;
+    if (!known.length) return `${all.length === 1 ? 'The one plane there does' : `None of the ${all.length} planes there`} ${all.length === 1 ? 'not publish its' : 'has published its'} route yet.`;
+    return `${known.slice(0, 5).map((m) => `${m.name} from ${m.trip!.from.name} to ${m.trip!.to.name}`).join('; ')}${known.length > 5 ? `; and ${known.length - 5} more with a known route` : ''}.${all.length > known.length ? ` ${all.length - known.length} more do not say.` : ''}`;
+  }
+  /** "Any from Istanbul to Dubai?", out of what is on the screen. */
+  private between(from: string, to: string): string | undefined {
+    const all = (this.shownNow.get('flights') ?? []).filter((m) => m.trip);
+    if (!all.length) return undefined;
+    const got = sift(all.map((m) => ({ m, far: 0 })), `from ${from} to ${to}`, this.now());
+    const cap = (x: string) => x.replace(/\b\w/g, (c) => c.toUpperCase());
+    return got.length ? `${got.length === 1 ? 'One' : got.length} from ${cap(from)} to ${cap(to)}: ${got.slice(0, 4).map((x) => `${x.m.name}${x.m.trip!.left ? `, lands in about ${lasts(x.m.trip!.left)}` : ''}`).join('; ')}.` : `None of the ${all.length} with a known route here flies from ${cap(from)} to ${cap(to)}.`;
   }
 
   // ---- people, trips and things
@@ -1150,7 +1185,7 @@ export class Globe {
     try {
       // Where the numbers come from is a fact, and nothing to be guessed.
       const src = m('(?:so |and )?where (?:do|does|are|is|did) (?:you|the globe|it|jini|this|that|these|those|they|the|your)(?: (?:get|getting|pull|take|find))?(?: (?:the|your|this|that|its|all(?: the)?))?(?: ?(.{3,30}?))?(?: (?:data|info(?:rmation)?|numbers|feeds?))?(?: (?:coming |come )?from)') ?? m('(?:what|which|who)(?: (?:is|are)|\'s)?(?: (?:the|your|its|this))?(?: (?:primary|main|data|flight))* (?:data )?sources?(?: (?:for|of|behind)(?: the)?(?: (.{3,30}?))?)?(?: do you use| are you using)?');
-      if (src && (on || src[1])) {
+      if (src && (on || src[1]) && !(/\b(?:coming|flying|come)\b/i.test(s) && !/\b(?:data|info|numbers?|feeds?|positions?)\b/i.test(s))) {
         const w = src[1]?.replace(/^(?:the|your|all|live)\s+/i, '').replace(/\s+(?:data|info(?:rmation)?|feeds?|positions?)$/i, '');
         const l = w && !/^(?:data|info(?:rmation)?|this|that|it)$/i.test(w) ? this.layer(w) : undefined;
         const which = l ? [l] : !w || /^(?:data|info(?:rmation)?|this|that|it)$/i.test(w) ? this.state.layers.filter((x) => SOURCES[x]) : [];
@@ -1274,7 +1309,24 @@ export class Globe {
       if (!on) return undefined;
       r = m('(?:show me|find|find me|are there(?: any)?|where are|any) (?:the |some |nearest |nearby )*(.{3,40}?) (?:near|around|close to|nearby)(?: (.{2,60}?))?');
       if (r && kindWord(r[1]!)) return await this.nearby(r[1]!, r[2]);
-      const at = this.seen.at ?? undefined;
+      const at = this.pointed();
+      // "Where is this one going?", with a finger on it, following it, or by its number.
+      r = m("(?:and |so )?(?:where(?:'|’)?s|where is|where are|what(?:'|’)?s|what is|tell me|say|read(?: me)?|do you know|can you (?:see|read|tell me))(?: (?:where|the|its|his|their|this|that|it|these|those|they|them|all|flights?|planes?|aircraft|one|ones|of|is|are|for))*(?: ([a-z]{2,3} ?-?\\d{1,4}[a-z]{0,2}))?(?: (?:is|are|it|this|that|they|one|plane|flight))*(?: (?:going|headed|heading|flying|bound|off|coming|come|landing|arriving|leaving|route|routes|destination|destinations|origin|from|to|for|and|or|it|this|that|these|those|they|of|the|plane|flight|one|goes|go))+");
+      if (r && /going|head|flying|bound|coming|come|landing|arriving|route|destination|origin|from|goes/i.test(s)) {
+        if (r[1]) {
+          const f = await this.flight(r[1], false).catch(() => undefined);
+          if (f) return f.say;
+        }
+        const many = /\b(?:these|those|they|them|all|flights|planes|ones|are|routes)\b/i.test(s);
+        const one = !many && (at?.call && this.now() < this.seen.until ? at : (this.shownNow.get('flights') ?? []).find((x) => x.id === this.state.follow));
+        const said = one ? this.trips_(one, (await this.route(one.call!).catch(() => undefined)) ?? undefined) : this.state.layers.includes('flights') ? this.routesHere() : undefined;
+        if (said) return said;
+      }
+      r = m('(?:which |any |is there (?:a |any )?|are there (?:any )?|show me (?:the )?|find (?:me )?(?:a |the )?)?(?:flights?|planes?|one|ones)?(?: (?:that |which )?(?:is|are|goes|go|going|flying))* ?from (.{2,30}?) to (.{2,30}?)');
+      if (r && this.state.layers.includes('flights')) {
+        const said = this.between(r[1]!, r[2]!);
+        if (said) return said;
+      }
       if (at && this.now() < this.seen.until && m("(?:what(?:'|’)?s|what is|what was|who(?:'|’)?s|which (?:one|plane|flight|ship) is|tell me about|and) (?:this|that|it)(?: one| plane| flight| ship| thing| star| satellite)?")) return await this.about(at);
       if (at && m('(?:follow|track|stay with) (?:this|that|it|him|her)(?: one| plane| flight| ship| satellite)?')) return this.set({ follow: at.id }, false), `Following ${at.name}.`;
       if (m('(?:stop following|let (?:it|go)(?: go)?|leave it)') && this.state.follow) return this.set({ follow: undefined }, false), 'Let go.';
@@ -1313,7 +1365,7 @@ export class Globe {
   /** For the model: what is on the globe while the user looks at it. */
   page(): string {
     const s = this.state;
-    const at = this.seen.on && this.seen.at && this.now() < this.seen.until ? this.seen.at : undefined;
+    const at = this.seen.on && this.now() < this.seen.until ? this.pointed() : undefined;
     const know = [this.home() ? `Home is ${this.home()!.name}.` : '', this.people().length ? `People on the globe: ${this.people().map((p) => `${p.who} in ${p.name}`).join(', ')}.` : '', this.trips().length ? `Trips: ${this.trips().map((t) => `${t.to.name} on ${t.date}${t.flight ? ` with ${t.flight}` : ''} (id ${t.id})`).join('; ')}.` : '', this.alerts().length ? `Watching for the user: ${this.alerts().map((a) => `${a.name} (id ${a.id})`).join('; ')}.` : ''].filter(Boolean).join(' ');
     if (!this.seen.on) return know ? `\n${know}` : '';
     return `\nThe user is looking at your globe${s.sky ? `, at the sky over ${s.sky.name}` : ''}. On it: ${s.layers.map((l) => LAYERS[l].label).join(', ') || 'nothing yet'}${s.places.length ? `, over ${list(s.places.map((p) => p.name))}` : ''}.${s.street ? ` In front of it: a photo of the street at ${s.street.name}${s.street.photo ? '' : ' (none was found)'}.` : ''}${s.areas.length ? ` Marked areas: ${s.areas.map((a) => `${a.name} (${Math.round(a.km)} km around ${a.lat.toFixed(2)}, ${a.lon.toFixed(2)}${a.note ? `, ${a.note}` : ''})`).join('; ')}.` : ''}${s.pins.length ? ` Needles in: ${s.pins.slice(0, 8).map((p) => p.name).join(', ')}.` : ''}${!s.sky && this.seen.middle ? ` The middle of the view is ${this.whereabouts(this.seen.middle)}, and it is about ${round(this.seen.middle.km, this.seen.middle.km < 30 ? 1 : 10)} km from top to bottom.` : ''}${at ? ` They point at: ${factsOf(at, this.now())}.` : ''}${this.digest()} ${know}`;

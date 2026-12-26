@@ -170,7 +170,7 @@ describe('the globe', () => {
     g.look({ on: true, middle: { lat: 17, lon: 78, km: 400 } });
     now += 2000;
     expect(await g.quick('follow it')).toBe('Following AIC302.');
-    now += 9000;
+    now += 60_000;
     expect(await g.quick('what is that')).toBeUndefined();
     expect(await g.quick('closer')).toBe('Closer.');
     expect(await g.quick('go to Goa')).toBe('Goa, India.');
