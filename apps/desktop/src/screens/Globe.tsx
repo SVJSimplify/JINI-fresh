@@ -186,6 +186,7 @@ export function GlobeScreen() {
                 </div>
                 <p className="globe-hint">{g.look.globe === "auto" ? `Now: ${LIGHT.find(([l]) => l === g.level)![1].toLowerCase()}. It steps down by itself when the picture gets choppy.` : "Light shows fewer things with simpler coasts, and refreshes less often."}</p>
               </section>
+              {known && <FlightKey has={known.flight ?? ""} />}
               {known && <WindyKey has={known.windy ?? ""} />}
               {known && <ShipKey has={known.ships} />}
               <p className="globe-hint">{[...new Set(Object.values(doing).map((d) => d.from).filter(Boolean))].map((f) => f).join(", ") || "Every layer says here where it comes from."}</p>
@@ -396,6 +397,29 @@ function Mine() {
         <p key={kind + id} className="globe-row"><span>{name}<small>{more}</small></span><button className="mini" onClick={() => away(kind, id)} aria-label={`Remove ${name}`} title="Remove"><X size={14} /></button></p>
       ))}
       {!rows.length && <p className="globe-hint">Say "my sister Priya lives in Pune", "I'm flying to Tokyo on Friday" or "tell me when the ISS comes over", and it shows up here.</p>}
+    </section>
+  );
+}
+
+function FlightKey({ has }: { has: string }) {
+  const act = useAct();
+  const [key, setKey] = useState("");
+  const [now, setNow] = useState(has);
+  const put = (k: string) => void act(() => client.call("globe.flightKey", { key: k }, 15_000), k ? "Your own key is used for flights from now on" : "The key is gone").then((ok) => ok && (setKey(""), setNow(k ? "set" : "")));
+  return (
+    <section>
+      <h2>More flights</h2>
+      {now ? (
+        <p className="globe-row"><span>Your adsb.lol key is in use</span><button className="mini" onClick={() => put("")} aria-label="Remove the flight key"><X size={14} /></button></p>
+      ) : (
+        <>
+          <form className="globe-home" onSubmit={(e) => (e.preventDefault(), key.trim() && put(key.trim()))}>
+            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key from adsb.lol" aria-label="adsb.lol key" autoComplete="off" />
+            <button disabled={!key.trim()}>Set</button>
+          </form>
+          <p className="globe-hint">Flights need no key. Over some places, India among them, only one network hears well, and it answers a few hundred times a day. A free key makes that more: <button onClick={() => void client.call("link.open", { url: "https://www.adsb.lol/docs/open-data/api" })}>how to get one</button>.</p>
+        </>
+      )}
     </section>
   );
 }

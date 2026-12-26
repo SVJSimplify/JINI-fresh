@@ -57,6 +57,7 @@ import { Cards, sayWeather, sky, weatherAt } from './cards.js';
 import { Active, type Player } from './active.js';
 import { Channels } from './channels.js';
 import { Globe } from './globe.js';
+import { setFlightKey } from './globe-planes.js';
 import { filmsAt } from './globe-video.js';
 import { Ships } from './globe-ships.js';
 import { placesPage, placeTool, SAY_PLACE, wantsPlace } from './places.js';
@@ -650,6 +651,7 @@ export class Jini extends EventEmitter {
       ...(this.own.which() ? { browser: { pages: () => this.own.pages(), open: (k: string, url: string) => this.own.open(k, url), hold: (k: string, on: boolean) => this.own.hold(k, on) } } : {})
     });
     this.tools.registerAll(this.cards.tools());
+    setFlightKey(this.store.getSetting<string>('globe.flightKey') ?? '');
     this.globe = new Globe({
       get: this.webFetch,
       earth: (earth) => void this.setLook({ earth }, true),

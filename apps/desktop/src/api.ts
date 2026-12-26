@@ -119,6 +119,7 @@ export type RpcMethod =
   | "globe.do"
   | "globe.shipKey"
   | "globe.windyKey"
+  | "globe.flightKey"
   | "globe.picture"
   | "cards.list"
   | "cards.act"

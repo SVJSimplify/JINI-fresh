@@ -84,17 +84,19 @@ describe('the globe', () => {
     const say = await g.quick('Show me the flights over Berlin, Hyderabad, and also Tokyo.');
     expect(say).toBe('1 plane over Berlin, 1 over Hyderabad and 2 over Tokyo.');
     asked = asked.filter((u) => !u.includes('adsbdb'));
-    expect(asked).toHaveLength(3);
-    expect(asked.every((u) => u.includes('api.adsb.lol/v2/lat/'))).toBe(true);
+    // Three places, each once at the three networks that know numbers and types.
+    const hosts = () => asked.filter((u) => !u.includes('adsbdb')).map((u) => new URL(u).hostname);
+    expect(new Set(hosts())).toEqual(new Set(['api.adsb.lol', 'api.airplanes.live', 'opendata.adsb.fi']));
+    expect(hosts().filter((h) => h === 'api.adsb.lol')).toHaveLength(3);
     expect(g.state).toMatchObject({ layers: ['flights'], places: [{ name: 'Berlin' }, { name: 'Hyderabad' }, { name: 'Tokyo' }] });
     expect(g.state.focus!.km).toBeGreaterThan(8000);
     expect(states.at(-1)![1]).toBe(true);
     // Again within a few seconds: the same answer, not another question.
     await g.data('flights');
-    expect(asked).toHaveLength(3);
     now += 5_000;
     await g.data('flights');
-    expect(asked).toHaveLength(6);
+    expect(hosts().filter((h) => h === 'api.adsb.lol')).toHaveLength(3);
+    expect(hosts().length).toBeLessThan(10);
   });
   it('knows where every plane comes from and goes to, and asks once for each', async () => {
     air = { X: [plane('a', 'IGO123', 20, 78.4), plane('b', 'IGO9', 20.1, 78.4), plane('c', 'VTXYZ', 20.2, 78.4)] };

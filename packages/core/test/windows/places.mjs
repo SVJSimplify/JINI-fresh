@@ -31,6 +31,28 @@ for (const [q, lat, lon] of [['Charminar', 17.3616, 78.4747], ['Hitech City, Hyd
   const n = p?.id ? await s.step(p.id, 1).catch((e) => ({ e: e.message })) : undefined;
   ck(`the street at ${q}`, !!p?.id, p?.id ? `${p.from}, ${p.far} m, ${p.round ? 'round' : 'flat'}, ${new Date(p.taken ?? 0).getFullYear()}, ${p.by ?? '-'}, ${p.licence}, ${Math.round((await s.picture(p.id)).length / 1370)} kB, on: ${n?.id ? 'yes' : (n?.e ?? 'no')}` : (p?.e ?? 'none'));
 }
+// Which network hears what, one question each, and what Jini makes of it.
+import { planesNear } from '../../dist/globe-planes.js';
+for (const [name, lat, lon] of [['Hyderabad', 17.4, 78.5], ['Delhi', 28.6, 77.2], ['London', 51.5, -0.1], ['Tokyo', 35.7, 139.8]]) {
+  const heard = {};
+  const count = async (url, init) => {
+    const h = new URL(url).hostname;
+    try {
+      const x = await get(url, init);
+      const t = await x.text();
+      heard[h] = x.ok ? (((j) => (j.ac ?? j.aircraft ?? j.states ?? []).length)(JSON.parse(t))) : `error ${x.status} ${t.slice(0, 160)}`;
+      return { ok: x.ok, status: x.status, text: async () => t };
+    } catch (e) {
+      heard[h] = e.message;
+      throw e;
+    }
+  };
+  const n = await planesNear(count, lat, lon, 86).then((l) => l.length, (e) => e.message);
+  await new Promise((r) => setTimeout(r, 4000));
+  ck(`planes over ${name}`, n > 0, `${n}: ${JSON.stringify(heard)}`);
+}
+const os = await get('https://opensky-network.org/api/states/all?lamin=15.9&lomin=77&lamax=18.9&lomax=80').then(async (r) => `${r.status} ${((await r.text()).match(/\["[0-9a-f]{6}"/g) ?? []).length} planes`, (e) => e.message);
+console.log('   OpenSky over Hyderabad:', os);
 // Planes over a busy place, and where they come from and go to.
 const air = (await (await fetch('https://api.adsb.lol/v2/lat/51.47/lon/-0.45/dist/60', { headers: { 'user-agent': 'Jini/0.2 (https://github.com/SVJSimplify/JINI-fresh)' } })).json()).ac.filter((x) => /^[A-Z]{3}\d/.test(x.flight ?? '')).slice(0, 40).map((x) => ({ call: x.flight.trim(), lat: x.lat, lon: x.lon }));
 const r = (await Promise.all(air.slice(0, 12).map((x) => routeOf(get, x.call)))).filter((x) => x?.from && x.to);

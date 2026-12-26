@@ -549,7 +549,7 @@ void main(){ float d = length(vQ); vec3 c = mix(toned(uFlame, vC.x), vec3(1.), .
     for (const m of shown.keys()) this.glides.delete(m);
     for (const m of data.items) {
       const turn = this.moves ? (m.fast ?? 0) / 3600 / KM : 0;
-      const old = m.at ? Math.max(0, Math.min(60, (Date.now() - m.at) / 1000)) : 0;
+      const old = m.at ? Math.max(0, Math.min(150, (Date.now() - m.at) / 1000)) : 0;
       let [p, d] = onward(spot(m.lat, m.lon), heading(m.lat, m.lon, m.way ?? 0), turn * old);
       let speed = turn;
       const was = shown.get(m.id);
