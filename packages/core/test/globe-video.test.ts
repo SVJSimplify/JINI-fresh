@@ -19,7 +19,9 @@ describe('live video', () => {
     // This one may not be shown anywhere else.
     if (url.includes('/oembed')) return res('{}', url.includes('fffffffffff') ? 401 : 200);
     if (url.includes('api.windy.com')) return init?.headers?.['x-windy-api-key'] === 'good' ? res(JSON.stringify({ webcams: [{ webcamId: 1, title: 'Day', status: 'active', location: { latitude: 35.6, longitude: 139.7 }, player: { day: 'https://webcams.windy.com/webcams/public/embed/player/1/day' } }, { webcamId: 2, title: 'Now', status: 'active', location: { latitude: 35.9, longitude: 139.7 }, player: { live: { available: true, embed: 'https://webcams.windy.com/webcams/public/embed/player/2/live' } } }, { webcamId: 3, title: 'Bad', status: 'active', location: { latitude: 35.9, longitude: 139.7 }, player: { day: 'https://evil.example/x' } }] })) : res('', 401);
-    if (url.includes('cctvStatusD07')) return res(JSON.stringify({ data: [0, 1, 2].map((i) => ({ cctv: { inService: 'true', location: { locationName: `I-5 no ${i}`, nearbyPlace: 'Los Angeles', latitude: String(34.05 + i / 100), longitude: '-118.24' }, imageData: { streamingVideoURL: ['https://wzmedia.dot.ca.gov/D7/CCTV-1.stream/playlist.m3u8', '', 'https://evil.example/a.m3u8'][i], static: { currentImageURL: `https://cwwp2.dot.ca.gov/data/d7/cctv/image/${i}/${i}.jpg` } } } })) }));
+    if (url.endsWith('playlist.m3u8')) return res('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nchunks.m3u8\n');
+    if (url.endsWith('chunks.m3u8')) return url.includes('CCTV-2') ? res('gone', 404) : res('#EXTM3U\n#EXTINF:4,\na.ts\n');
+    if (url.includes('cctvStatusD07')) return res(JSON.stringify({ data: [0, 1, 2].map((i) => ({ cctv: { inService: 'true', location: { locationName: `I-5 no ${i}`, nearbyPlace: 'Los Angeles', latitude: String(34.05 + i / 100), longitude: '-118.24' }, imageData: { streamingVideoURL: ['https://wzmedia.dot.ca.gov/D7/CCTV-1.stream/playlist.m3u8', 'https://wzmedia.dot.ca.gov/D7/CCTV-2.stream/playlist.m3u8', 'https://evil.example/a.m3u8'][i], static: { currentImageURL: `https://cwwp2.dot.ca.gov/data/d7/cctv/image/${i}/${i}.jpg` } } } })) }));
     return res('[]', 404);
   };
   beforeEach(() => (asked = []));
@@ -33,7 +35,7 @@ describe('live video', () => {
     const s = (title: string) => ({ id: 'x', title, by: '' });
     expect(fits(s('Times Square Live Cam NYC'), 'Times Square')).toBeGreaterThan(1);
     expect(fits(s('São Paulo ao vivo webcam'), 'Sao Paulo')).toBeGreaterThan(0);
-    for (const t of ['Times Square lofi beats live cam', 'NYC live cam', 'Times Square walking tour']) expect(fits(s(t), 'Times Square'), t).toBe(0);
+    for (const t of ['Times Square lofi beats live cam', 'NYC live cam', 'Times Square walking tour', 'Times Square departures board live cam']) expect(fits(s(t), 'Times Square'), t).toBe(0);
   });
   it('leaves out what may only be seen on YouTube', async () => {
     const m = await streamsAt(get, tokyo);
@@ -49,7 +51,7 @@ describe('live video', () => {
   });
   it('knows which roads of California send live pictures', async () => {
     const la = await CAMERA_CITIES.find((c) => c.near.name === 'Los Angeles')!.get(get as never);
-    expect(la.map((m) => m.film?.src)).toEqual(['https://wzmedia.dot.ca.gov/D7/CCTV-1.stream/playlist.m3u8', undefined, undefined]);
+    expect(la.map((m) => m.film?.src)).toEqual(['https://wzmedia.dot.ca.gov/D7/CCTV-1.stream/playlist.m3u8', 'https://wzmedia.dot.ca.gov/D7/CCTV-2.stream/playlist.m3u8', undefined]);
   });
   it('shows them when somebody says so', async () => {
     const states: { wall?: { film?: unknown }[] }[] = [];

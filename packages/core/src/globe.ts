@@ -3,7 +3,7 @@ import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
-import { FAMOUS, filmsAt } from './globe-video.js';
+import { FAMOUS, filmsAt, running } from './globe-video.js';
 import { longAgo, Past, type Track } from './globe-past.js';
 import { regionOf } from './globe-regions.js';
 import { named, sights, Tour, WONDERS, type TourState } from './globe-tour.js';
@@ -764,7 +764,7 @@ export class Globe {
       // "Here" has no name to look for.
       const [f, roads, still] = await Promise.all([
         p.name === 'here' ? [] : films(p).catch(() => [] as Mark[]),
-        camerasAt(this.d.get, [p], 4, false, true).then((r) => r.items, () => [] as Mark[]),
+        camerasAt(this.d.get, [p], 12, false, true).then((r) => running(this.d.get, r.items, 4)).catch(() => [] as Mark[]),
         live || world ? [] : camerasAt(this.d.get, [p], each, false).then((r) => r.items, () => [] as Mark[])
       ]);
       // Four films at once are enough for any PC.

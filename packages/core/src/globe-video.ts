@@ -58,7 +58,7 @@ export function readStreams(html: string): Stream[] {
 }
 const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const CAM = /\b(?:live ?-?cams?|web ?-?cams?|cams?|cameras?|cctv|live ?view|skyline|street ?view|city ?view|panorama|crossing|skycam|ptz)\b|ライブカメラ|定点/i;
-const NOT = /\b(?:news|noticias|radio|music|lo-?fi|jazz|beats|gta|roblox|minecraft|simulator|game ?play|asmr|podcast|election|breaking|sermon|mass|debate|trading|crypto|bitcoin|cricket|football|match|walk(?:ing)?|driving|cab ?view|irl|tarot|slots?|casino|police scanner|sleep|study|relax(?:ing)?|replay|archive)\b/i;
+const NOT = /\b(?:news|noticias|radio|music|lo-?fi|jazz|beats|gta|roblox|minecraft|simulator|game ?play|asmr|podcast|election|breaking|sermon|mass|debate|trading|crypto|bitcoin|cricket|football|match|walk(?:ing)?|driving|cab ?view|irl|tarot|slots?|casino|police scanner|sleep|study|relax(?:ing)?|replay|archive|departures|arrivals|radar)\b/i;
 const LOOSE = new Set(['the', 'city', 'crossing', 'square', 'beach']);
 /** Whether a stream is a camera that looks at this place, and how surely. */
 export function fits(s: Stream, place: string): number {
@@ -66,7 +66,9 @@ export function fits(s: Stream, place: string): number {
   const all = plain(place.split(',')[0]!).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
   const words = all.filter((w) => !LOOSE.has(w));
   if (!words.length || !words.every((w) => t.includes(w)) || NOT.test(s.title)) return 0;
-  return (CAM.test(s.title) ? 2 : 0) + (CAM.test(s.by) ? 1 : 0) + (all.every((w) => t.includes(w)) ? 0.5 : 0) + (/24 ?[/x] ?7|4k/i.test(s.title) ? 0.5 : 0);
+  // Venice Beach is not Venice.
+  const other = !/beach/i.test(place) && words.some((w) => t.includes(`${w} beach`)) ? 2 : 0;
+  return (CAM.test(s.title) ? 2 : 0) - other + (CAM.test(s.by) ? 1 : 0) + (all.every((w) => t.includes(w)) ? 0.5 : 0) + (/24 ?[/x] ?7|4k/i.test(s.title) ? 0.5 : 0);
 }
 const clean = (s: string): string => s.replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F]/gu, '').replace(/[【】[\]|｜]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
@@ -87,6 +89,24 @@ export const stream = (s: Stream, place: Place, i = 0): Mark => ({
   id: `c:yt${s.id}`, layer: 'cameras', name: clean(s.title) || place.name, lat: place.lat + (i ? 0.004 * Math.sin(i * 1.7) : 0), lon: place.lon + (i ? 0.004 * Math.cos(i * 1.7) : 0), size: 0.5,
   info: `A live camera in ${place.name}, by ${clean(s.by) || 'someone'} on YouTube.`, link: `${YOU}/watch?v=${s.id}`, film: { kind: 'youtube', src: s.id, live: true }
 });
+
+/** Whether a stream sends something now. Many cameras along the road are switched off, and their list does not say so. */
+export async function runs(get: Get, src: string): Promise<boolean> {
+  const read = async (u: string): Promise<string> => ((r) => (r.ok ? r.text() : ''))(await get(u, { signal: AbortSignal.timeout(3500) }));
+  try {
+    const all = await read(src);
+    if (all.includes('#EXTINF')) return true;
+    const next = all.startsWith('#EXTM3U') && all.split('\n').find((l) => l.trim() && !l.startsWith('#'));
+    return !!next && (await read(new URL(next.trim(), src).href)).includes('#EXTINF');
+  } catch {
+    return false;
+  }
+}
+/** The first few that are really there, in their order. */
+export async function running(get: Get, marks: Mark[], most: number): Promise<Mark[]> {
+  const on = await Promise.all(marks.map((m) => (m.film?.kind === 'hls' ? runs(get, m.film.src) : true)));
+  return marks.filter((_, i) => on[i]).slice(0, most);
+}
 
 interface Windy {
   webcams?: { webcamId: number; title?: string; status?: string; location?: { latitude: number; longitude: number; city?: string }; player?: Record<string, unknown>; urls?: { detail?: string } }[];
