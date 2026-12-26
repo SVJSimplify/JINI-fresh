@@ -11,7 +11,7 @@ const res = process.argv[2];
 const data = mkdtempSync(join(tmpdir(), 'jini-installed-'));
 const core = spawn(join(res, process.platform === 'win32' ? 'node.exe' : 'node'), [join(res, 'jini-core.mjs')], { cwd: data, env: { ...process.env, JINI_DATA_DIR: data, JINI_PORT: '7798', JINI_PAIR_PORT: '7797' }, stdio: ['ignore', 'pipe', 'inherit'] });
 const stop = (code) => (core.kill(), process.exit(code));
-setTimeout(() => (console.error('it took too long'), stop(1)), 90000).unref();
+setTimeout(() => (console.error('it took too long'), stop(1)), 240000).unref();
 let out = '';
 const token = await new Promise((ok) => core.stdout.on('data', (d) => ((out += d), /JINI_TOKEN=(\S+)/.exec(out) && ok(/JINI_TOKEN=(\S+)/.exec(out)[1]))));
 
@@ -48,6 +48,15 @@ try {
     assert.equal(vad.isDetected(), false);
     console.log('the voice engine loads, and tells speech from silence');
   }
+  // The check that people run on their own PC, here on this one. Voice, model and agents are not set up on it.
+  await call('check.start', { kind: 'quick' });
+  let state;
+  do {
+    await new Promise((r) => setTimeout(r, 1000));
+    state = await call('check.state');
+  } while (state.running);
+  console.log((await call('check.report', { version: 'installed' })).text);
+  if (process.platform === 'win32') for (const id of ['memory', 'terminal', 'files', 'schedule', 'apps', 'browser']) assert.equal(state.items.find((x) => x.id === id).state, 'ok', `${id}: ${state.items.find((x) => x.id === id).say}`);
   stop(0);
 } catch (e) {
   console.error(e);

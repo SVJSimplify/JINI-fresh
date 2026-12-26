@@ -180,6 +180,7 @@ export type JiniEvent =
   | { type: 'active.changed'; items: ActiveItem[] }
   | { type: 'cards.changed'; cards: Card[]; /** The one that has just come up. */ fresh?: string }
   | { type: 'workshop.changed' }
+  | { type: 'check.changed'; state: import('./checkup.js').CheckState }
   /** What a shared terminal printed. */
   | { type: 'shell.data'; id: string; data: string }
   | { type: 'shells.changed' }

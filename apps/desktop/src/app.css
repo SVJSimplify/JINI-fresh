@@ -1545,3 +1545,16 @@ html[data-theme="light"] .astryx-toast { --color-icon-primary: #f3f2ed; --color-
 .now-pill small { color: var(--quiet); font-size: 12px; }
 .now-pill > svg:last-child { color: var(--quiet); transform: rotate(180deg); transition: transform var(--quick) var(--ease); }
 .now-open .now-pill > svg:last-child { transform: none; }
+
+/* Check Jini */
+.check-note { max-width: 68ch; margin: -6px 0 10px; color: var(--color-text-secondary); }
+.check-row { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.check-row > .dot { flex: 0 0 96px; }
+.check-row .row-text p { -webkit-line-clamp: 5; user-select: text; }
+.check-row[data-state="running"] > .dot i { animation: check-pulse 0.9s ease-in-out infinite alternate; }
+.check-mine { display: flex; gap: 6px; }
+.check-mine button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; border: 1px solid var(--color-border); color: var(--quiet); background: none; cursor: pointer; }
+.check-mine button:hover { color: var(--color-text-primary); }
+.check-mine button[aria-pressed="true"] { color: var(--color-text-primary); background: var(--color-background-muted); border-color: currentColor; }
+.check-report { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 13px; line-height: 1.55; }
+@keyframes check-pulse { from { opacity: 0.25; } }

@@ -535,6 +535,20 @@ export async function startServer(jini: Jini, opts: ServerOptions = {}): Promise
     'extensions.remove': (p) => ({ ok: jini.extensions.remove(String(p.id ?? '')) }),
     'extensions.source': (p) => jini.extensions.source(String(p.id ?? ''), typeof p.version === 'number' ? p.version : undefined),
     'system.stats': () => stats(),
+    // What the check does, it does as the user: a phone may look, not start it.
+    'check.state': () => jini.checkup.state(),
+    'check.start': (p, from) => {
+      if (from === 'phone') throw new Error('Start the check on the PC');
+      return jini.checkup.start(p.kind === 'full' ? 'full' : 'quick', Array.isArray(p.only) ? p.only.map(String) : undefined);
+    },
+    'check.stop': () => (jini.checkup.stop(), true),
+    'check.report': (p) => ({
+      text: jini.checkup.report({
+        version: typeof p.version === 'string' ? p.version.slice(0, 40) : undefined,
+        window: Array.isArray(p.window) ? p.window.slice(0, 20).map(String) : undefined,
+        mine: Array.isArray(p.mine) ? (p.mine as { name?: unknown; ok?: unknown; note?: unknown }[]).slice(0, 30).map((x) => ({ name: String(x.name ?? '').slice(0, 120), ...(typeof x.ok === 'boolean' ? { ok: x.ok } : {}), ...(x.note ? { note: String(x.note) } : {}) })) : undefined
+      })
+    }),
     'profile.get': () => ({ callMe: jini.callMe() }),
     'profile.set': (p) => ({ callMe: jini.setCallMe(String(p.callMe ?? '')) }),
     // Links in replies open in the person's own browser, not inside Jini's window.

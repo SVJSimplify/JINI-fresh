@@ -29,6 +29,7 @@ export const PLACES: Place[] = [
   { id: 'advanced', label: 'Advanced', about: 'an own model address, rules, search keys and the engine that does coding work', names: /^advanced( settings?| options)?$|^(engine|rules)( settings?)?$/ },
   { id: 'activity', label: 'What Jini did', about: 'every action with its reason, and what can be put back', names: /^(what (you|jini) did|activity|history|audit( log)?)$/ },
   { id: 'tasks', label: 'Reminders and routines', about: 'what runs by itself, and when', names: /^(reminders?( and routines)?|routines?|automations?|scheduled? ?tasks?)$/, shared: /^tasks?$/ },
+  { id: 'check', label: 'Check Jini', about: 'tries out every part of Jini on this PC, whole tasks too, and writes a report to copy', names: /^(check ?up|self ?(test|check)|system check|health check|diagnostics?|check jini)$/ },
   { id: 'visual', label: 'Plan map', about: 'every step of a bigger job and how the steps hang together', names: /^(plan|mind|job) ?map$/ },
   { id: 'devices', label: 'Phone', about: 'link the Android phone', names: /^(phone|devices?|pairing|qr( code)?)$/ },
   { id: 'integrations', label: 'Plugins and servers', about: 'add plugins, skills and MCP servers by address, from GitHub or by command', names: /^(plugins and servers|mcp( servers?)?|skills)$/ },
@@ -38,7 +39,7 @@ export const PLACES: Place[] = [
 ];
 
 /** Said when one is opened at once. */
-export const SAY_PLACE: Record<string, string> = { home: 'Here we are.', workshop: 'Here is the workshop.', globe: 'Here is the world.', terminal: 'Here is the terminal.', agents: 'Here are your agents.', memory: 'Here is what I remember.', settings: 'Here are the settings.', visual: 'Here is the plan map.', yours: 'Here you can make it yours.' };
+export const SAY_PLACE: Record<string, string> = { home: 'Here we are.', workshop: 'Here is the workshop.', globe: 'Here is the world.', terminal: 'Here is the terminal.', agents: 'Here are your agents.', memory: 'Here is what I remember.', settings: 'Here are the settings.', visual: 'Here is the plan map.', yours: 'Here you can make it yours.', check: 'Here you can check every part of me.' };
 
 const OURS = /\b(your|yours|jini'?s?|genie'?s?|jarvis'?s?|own|screen|page|tab|section)\b/i;
 const tidyName = (s: string) =>
@@ -81,7 +82,7 @@ export function wantsPlace(said: string): Place | undefined {
   // Said to Jini, these two are Jini's own. Those of Windows are called "Windows settings" and "PowerShell".
   const p = placeOf(what) ?? PLACES.find((x) => ['settings', 'terminal'].includes(x.id) && x.shared?.test(tidyName(what)));
   // "Open the phone" or "show me the history" alone could be about anything.
-  return p && (['workshop', 'globe', 'terminal', 'agents', 'memory', 'visual', 'yours'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
+  return p && (['workshop', 'globe', 'terminal', 'agents', 'memory', 'visual', 'yours', 'check'].includes(p.id) || OURS.test(what) || p.id === 'settings') ? p : undefined;
 }
 
 export const placesPage = (): string =>

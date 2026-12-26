@@ -856,7 +856,7 @@ export class Globe {
     const o = await this.orbit(what);
     return o ? passes(satOf(o), String(o.OBJECT_NAME), place, this.now(), hours) : [];
   }
-  private route(call: string): Promise<Route | undefined> {
+  route(call: string): Promise<Route | undefined> {
     let r = this.routes.get(call);
     if (!r) this.routes.set(call, (r = routeOf(this.d.get, call)));
     if (this.routes.size > 300) this.routes.delete(this.routes.keys().next().value!);

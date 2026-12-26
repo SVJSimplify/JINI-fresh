@@ -27,6 +27,8 @@ import { AGENT_SYSTEM, fallbackReply, guardClaims, runAgent, type AgentInput } f
 import { contextSizes, languageModelFor, listModels } from './llm.js';
 import { SessionStore, type MessagePart, type SessionInfo } from './sessions.js';
 import { Pilot } from './pilot.js';
+import { CHECK_NOW, Checkup } from './checkup.js';
+import type { FromWorker } from './speech/worker.js';
 import { builtinTools, guardedFetch, isPrivateUrl } from './tools/builtin.js';
 import { mcpToolDefs, slug } from './tools/mcp-tools.js';
 import { ToolRegistry } from './tools/registry.js';
@@ -279,6 +281,10 @@ export class Jini extends EventEmitter {
   /** Commands on this PC. */
   readonly terminal: Terminal;
   readonly speech: VoiceBox;
+  /** Tries out every part on this PC. */
+  readonly checkup: Checkup;
+  /** While the check listens to itself, a conversation does not. */
+  private tapped?: (m: FromWorker) => void;
   readonly wake: Wake;
   /** Set by whoever holds the microphone. */
   onWoke?: () => void;
@@ -452,7 +458,8 @@ export class Jini extends EventEmitter {
       this.undo.add('file', `${n.backup ? 'Replaced' : 'Saved'} ${basename(n.path)}`, { ...n, hash: hashOf(n.path) });
       this.fileMade(n.path, sid, actor);
     } });
-    this.speech = new VoiceBox({ store: this.store, onSwitch: () => this.talk.on() && this.talk.stop(), dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, helper: defaultFreefallExe(this.env), onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => this.talk.heard(m) });
+    this.speech = new VoiceBox({ store: this.store, onSwitch: () => this.talk.on() && this.talk.stop(), dataDir: this.dataDir, worker: this.env.JINI_SPEECH_WORKER, helper: defaultFreefallExe(this.env), onStatus: (status) => this.emitEvent({ type: 'voice.status', status }), on: (m) => (this.tapped ?? ((x) => this.talk.heard(x)))(m) });
+    this.checkup = new Checkup(this, { model: () => this.agentModel(), tap: (f) => (this.tapped = f), changed: (state) => this.emitEvent({ type: 'check.changed', state }) });
     this.wake = new Wake({
       dataDir: this.dataDir,
       worker: this.env.JINI_SPEECH_WORKER,
@@ -1203,6 +1210,13 @@ export class Jini extends EventEmitter {
       const says = this.shopTalk.quick(clean);
       const session = () => (opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession());
       if (says) return this.say(session(), clean, says);
+      const check = CHECK_NOW.exec(clean);
+      if (check && !this.checkup.state().running) {
+        const full = /\b(?:full|complete|whole|everything|fully|completely|all)\b/i.test(clean);
+        this.checkup.start(full ? 'full' : 'quick');
+        this.toPlace('check');
+        return this.say(session(), clean, full ? 'I am checking everything, whole tasks too. That takes about ten minutes. You see each result as it comes.' : 'I am checking my parts. It takes about a minute, and you see each result as it comes.');
+      }
       const song = await this.active.quick(clean);
       if (song) return this.say(session(), clean, song);
       const channel = await this.channels.quick(clean, session());

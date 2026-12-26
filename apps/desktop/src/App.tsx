@@ -37,10 +37,11 @@ import { Visual } from "./screens/Visual";
 import { shell } from "./shell";
 import { Terminal } from "./screens/Terminal";
 import { GlobeScreen } from "./screens/Globe";
+import { Check } from "./screens/Check";
 import { Workshop } from "./screens/Workshop";
 import { want, type Show } from "./workshop/now";
 
-const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings, yours: Yours, workshop: Workshop, globe: GlobeScreen, terminal: Terminal };
+const SCREENS: Record<string, () => React.JSX.Element> = { reach: Reach, advanced: Advanced, tasks: Tasks, agents: Agents, memory: Memory, visual: Visual, integrations: Integrations, browser: BrowserScreen, desktop: DesktopScreen, devices: Devices, extensions: Extensions, activity: Activity, settings: Settings, yours: Yours, check: Check, workshop: Workshop, globe: GlobeScreen, terminal: Terminal };
 
 /** Keeps the window linked to the core: finds its token, and picks up the new one when the core restarts. */
 export function useCoreLink() {

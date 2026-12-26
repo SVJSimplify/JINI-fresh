@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { AppWindow, Blocks, Bot, Box, Brain, Earth, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, SquareTerminal, type LucideIcon } from "lucide-react";
+import { AppWindow, Blocks, Bot, Box, Brain, Earth, Globe, ListChecks, MessageSquare, Network, Palette, Plug, ScrollText, Settings, SlidersHorizontal, Smartphone, Sparkles, SquareTerminal, Stethoscope, type LucideIcon } from "lucide-react";
 
 export interface Place {
   id: string;
@@ -29,6 +29,7 @@ export const LOOK_BACK: Place[] = [
   { id: "activity", label: "What Jini did", icon: ScrollText, about: "Every action with the reason, and what can be put back", also: ["activity", "audit", "log", "history", "undo"] },
   { id: "tasks", label: "Reminders and routines", icon: ListChecks, about: "What runs by itself, and what you can run again", also: ["tasks", "goals", "automations", "schedule"] },
   { id: "visual", label: "Plan map", icon: Network, about: "How a bigger job is put together", also: ["visual", "mind map", "graph", "jobs"] },
+  { id: "check", label: "Check Jini", icon: Stethoscope, about: "Tries every part on this PC, and writes a report to copy", also: ["test", "self test", "diagnose", "report", "broken", "health"] },
   { id: "devices", label: "Phone", icon: Smartphone, about: "Talk to Jini from your Android phone", also: ["devices", "pair", "qr", "android"] }
 ];
 export const ADVANCED: Place = { id: "advanced", label: "Advanced", icon: SlidersHorizontal, about: "Your own model address, rules, keys and the engine", also: ["engine", "token", "rules", "search key", "custom model"] };
