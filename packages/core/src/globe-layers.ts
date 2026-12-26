@@ -146,25 +146,47 @@ export function planeOf(p: Plane, layer: 'flights' | 'military' = 'flights'): Ma
   };
 }
 const NM = 1.852;
-/** Asked every few seconds, a service that has had enough is left alone for a while. */
+/** Asked every few seconds, a service that has had enough is left alone for a moment. */
 let lolRests = 0;
+/** What was heard last over a place. The planes fly on by themselves for a while, so one missed answer empties no sky. */
+const heard = new Map<string, { at: number; list: Plane[] }>();
+const KEEP = 90_000;
+/** Forgets what was heard. For tests. */
+export const forgetPlanes = (): void => ((lolRests = 0), heard.clear());
+/**
+ * Two networks of volunteers. They do not hear the same: over Hyderabad one has fourteen planes and the other none. So an
+ * empty answer counts only when both gave one, and "no plane" is never said because one of them was slow.
+ */
+async function over(get: Get, at: string): Promise<Plane[]> {
+  const lol = (ms: number) => json<{ ac?: Plane[] }>(get, `https://api.adsb.lol/v2/lat/${at}`, AbortSignal.timeout(ms)).then((r) => r.ac ?? []);
+  const fi = () => json<{ aircraft?: Plane[]; ac?: Plane[] }>(get, `https://opendata.adsb.fi/api/v2/lat/${at}`, AbortSignal.timeout(8000)).then((r) => r.aircraft ?? r.ac ?? []);
+  const found = (list: Plane[]): Plane[] => {
+    heard.delete(at);
+    heard.set(at, { at: Date.now(), list });
+    if (heard.size > 24) heard.delete(heard.keys().next().value!);
+    return list;
+  };
+  let first: Plane[] | undefined;
+  if (Date.now() >= lolRests) first = await lol(8000).catch(() => ((lolRests = Date.now() + 10_000), undefined));
+  if (first?.length) return found(first);
+  const second = await fi().catch(() => undefined);
+  if (second?.length) return found(second);
+  if (first) return first;
+  const old = heard.get(at);
+  if (old && Date.now() - old.at < KEEP) return old.list.map((p) => ({ ...p, seen_pos: (p.seen_pos ?? 0) + (Date.now() - old.at) / 1000 }));
+  // Nothing to go by yet: worth a second, longer try with the one that did not answer.
+  const again = await lol(12_000).catch(() => undefined);
+  if (again) return again.length ? found(again) : again;
+  throw new Error('busy');
+}
 async function planes(get: Get, a: Ask): Promise<Layer> {
   if (!a.places.length) return { items: [], note: 'Say over which city, or come closer to a place.', from: 'adsb.lol' };
   const each = Math.max(12, Math.floor(a.most / a.places.length));
-  const problems: string[] = [];
+  let busy = 0;
   const all = await Promise.all(
     a.places.slice(0, 6).map(async (p) => {
       const dist = Math.round(Math.min(250, Math.max(15, a.km / NM)));
-      const at = `${p.lat.toFixed(3)}/lon/${p.lon.toFixed(3)}/dist/${dist}`;
-      const list = await (Date.now() < lolRests ? Promise.reject(new Error('It rests')) : json<{ ac?: Plane[] }>(get, `https://api.adsb.lol/v2/lat/${at}`, AbortSignal.timeout(8000)))
-        .then((r) => r.ac ?? [])
-        .catch((e) => {
-          if (Date.now() > lolRests) lolRests = Date.now() + 30_000;
-          throw e;
-        })
-        // The same answer from another network of volunteers.
-        .catch(() => json<{ aircraft?: Plane[]; ac?: Plane[] }>(get, `https://opendata.adsb.fi/api/v2/lat/${at}`).then((r) => r.aircraft ?? r.ac ?? []))
-        .catch((e: Error) => (problems.push(e.message), []));
+      const list = await over(get, `${p.lat.toFixed(3)}/lon/${p.lon.toFixed(3)}/dist/${dist}`).catch(() => (busy++, [] as Plane[]));
       return list
         .flatMap((x) => planeOf(x) ?? [])
         .sort((x, y) => Number(!!y.call) - Number(!!x.call) || (y.up ?? 0) - (x.up ?? 0) || apart(p, x) - apart(p, y))
@@ -173,8 +195,16 @@ async function planes(get: Get, a: Ask): Promise<Layer> {
   );
   const seen = new Set<string>();
   const items = all.flat().filter((m) => !seen.has(m.id) && seen.add(m.id));
-  return { items, from: 'adsb.lol', note: items.length ? undefined : problems.length ? `The flight service did not answer: ${problems[0]}` : 'No plane is heard there right now. The network lives on volunteers with receivers, and there are few in some places.' };
+  return { items, from: 'adsb.lol and adsb.fi', note: items.length ? undefined : busy ? 'The flight networks do not answer right now. I keep asking.' : 'No plane is heard there right now. The network lives on volunteers with receivers, and there are few in some places.' };
 }
+
+/** Where each layer comes from, for whoever asks. A language model that is not told makes something up. */
+export const SOURCES: Partial<Record<LayerId, string>> = {
+  flights: 'adsb.lol and adsb.fi, two open networks of volunteers with receivers; the routes come from adsbdb',
+  military: 'adsb.lol', satellites: 'CelesTrak', quakes: 'the US Geological Survey', storms: 'NASA EONET', fires: 'NASA EONET', volcanoes: 'NASA EONET',
+  rain: 'RainViewer', air: 'Open-Meteo and the Copernicus atmosphere service', weather: 'Open-Meteo', launches: 'The Space Devs', radio: 'Radio Browser', news: 'GDELT and BBC News',
+  ships: "Fintraffic for the Baltic Sea, and aisstream.io for the rest of the world with the user's key", cameras: 'the road authorities of each city, live streams on YouTube, and Windy with a key'
+};
 
 export interface Route {
   call: string;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import { CITIES, cityOf } from './globe-cities.js';
-import { airAt, airWord, apart, fetchLayer, json, LAYERS, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
+import { airAt, airWord, apart, fetchLayer, json, LAYERS, SOURCES, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
 import { FAMOUS, filmsAt, running } from './globe-video.js';
 import { longAgo, Past, type Track } from './globe-past.js';
@@ -1148,6 +1148,14 @@ export class Globe {
     const go = '(?:show me|show|pull up|bring up|put up|display|open|find me|find|let me see)';
     const names = (x: string) => x.split(/\s*,\s*(?:and\s+)?(?:also\s+)?|\s+and\s+(?:also\s+)?|\s*&\s*/).map((n) => n.trim()).filter(Boolean);
     try {
+      // Where the numbers come from is a fact, and nothing to be guessed.
+      const src = m('(?:so |and )?where (?:do|does|are|is|did) (?:you|the globe|it|jini|this|that|these|those|they|the|your)(?: (?:get|getting|pull|take|find))?(?: (?:the|your|this|that|its|all(?: the)?))?(?: ?(.{3,30}?))?(?: (?:data|info(?:rmation)?|numbers|feeds?))?(?: (?:coming |come )?from)') ?? m('(?:what|which|who)(?: (?:is|are)|\'s)?(?: (?:the|your|its|this))?(?: (?:primary|main|data|flight))* (?:data )?sources?(?: (?:for|of|behind)(?: the)?(?: (.{3,30}?))?)?(?: do you use| are you using)?');
+      if (src && (on || src[1])) {
+        const w = src[1]?.replace(/^(?:the|your|all|live)\s+/i, '').replace(/\s+(?:data|info(?:rmation)?|feeds?|positions?)$/i, '');
+        const l = w && !/^(?:data|info(?:rmation)?|this|that|it)$/i.test(w) ? this.layer(w) : undefined;
+        const which = l ? [l] : !w || /^(?:data|info(?:rmation)?|this|that|it)$/i.test(w) ? this.state.layers.filter((x) => SOURCES[x]) : [];
+        if (which.length) return which.map((x) => `${LAYERS[x].label}: ${SOURCES[x]}`).join('. ') + '.';
+      }
       // "Which ones are going towards Europe?", about the planes on the globe or over places that are named.
       const go_ = m('(?:which|what|how many|show me|list|tell me|are there|are)(?: (?:of|the|these|those|them|ones?|any|all))*(?: ?(flights?|planes?|aircraft))?(?: (?:over|above|around|in|near) (.{2,60}?))?(?: (?:which|that))?(?: (?:are|is|ones?))*(?: (?:going|flying|headed|heading|bound|coming|arriving|go|fly|come))? (to|towards?|for|into|from|out of) (.{2,40}?)(?: right now| now)?');
       if (go_ && (go_[1] || (on && this.state.layers.includes('flights') && /\b(?:going|flying|head|bound|coming|go|fly|come)/i.test(s)))) {
@@ -1325,6 +1333,7 @@ do "near": what (cafes, pharmacies, cash machines, petrol stations, hotels, stat
 do "route": the way by car from places[0] to places[1], with length and time. do "distance": the straight line.
 do "street": a photo taken on the street at places[0], to look about in. Without a place: at the middle of the view.
 do "ask": KNOW what is in a layer, in one place or in several, on the screen or not: every flight with its airline, type, from where to where, height, speed and the minutes until it lands; ships, earthquakes, storms, satellites, cameras, launches, air and the rest. what narrows it down: "to Delhi", "to Europe", "from the Middle East", "IndiGo", "landing in 30 minutes", "next to land", "above 30000 feet", "stronger than 5". Never answer such a question from memory.
+Where it comes from, when asked. Say this and name no other: ${Object.entries(SOURCES).map(([k, v]) => `${k}: ${v}`).join('; ')}.
 do "area": mark a part of the map around places[0] (or the middle of the view), with name, km from the middle to the edge, colour and a note. The same name again changes it. Marked areas can be used as places everywhere. do "unmark": take one off by its name in what, or all.
 do "cameras": up to six public cameras side by side, in one place or in several at once. Live video for almost any known city or sight, and pictures from the roads of ${CAMERA_NAMES.join(', ')}. what "live" for nothing but live video. do "boxes": frames with name, height and speed around everything that moves, off with what "off". do "everything": all layers at once around places[0] or the view, for "what is going on there"; do "before": back to exactly how it was. do "look": what is real, holo, thermal, night or crt.
 do "tour": shows the user round and tells about each sight: places is one city or area, or the sights themselves (up to 12, by the names of their English Wikipedia articles) when you choose them, none for the wonders of the world; with a tour going on, what is next, back, wait, go on or stop. do "time": the globe at another time of the last 24 hours, in what: "6 hours ago", "at 3 pm", "replay the last day", "pause", "faster" or "now".

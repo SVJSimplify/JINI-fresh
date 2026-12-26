@@ -97,6 +97,8 @@ export { htmlToText, parseSearchResults };
 export type WebFetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export type Launcher = (target: string, kind: 'app' | 'url') => Promise<void>;
 
+/** "Uh, can you like, tell that again?" needs no thinking: the same words once more. */
+export const AGAIN = /^(?:(?:u+h+|u+m+|h+m+|hey|ok(?:ay)?|sorry|wait|no|jini|genie|can you|could you|would you|will you|please|like|actually|just|ठीक है|हाँ|अच्छा|i (?:didn'?t|did not|couldn'?t) (?:really )?(?:hear|catch|get) (?:that|you|it)|what)(?=[\s,.।?!]|$)[\s,.।?!]*)*(?:(?:say|tell|repeat|read)(?: me)?(?: (?:that|it|this))?(?: to me)?(?: (?:again|once more|one more time))|repeat (?:that|it|yourself)|what did you (?:just )?say|come again|pardon(?: me)?|say again)(?: please)?[\s.।?!]*$/i;
 /** Using an app takes many small looks and steps. The repeat guard and Stop still end a turn that goes nowhere. */
 const MAX_STEPS = 80;
 /** A chat this quiet is over for now, and worth learning from. */
@@ -1194,6 +1196,8 @@ export class Jini extends EventEmitter {
     if (!clean) throw new Error('empty request');
     // "Make this red", said while pointing at something in the workshop, is done before anybody has to think.
     if (opts.origin !== 'automation' && !opts.passed && !opts.files?.length) {
+      const again = AGAIN.test(clean) && this.sessions.lastSaid((opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession()).id);
+      if (again) return this.say(opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession(), clean, again);
       const says = this.shopTalk.quick(clean);
       const session = () => (opts.sessionId ? this.sessionOrThrow(opts.sessionId) : this.currentSession());
       if (says) return this.say(session(), clean, says);

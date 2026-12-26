@@ -142,6 +142,12 @@ export class SessionStore {
     return r && { id: r.id, sessionId, role: r.role, createdAt: r.created, parts: (JSON.parse(r.data) as { parts: MessagePart[] }).parts };
   }
 
+  /** Jini's last words in a chat, to say them once more. */
+  lastSaid(sessionId: string): string | undefined {
+    const rows = this.db.prepare("SELECT data FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY created DESC, rowid DESC LIMIT 5").all(sessionId) as { data: string }[];
+    return rows.map((r) => (JSON.parse(r.data) as { parts: MessagePart[] }).parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n').trim()).find(Boolean);
+  }
+
   rename(id: string, title: string): boolean {
     return this.db.prepare('UPDATE sessions SET title = ? WHERE id = ?').run(title.slice(0, 120), id).changes > 0;
   }

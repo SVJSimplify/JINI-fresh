@@ -249,9 +249,9 @@ jobs:
             $g = [System.Drawing.Graphics]::FromImage($i)
             $g.CopyFromScreen(0, 0, 0, 0, $i.Size)
             $i.Save("$pics/$name.png"); $g.Dispose()
-            # How much of the genie's green is on the screen: it has to grow while Jini is installed.
+            # How much of the genie's gold is on the screen: it has to grow while Jini is installed.
             $n = 0
-            for ($y = 0; $y -lt $i.Height; $y += 3) { for ($x = 0; $x -lt $i.Width; $x += 3) { $c = $i.GetPixel($x, $y); if ($c.G -gt 200 -and $c.R -lt 150 -and $c.B -lt 120) { $n++ } } }
+            for ($y = 0; $y -lt $i.Height; $y += 3) { for ($x = 0; $x -lt $i.Width; $x += 3) { $c = $i.GetPixel($x, $y); if ($c.R -gt 235 -and $c.G -gt 150 -and $c.G -lt 205 -and $c.B -gt 70 -and $c.B -lt 130) { $n++ } } }
             $i.Dispose()
             $n
           }
@@ -261,15 +261,15 @@ jobs:
           foreach ($round in 'first', 'update') {
             $log = Join-Path $pics "$round.txt"
             $p = Start-Process (Resolve-Path Jini-Setup.exe).Path -ArgumentList '--test', $log -PassThru
-            $n = 0; $green = @()
-            while (-not $p.HasExited -and $n -lt 120) { Start-Sleep -Milliseconds 1500; $n++; if ($n -le 30) { $green += Picture "$round-$n" } }
+            $n = 0; $gold = @()
+            while (-not $p.HasExited -and $n -lt 120) { Start-Sleep -Milliseconds 1500; $n++; if ($n -le 30) { $gold += Picture "$round-$n" } }
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; throw "the $round run did not end" }
             if (-not (Test-Path $log)) { throw "the $round run did not get to installing" }
             $t = Get-Content $log
             Write-Output "$round run: $($t[0]), $($t[1]), wrote $($t[-1]) in $($t.Count - 2) steps, window ended with $($p.ExitCode)"
-            Write-Output "green on the screen: $($green -join ' ')"
-            $most = ($green | Measure-Object -Maximum).Maximum
-            $least = ($green | Where-Object { $_ -gt 0 } | Measure-Object -Minimum).Minimum
+            Write-Output "gold on the screen: $($gold -join ' ')"
+            $most = ($gold | Measure-Object -Maximum).Maximum
+            $least = ($gold | Where-Object { $_ -gt 0 } | Measure-Object -Minimum).Minimum
             if (-not $most -or $most -lt $least * 1.3) { throw "the genie did not come out in the $round run" }
             if ($t[0] -notmatch 'Some\(0\)') { throw "the $round run failed" }
             if (-not (Get-ChildItem $home1 -Recurse -Filter 'jini-core.mjs')) { throw "after the $round run Jini is not in $home1" }
