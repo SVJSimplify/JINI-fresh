@@ -1,3 +1,4 @@
+import { citiesFor } from '../src/globe-cities.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { forget } from '../src/globe-layers.js';
 import { regionOf } from '../src/globe-regions.js';
@@ -53,5 +54,18 @@ describe('which flights go where', () => {
   });
   it('leaves other questions alone', async () => {
     for (const q of ['which files are going to the backup', 'what is the way to Goa like', 'tell me something for dinner', 'which message is from Priya']) expect(await g.quick(q), q).toBeUndefined();
+  });
+});
+
+describe('a part of the world is looked at through its cities', () => {
+  it.each([['Europe', /London.*Istanbul/], ['the middle east', /Dubai|Istanbul|Tehran|Riyadh/], ['India', /Delhi.*Mumbai|Mumbai.*Delhi/], ['the USA', /New York/]])('%s', (n, has) => {
+    const c = citiesFor(n);
+    expect(c.length).toBeGreaterThan(1);
+    expect(c.length).toBeLessThan(7);
+    expect(c.join(' ')).toMatch(has);
+  });
+  it('but a city or a small thing is only itself', () => {
+    for (const n of ['Hyderabad', 'Charminar', 'Singapore', 'Georgia Tech', 'here']) expect(citiesFor(n)).toEqual([]);
+    expect(citiesFor('India', false)).toEqual([]);
   });
 });

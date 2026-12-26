@@ -182,6 +182,8 @@ export class Stage {
         fragmentShader: `varying vec2 vUv; uniform vec3 uA, uB, uGlow; uniform float uHolo;
           float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
           void main() { float d = distance(vUv, vec2(0.5, 0.46)); vec3 c = mix(uA, uB, vUv.y * 0.7 + vUv.x * 0.3) + 0.006;
+            // A strong colour is as bright here as a grey one, and quieter: the model is what counts.
+            float l = dot(c, vec3(0.3, 0.6, 0.1)); vec3 calm = mix(vec3(l), c, 0.55) * min(1.0, 0.015 / l); c = mix(calm, c, uHolo);
             c *= mix(mix(4.6, 0.9, smoothstep(0.0, 0.8, d)), mix(1.5, 0.5, smoothstep(0.0, 0.8, d)), uHolo); c += uGlow * (0.006 + uHolo * 0.012) * exp(-d * d * 7.0);
             gl_FragColor = vec4(c + (h(gl_FragCoord.xy) - 0.5) / 160.0, 1.0); }`
       })

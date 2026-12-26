@@ -159,7 +159,7 @@ export function Check() {
           ))
         }
       </Gate>
-      <Section title="Try these yourself" about="Only you can tell whether these feel right. What you mark goes into the report" flush>
+      {s && <Section title="Try these yourself" about="Only you can tell whether these feel right. What you mark goes into the report" flush>
         <Rows items={BY_HAND} id={(x) => x}>
           {(x) => (
             <div className="check-row">
@@ -176,7 +176,7 @@ export function Check() {
             </div>
           )}
         </Rows>
-      </Section>
+      </Section>}
       {text && (
         <Section title="The report" about="This is what was copied. Names, addresses and keys are taken out, but read it before you send it">
           <pre className="check-report" tabIndex={0}>{text}</pre>

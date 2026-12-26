@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
-import { CITIES, cityOf } from './globe-cities.js';
+import { CITIES, citiesFor, cityOf } from './globe-cities.js';
 import { airAt, airWord, apart, fetchLayer, json, LAYERS, SOURCES, LAYER_IDS, planeCalled, round, routeOf, type Ask, type Get, type Layer, type LayerId, type Mark, type Place, type Route } from './globe-layers.js';
 import { camerasAt, isCamera, CAMERA_NAMES } from './globe-cameras.js';
 import { FAMOUS, filmsAt, running } from './globe-video.js';
@@ -417,7 +417,8 @@ export class Globe {
 
   // ---- showing something
 
-  async show(layers: LayerId[], names: string[] = [], add = false): Promise<string> {
+  async show(layers: LayerId[], asked: string[] = [], add = false): Promise<string> {
+    const names = this.wide(asked, layers.some((l) => LAYERS[l].needsPlace));
     const lost: string[] = [];
     const places: Place[] = (await Promise.all(names.slice(0, 6).map(async (n) => (await this.place(n).catch(() => undefined)) ?? (lost.push(n), undefined)))).filter((p): p is Hit => !!p);
     if (names.length && !places.length) return `I could not find ${list(lost)} on the map.`;
@@ -430,6 +431,10 @@ export class Globe {
     const top = worth && (await this.data(worth).catch(() => undefined))?.items.reduce<Mark | undefined>((a, b) => (!a || (worth !== 'launches' && (b.size ?? 0) > (a.size ?? 0)) ? b : a), undefined);
     if (top) this.set({ focus: { lat: top.lat, lon: top.lon, km: worth === 'storms' ? 6000 : 10_000 } }, false);
     return [said.join(' '), lost.length ? `I could not find ${list(lost)}.` : ''].filter(Boolean).join(' ');
+  }
+  /** "Europe" and "India" as the cities to look over. Everything else stays as it was said. */
+  private wide(names: string[], countries: boolean): string[] {
+    return names.flatMap((n) => ((c) => (c.length ? c : [n]))(citiesFor(n, countries)));
   }
   /** So that all of the places fit. */
   private frame(p: Place[], layers: LayerId[]): GlobeState['focus'] {
@@ -749,7 +754,8 @@ export class Globe {
   // ---- eyes, instruments, and the whole picture
 
   /** Cameras in one place or in several, all at once. Moving pictures come first. `live`: nothing but those. */
-  async watchCameras(names: string[], live = false): Promise<string> {
+  async watchCameras(asked: string[], live = false): Promise<string> {
+    const names = this.wide(asked, true);
     const m = this.seen.middle;
     const places: Place[] = [];
     const lost: string[] = [];
@@ -912,7 +918,7 @@ export class Globe {
     const known = all.filter((m) => m.trip).sort((a, b) => (a.trip!.left ?? 1e9) - (b.trip!.left ?? 1e9));
     if (!all.length) return undefined;
     if (!known.length) return `${all.length === 1 ? 'The one plane there does' : `None of the ${all.length} planes there`} ${all.length === 1 ? 'not publish its' : 'has published its'} route yet.`;
-    return `${known.slice(0, 5).map((m) => `${m.name} from ${m.trip!.from.name} to ${m.trip!.to.name}`).join('; ')}${known.length > 5 ? `; and ${known.length - 5} more with a known route` : ''}.${all.length > known.length ? ` ${all.length - known.length} more do not say.` : ''}`;
+    return `${known.slice(0, 3).map((m) => `${m.name} from ${m.trip!.from.name} to ${m.trip!.to.name}`).join('; ')}${known.length > 3 ? `. ${known.length - 3} more have a route: click one, or name a city` : ''}.`;
   }
   /** "Any from Istanbul to Dubai?", out of what is on the screen. */
   private between(from: string, to: string): string | undefined {
@@ -1261,7 +1267,7 @@ export class Globe {
       if (r && l1 && !(l1 === 'weather' && !/globe/i.test(s)) && !/^(?:the )?(?:globe|world|map|screen|browser)$/i.test(r[2]!)) {
         const where = names(r[2]!.replace(/\s+on the globe$/i, ''));
         // "Show me people in the photo" is about something else.
-        if (l1 === 'people' || l1 === 'mine' || !(await Promise.all(where.map((n) => this.place(n)))).some(Boolean)) return undefined;
+        if (l1 === 'people' || l1 === 'mine' || !where.some((n) => citiesFor(n).length) && !(await Promise.all(where.map((n) => this.place(n)))).some(Boolean)) return undefined;
         if (l1 === 'cameras') {
           const said = await this.watchCameras(where);
           if (this.state.wall) return said;
@@ -1333,6 +1339,7 @@ export class Globe {
       r = m('(?:hide|remove|turn off|switch off|take away|drop) (.{3,40}?)');
       const l3 = r && this.layer(r[1]!);
       if (l3 && this.state.layers.includes(l3)) return this.toggle(l3, false), `${LAYERS[l3].label} are off.`.replace(/^(Rain|Air quality|News) are/, '$1 is');
+      if (l3 && on) return `${LAYERS[l3].label} ${/^(?:Rain|Air quality|News)$/.test(LAYERS[l3].label) ? 'is' : 'are'} not on the globe.`;
       if (m('(?:clear|empty) (?:the globe|it|everything|the map)')) return this.clear(), 'An empty globe.';
       if (m('(?:back to (?:the )?(?:globe|earth|world)|show (?:me )?the (?:globe|earth) again)')) return this.earth();
       const f = this.state.focus ?? { lat: this.seen.middle?.lat ?? 20, lon: this.seen.middle?.lon ?? 0, km: this.seen.middle?.km ?? 9000 };
